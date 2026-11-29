@@ -88,6 +88,8 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     // String runners: every -c value is a line of its own, and watch joins the rest.
     fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
     fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
+    // Each source into the last argument as a folder, and many -t folders.
+    fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' -tx x'),
     // su -c nested to the depth limit, the value apart and attached: a line reached through more
     // than one parent is read once.
     ...["su -c '", "su -c' "].map(open => {

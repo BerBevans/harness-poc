@@ -598,6 +598,33 @@ function envSplitString(option, next) {
 }
 
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
+// cp, install, mv and ln write into a folder named by -t or --target-directory (any unique prefix,
+// the value attached or the next word, or the rest of a cluster as in -vtDIR), or into the last
+// argument when it is a folder, each source under its own name: cp /tmp/x/.editorconfig . writes
+// ./.editorconfig. The hook can't tell whether the last argument is a folder, so it is read both
+// ways; a guarded file copied out under its own name (cp global.json /tmp/) reads as a write too.
+const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
+function folderWrites(args) {
+  const folders = [];
+  const sources = [];
+  for (let i = 0; i < args.length; i++) {
+    const long = args[i].match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
+    const short = args[i].match(/^-[a-zA-Z]*t([\s\S]*)$/);
+    if (long && 'target-directory'.startsWith(long[1])) {
+      const folder = long[2] ?? args[++i];
+      if (folder !== undefined) folders.push(folder);
+    } else if (short) {
+      const folder = short[1] || args[++i];
+      if (folder !== undefined) folders.push(folder);
+    } else if (!isOption(args[i])) sources.push(args[i]);
+  }
+  if (folders.length === 0 && sources.length > 1) folders.push(sources.pop());
+  // GNU refuses a second -t, so only the first and last are read, keeping many of them linear.
+  const ends = [...new Set([folders[0], folders.at(-1)])].filter(folder => folder !== undefined);
+  const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
+  return [...folders, ...ends.flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
+}
+
 function programWriteTargets(words, start) {
   const targets = [];
   const program = programName(words[start]);
@@ -611,6 +638,7 @@ function programWriteTargets(words, start) {
     if (destination >= 0 && args[destination + 1]) targets.push(args[destination + 1]);
     else if (plainArgs.length > 1) targets.push(plainArgs.at(-1));
   }
+  if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
   if (EDITS_IN_PLACE.has(program) && args.some(a => /^(-[A-Za-z]*i|--in-place)/.test(a))) targets.push(...plainArgs);
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
