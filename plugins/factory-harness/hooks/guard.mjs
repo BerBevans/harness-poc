@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { describeChange } from './lib/change.mjs';
 import { denyToolUse, isEntryPoint, parseInput, readStdin, writeOutput } from './lib/hook-io.mjs';
 import { nextStepAfterBlock } from './lib/next-step.mjs';
-import { parseError } from './lib/command.mjs';
+import { foreignShellLines, parseError } from './lib/command.mjs';
 import * as claudeConfig from './rules/claude-config.mjs';
 import * as guardrailFiles from './rules/guardrail-files.mjs';
 import * as secrets from './rules/secrets.mjs';
@@ -25,6 +25,10 @@ const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, d
 // seen in real sessions is about 10 KB.
 export const MAX_COMMAND_BYTES = 32 * 1024;
 
+// A $'...' string with \' in it. The bash split reads one, but in PowerShell, and in lines a bash
+// command gives to pwsh or cmd, the text rules are all there is, so such a line is denied.
+const ANSI_QUOTE_WITH_ESCAPED_QUOTE = /\$'(?:[^'\\]|\\[^'])*\\'/;
+
 /** Returns a denial reason, or null to allow. */
 export function evaluate(input, context) {
   const change = describeChange(input, context);
@@ -32,6 +36,11 @@ export function evaluate(input, context) {
     return `Blocked: this command is longer than the guard checks (${MAX_COMMAND_BYTES / 1024} KB). ` +
       'Write the script to a file with the Write tool and run the file, or split the command into smaller ones. ' +
       nextStepAfterBlock(context.env);
+  }
+  const textOnlyLines = !change.command ? [] : change.tool === 'Bash' ? foreignShellLines(change.command) : [change.command];
+  if (textOnlyLines.some(line => ANSI_QUOTE_WITH_ESCAPED_QUOTE.test(line))) {
+    return "Blocked: this PowerShell or cmd line has a $'...' string with \\' in it, which the guard can't split. " +
+      `Write it without one. ${nextStepAfterBlock(context.env)}`;
   }
   for (const rule of RULES) {
     const reason = rule.check(change, context);

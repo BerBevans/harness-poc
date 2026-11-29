@@ -22,6 +22,14 @@ function splitOutsideQuotes(command, backslashEscapes) {
     if (backslashEscapes && quote === '"' && char === '\\') { current += char + (command[++i] ?? ''); continue; }
     if (quote) { if (char === quote) quote = null; current += char; continue; }
     if (backslashEscapes && char === '\\') { current += char + (command[++i] ?? ''); continue; }
+    // bash's $'...', where a backslash escapes the next character, \' included.
+    if (backslashEscapes && char === '$' && command[i + 1] === "'") {
+      let end = i + 2;
+      while (end < command.length && command[end] !== "'") end += command[end] === '\\' ? 2 : 1;
+      current += command.slice(i, end + 1);
+      i = end;
+      continue;
+    }
     if (char === '"' || char === "'") { quote = char; current += char; continue; }
     const separatingAmpersand = char === '&' && !/[<>]/.test(command[i - 1] ?? '') && command[i + 1] !== '>';
     if (char === ';' || char === '|' || char === '\n' || separatingAmpersand) {
@@ -46,9 +54,6 @@ const substitutions = command =>
  */
 export function splitSegments(command, depth = 0) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
-  // A stopgap until the plugin moves onto the bash parser: the splitter doesn't know $'...', where
-  // \' is a quote inside the string, so everything after one would vanish from every rule.
-  if (/\$'(?:[^'\\]|\\[^'])*\\'/.test(command)) throw new Error("the command has a $'...' string with \\' in it, which the guard can't split");
   const segments = [];
   for (const body of substitutions(command)) segments.push(...splitSegments(body, depth + 1));
   // The hook can't tell which shell will run the line, so it splits it both ways and checks every
