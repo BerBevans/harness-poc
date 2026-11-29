@@ -34,6 +34,17 @@ test('the limit counts bytes, not characters', () => {
 // Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
 // long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
 // The real context resolves every path on disk, so its cost is measured too.
+test('a chain of env -S strings past the cap fails closed, quickly', () => {
+  const chain = n => 'env -S env '.repeat(n) + 'true';
+  assert.equal(evaluate(bash(chain(32)), fakeContext()), null);
+  assert.throws(() => evaluate(bash(chain(33)), fakeContext()), /chains more than 32 env -S strings/);
+  const start = performance.now();
+  const long = "x env -S '" + 'env -S '.repeat(4600) + "env' ';'";
+  assert.ok(Buffer.byteLength(long) <= MAX_COMMAND_BYTES);
+  assert.throws(() => evaluate({ ...bash(long), cwd: process.cwd() }, createContext({})), /env -S strings/);
+  assert.ok(performance.now() - start < 4000);
+});
+
 test('the longest commands the guard reads finish well inside the hook timeout', () => {
   const fill = (prefix, unit, suffix = '') =>
     prefix + unit.repeat(Math.floor((MAX_COMMAND_BYTES - prefix.length - suffix.length) / unit.length)) + suffix;
@@ -48,7 +59,7 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     // Later bare words behind a program that isn't a listed wrapper.
     fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
     fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'), fill('x env', ' -S x'), fill('x', ' env -S rm'),
-    fill('', "env -S 'rm -f' "), fill('', 'env -S env '), fill('env', ' -S -S'),
+    fill('', "env -S 'rm -f' "), fill('env', ' -S -S'),
     fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {

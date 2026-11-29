@@ -407,7 +407,7 @@ function sectionCommands(words) {
  */
 export function wrappedCommands(tokens, laterWords = false, from = 0) {
   const found = [];
-  let start = from;
+  let start = from, splices = 0;
   for (;;) {
     while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
     if (start >= tokens.length) break;
@@ -420,6 +420,9 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
     }
     if (name === 'env') {
       const [words, next] = envCommand(tokens, start + 1);
+      if (words !== tokens && ++splices > MAX_ENV_SPLICES) {
+        throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
+      }
       tokens = words;
       start = next;
       continue;
@@ -440,6 +443,9 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
 // words go in front of the words after it, and option reading carries on through them, as env does
 // (env -S 'rm -f' x runs rm -f x; env -S '-i claude'). Only a split copies the words, so a long run
 // of plain env options stays positional.
+// Each splice copies the words after it, so a long chain of them (env -S env -S env ...) would be
+// quadratic; real commands use one or two, and past the cap the guard fails closed.
+const MAX_ENV_SPLICES = 32;
 const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
   'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
 const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
