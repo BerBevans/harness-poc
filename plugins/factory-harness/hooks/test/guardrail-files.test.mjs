@@ -96,6 +96,8 @@ decisionTable({
     ['a trailing -S value after a guarded file destination', bash('cp evil.yml .github/workflows/ci.yml -S x')],
     ['install -m after the operands', bash('install evil.yml .github/workflows -m 644')],
     ['a destination after --, into workflows', bash('cp evil.yml -- -x/../.github/workflows')],
+    ['a destination starting with - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 cp evil.yml -x/../.github/workflows')],
+    ['a source starting with - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 cp a -d/../../tmp/x/.editorconfig .')],
     // Deliberate: a source just before a flag may be the destination, so it reads as a write.
     ['a guarded folder just before a flag', bash('cp .github/workflows -r /tmp/bak')],
     ['cp -t . of a guarded name', bash('cp -t . /tmp/x/.editorconfig')],

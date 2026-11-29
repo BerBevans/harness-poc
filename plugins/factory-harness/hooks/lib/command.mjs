@@ -610,7 +610,9 @@ function envSplitString(option, next) {
 // (.git/config); a decoy can put the real folder anywhere. getopt permutes, so the last operand
 // may sit before trailing options (cp x .git -S y copies into .git); it is then a plain word
 // directly before an option, so each such word is a folder too. After --, every word is an
-// operand, even one starting with - (cp x -- -d/../.git). More than MAX_TARGET_FOLDERS folders the
+// operand, even one starting with - (cp x -- -d/../.git), and with POSIXLY_CORRECT set (from env,
+// export or the session, so not something to look for) so is every word from the first operand on
+// (cp x -d/../.git): both readings count. More than MAX_TARGET_FOLDERS folders the
 // command could write into fail closed (a real one names one or two), which keeps it linear.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
 const MAX_TARGET_FOLDERS = 8;
@@ -634,7 +636,11 @@ function folderWrites(args) {
     const folder = long && 'target-directory'.startsWith(long[1]) ? long[2] ?? args[i + 1] : short ? short[1] || args[i + 1] : undefined;
     if (folder !== undefined) folders.push(folder);
   }
+  const firstOperand = args.findIndex(word => !isOption(word));
+  const posixOperands = firstOperand < 0 ? [] : args.slice(firstOperand);
   if (sources.length > 1) folders.push(sources.at(-1));
+  if (posixOperands.length > 1) folders.push(posixOperands.at(-1));
+  sources.push(...posixOperands.filter(word => isOption(word)));
   const distinct = [...new Set(folders)];
   if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();

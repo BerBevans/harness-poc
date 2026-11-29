@@ -15,6 +15,8 @@ decisionTable({
     ['a trailing -S value after the folder', bash('cp /tmp/config .git -S x')],
     ['a flag, then the folder, then a trailing -S value', bash('cp /tmp/config -v .git -S x')],
     ['a destination after --, starting with -', bash('cp /tmp/config -- -x/../.git')],
+    // Under POSIXLY_CORRECT, options end at the first operand.
+    ['a destination starting with - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 cp /tmp/config -x/../.git')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],
