@@ -84,6 +84,8 @@ decisionTable({
     ['a pragma in a printf format with \\x23', bash(String.raw`printf '\x23pragma warning disable CS1591\n' >> src/Tasks/TaskService.cs`)],
     ['a pragma from echo -e with an octal escape', bash(String.raw`echo -e '\043pragma warning disable CS1591' >> src/Tasks/TaskService.cs`)],
     ['a pragma quoted in parts', bash(`echo '#pragma warn'"ing disable CS1591" >> src/Tasks/TaskService.cs`)],
+    ['a pragma split across echo arguments', bash(`echo '#pragma' warning disable CS1591 >> src/Tasks/TaskService.cs`)],
+    ['a Skip split across echo arguments', bash(`echo '[Fact(Skip' '= "x")]' >> tests/Tasks.Tests/TaskTests.cs`)],
     // The command is scanned once per kind of file it writes, so each kind must still be checked.
     ['a pragma written after a write to a file it doesn\'t apply to',
       bash('echo x > notes.txt; echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
@@ -108,6 +110,9 @@ decisionTable({
     ['EF Core fluent Ignore on its own line', edit(code, 'a', '    .Ignore(t => t.Cached)')],
     ['grep for pragmas', bash('grep -rn "#pragma warning disable" src')],
     ['a decoded heading written to a markdown file', bash(String.raw`printf '\x23 Notes\n' >> docs/notes.md`)],
+    ['a commit message starting with Ignore after a code edit',
+      bash(`sed -i 's/Foo/Bar/' src/Tasks/TaskService.cs && git commit -am "Ignore case in task names"`)],
+    ['an escape with no character, after a code edit', bash(String.raw`sed -i 's/a/b/' src/Tasks/TaskService.cs; printf '\UFFFFFFFF'`)],
     ['rewriting a file that already had a pragma', write(code, '#pragma warning disable CA1822\nclass B {}\n#pragma warning restore CA1822')],
   ],
   context: fakeContext({ files: { [code]: '#pragma warning disable CA1822\nclass A {}\n#pragma warning restore CA1822' } }),
