@@ -78,12 +78,17 @@ const VERSION_OR_HELP = new Set(['--version', '-v', '--help', '-h']);
 // Anchored at the end, so a version range (@^2.1) or a substituted root ("$(npm root -g)/...") counts.
 const CLAUDE_PACKAGE = /(^|[/=:)@])@anthropic-ai\/claude-code([@/][^\s'"]*)?$/i;
 const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/versions\/[^/]+$/.test(word.replace(/\\/g, '/'));
-// command -v and -V only report where a program is; they run nothing.
-const onlyLooksUp = (all, start) => all.slice(0, start).some((w, i) => programName(w, x => x) === 'command' && /^-[a-zA-Z]*[vV]/.test(all[i + 1] ?? ''));
+// command -v and -V only report where a program is; they run nothing. Read from the wrapper chain's
+// own positions, so a wrapper option's value (env -u command -v claude) can't pass for command.
+function onlyLooksUp(runs, index) {
+  return runs.slice(0, index).some(([all, start], j) => programName(all[start], w => w) === 'command' &&
+    all.slice(start + 1, runs[j + 1][1]).some(w => /^-[a-zA-Z]*[vV]/.test(w)));
+}
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const run = wrappedCommands(words).find(([all, start]) => isClaudeProgram(all[start]) && !onlyLooksUp(all, start));
+    const runs = wrappedCommands(words);
+    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index));
     if (run) {
       const [all, start] = run;
       const args = all.slice(start + 1);
