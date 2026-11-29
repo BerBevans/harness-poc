@@ -604,9 +604,13 @@ function envSplitString(option, next) {
 // ./.editorconfig. The hook can't tell whether the last argument is a folder, so it is read both
 // ways; a guarded file copied anywhere (cp global.json /tmp/x) reads as a write of its name too.
 // Other options take a value even when it starts with - (cp -S -t -t dir x sets the suffix to -t),
-// so no word is skipped as a value: every word after a -t spelling is a folder too. A decoy only
-// adds folders, and a guarded name matches in whichever folder it is put.
+// so no word is skipped as a value: every word after a -t spelling is a folder too, and so is the
+// last argument whatever -t spellings there are (cp -S -t foo /tmp/config .git writes .git/config).
+// Each source goes into every folder, since some guards need the folder and the name together
+// (.git/config); a decoy can put the real folder anywhere. GNU acts on one -t, so more than
+// MAX_TARGET_FOLDERS of them fail closed, which keeps the mapping linear.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
+const MAX_TARGET_FOLDERS = 8;
 function folderWrites(args) {
   const folders = [];
   const sources = [];
@@ -621,11 +625,10 @@ function folderWrites(args) {
       if (folder !== undefined) folders.push(folder);
     } else if (!isOption(args[i])) sources.push(args[i]);
   }
-  if (folders.length === 0 && sources.length > 1) folders.push(sources.pop());
-  // GNU refuses a second -t, so only the first and last are read, keeping many of them linear.
-  const ends = [...new Set([folders[0], folders.at(-1)])].filter(folder => folder !== undefined);
+  if (folders.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} target folders`);
+  if (sources.length > 1) folders.push(sources.at(-1));
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
-  return [...folders, ...ends.flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
+  return [...folders, ...[...new Set(folders)].flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
 }
 
 function programWriteTargets(words, start) {

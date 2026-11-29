@@ -7,6 +7,10 @@ decisionTable({
   blocked: [
     // cp's last argument may be a folder, so a git config file copied anywhere reads as a write of its name.
     ['a git config file copied out', bash('cp ~/.gitconfig /tmp/bak/')],
+    ['a config file copied into .git', bash('cp /tmp/x/config .git/')],
+    // A decoy -t (the value of -S) doesn't stop the last argument being read as a folder.
+    ['a decoy -t, then a config file into .git', bash('cp -S -t foo /tmp/config .git')],
+    ['the real -t between two decoys', bash('cp -S -t -t .git -S -t x /tmp/config')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],

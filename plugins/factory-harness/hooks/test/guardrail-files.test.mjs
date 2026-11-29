@@ -90,6 +90,7 @@ decisionTable({
     ['cp --suffix with -t as its value, then -t', bash('cp --suffix -t -t .github/workflows evil.yml')],
     ['install -Sxt with -t as its value, then -t', bash('install -Sxt -t .github/workflows evil.yml')],
     ['cp -t with a folder whose name holds a t', bash('cp -tdist/.github/workflows evil.yml')],
+    ['the real -t between two decoys, into .config', bash('cp -S -t -t .config -S -t x /tmp/dotnet-tools.json')],
     ['cp -t . of a guarded name', bash('cp -t . /tmp/x/.editorconfig')],
     ['cp of a guarded name into .', bash('cp /tmp/x/.editorconfig .')],
     ['mv of a guarded name into a folder', bash('mv /tmp/x/global.json src/')],
