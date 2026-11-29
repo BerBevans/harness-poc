@@ -91,6 +91,8 @@ decisionTable({
     ['env -0 behind strace', bash('strace -f -o /dev/null env -0')],
     ['env with an assignment behind taskset', bash('taskset 1 env X=1')],
     ['printenv behind watch', bash('watch printenv')],
+    ['printenv by its full path behind taskset', bash('taskset 1 /usr/bin/printenv')],
+    ['env by its full path behind chroot', bash('chroot / /usr/bin/env -0')],
   ],
   allowed: [
     ['env running a command', bash('env DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build')],

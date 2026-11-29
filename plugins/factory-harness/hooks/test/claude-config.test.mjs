@@ -85,12 +85,17 @@ decisionTable({
     ['nice running grep for claude', bash('nice -n 5 grep -rn claude docs')],
     ['grep for claude as a bare word', bash('grep -rn claude docs')],
     ['which claude', bash('which claude')],
+    ['cd into a claude folder', bash('cd ~/src/claude && ls')],
     // Behind a program that isn't a listed wrapper, a later bare word naming claude.
     ['claude behind ionice', bash('ionice -c 3 claude -p go')],
     ['claude behind taskset with a mask', bash('taskset 0x1 claude -p go')],
     ['claude behind chroot', bash('chroot / claude -p go')],
     ['claude in find -exec', bash("find . -maxdepth 0 -exec claude -p go ';'")],
     ['claude through watch', bash('watch -n 60 claude -p go')],
+    ['claude in an env -S string behind ionice', bash("ionice env -S 'claude -p go'")],
+    ['claude by its full path behind ionice', bash('ionice ~/.local/bin/claude -p go')],
+    ['claude by a $HOME path behind ionice', bash('ionice "$HOME/.local/bin/claude" -p go')],
+    ['the versions binary behind ionice', bash('ionice ~/.local/share/claude/versions/2.1.332 -p go')],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],
@@ -109,7 +114,7 @@ decisionTable({
     ['command -V claude', bash('command -V claude')],
     ['command -p -v claude', bash('command -p -v claude')],
     ['grep for a pattern that matches claude', bash("grep -rn '[c]laude' docs")],
-    ['cd into a claude folder', bash('cd ~/src/claude && ls')],
+    ['cd into a claude folder with a trailing slash', bash('cd ~/src/claude/ && ls')],
     ['env command -v claude', bash('env command -v claude')],
     ['timeout running claude --version', bash('timeout 5 claude --version')],
     ['env -S running claude --help', bash(`env -S 'claude --help'`)],
@@ -122,5 +127,7 @@ test('a nested claude denial says why and what is allowed', () => {
   const reason = evaluate(bash('claude -p go'), fakeContext());
   assert.match(reason, /^Blocked: `claude` would start another Claude session/);
   assert.match(reason, /`claude --version` and `claude --help` are allowed/);
+  assert.match(reason, /`command -v claude` finds where it is/);
+  assert.match(reason, /trailing slash/);
   assert.match(evaluate(bash('claude -p go'), fakeContext({ env: { FACTORY_ISSUE: '7' } })), /comment on issue #7/);
 });

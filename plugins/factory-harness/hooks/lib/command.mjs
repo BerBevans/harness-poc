@@ -334,42 +334,52 @@ const WRAPPERS = {
 };
 
 // Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
-// and an open list more), so behind any program that isn't a listed wrapper, a later bare word
-// naming one of these counts as a command too: programs that write files, print the environment or
-// start a nested Claude session. Fails closed: `grep -rn rm .github` and `which claude` are read
-// as commands, deliberately. A bare env counts only before an option or an assignment, since a
-// folder called env (`rm -rf env`) is common. ps is left out: `docker ps --filter name=x` reads as ps e.
-const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'dd', 'sed',
-  'perl', 'printenv', 'env', 'claude']);
-function isLaterCommand(tokens, i) {
+// and an open list more), so behind any program that isn't a listed wrapper, a later word naming
+// one of these counts as a command too: programs that write files, print the environment or start
+// a nested Claude session. The word is bare or a full path (/bin/rm, ~/.local/bin/claude, claude's
+// versions/<n> binary); a relative path isn't read. Fails closed: `grep -rn rm .github`, `which
+// claude` and `cd ~/src/claude` are read as commands, deliberately. A bare env counts only before
+// an option or an assignment, since a folder called env (`rm -rf env`) is common. ps is left out:
+// `docker ps --filter name=x` reads as ps e.
+const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'install',
+  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude']);
+const FULL_PATH = /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/)\S*$/;
+const CLAUDE_VERSIONS = /(^|\/)claude\/versions\/[^/]+$/;
+// The program a later word names, or null.
+function laterCommand(tokens, i) {
   const word = tokens[i];
-  if (/[\s/\\]/.test(word) || !LATER_COMMANDS.has(programName(word))) return false;
-  return programName(word) !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '');
+  const fullPath = FULL_PATH.test(word);
+  if (fullPath && CLAUDE_VERSIONS.test(word)) return 'claude';
+  if (/[\s/\\]/.test(word) && !fullPath) return null;
+  const name = programName(word);
+  if (!LATER_COMMANDS.has(name)) return null;
+  return name !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '') ? name : null;
 }
 
 // One run per program name, so a long run of rm words stays linear: the first, whose arguments
 // include every later word, except env's last, the one most likely to have nothing left to run.
+// env's run is followed as a wrapper, so its -S string is read too.
 function laterCommands(tokens, start) {
   const runs = new Map();
   for (let i = start + 1; i < tokens.length; i++) {
-    if (!isLaterCommand(tokens, i)) continue;
-    const name = programName(tokens[i]);
+    const name = laterCommand(tokens, i);
+    if (!name) continue;
     if (!runs.has(name) || name === 'env') runs.set(name, [tokens, i]);
   }
-  return [...runs.values()];
+  return [...runs].flatMap(([name, run]) => (name === 'env' ? wrappedCommands(tokens, true, run[1]) : [run]));
 }
 
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
  * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
- * string is a command too. With laterWords, so is a later bare word naming a program in
+ * string is a command too. With laterWords, so is a later word naming a program in
  * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
  * the text readings also see prose (a here-document's body) as words.
  */
-export function wrappedCommands(tokens, laterWords = false) {
+export function wrappedCommands(tokens, laterWords = false, from = 0) {
   const found = [];
-  let start = 0;
+  let start = from;
   for (;;) {
     while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
     if (start >= tokens.length) break;
