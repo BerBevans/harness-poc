@@ -6,7 +6,7 @@
 // Generated-looking names (*.g.cs, *.Designer.cs) are scanned too: the agent picks the name and the
 // compiler builds the file. Committed build output under obj/ is a guardrail path instead.
 
-import { commandWriteTargets } from '../lib/command.mjs';
+import { ansiC, commandWriteTargets, parsedCommands } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 // The attributes the coverage collector skips by default. The bare name is matched, so an alias or
@@ -155,6 +155,11 @@ export function findNewSuppressions(normalisedPath, addedText, removedText = '')
   return found;
 }
 
+// A \U escape past U+10FFFF has no character, so it's dropped before decoding; one such escape
+// mustn't leave the rest of the line undecoded. (\x and \u can't go out of range.)
+const decodedEscapes = line =>
+  ansiC(line.replace(/\\U([0-9a-fA-F]{1,8})/g, (escape, hex) => parseInt(hex, 16) > 0x10FFFF ? '' : escape));
+
 export function check(change, context) {
   const nextStep = nextStepAfterBlock(context.env);
   const blocked = found => blockMessage(found, nextStep);
@@ -167,13 +172,19 @@ export function check(change, context) {
   }
 
   if (change.command) {
+    // The command as written, then each simple command as bash passes it (quotes removed, $'\x23...'
+    // decoded, its words joined as echo joins them), and that line with the backslash escapes printf
+    // and echo -e decode (printf '\x23...'). One line per command, not per word, so an argument
+    // starting with Ignore isn't read as an [Ignore] line, and a pragma split across words still counts.
+    const lines = parsedCommands(change.command).map(c => c.words.join(' '));
+    const text = [change.command, ...lines, ...lines.map(decodedEscapes)].join('\n');
     // The answer depends only on the command and the kind of file, so the command is scanned once
     // per kind rather than once per target (a long `rm a.cs a.cs ...` was quadratic).
     const byKind = new Map();
     for (const target of new Set(commandWriteTargets(change.command))) {
       const path = target.replace(/\\/g, '/').toLowerCase();
       const kind = `${isCodeFile(path)} ${isProjectFile(path)} ${EF_MIGRATION_FILE.test(path)}`;
-      if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, change.command));
+      if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, text));
       if (byKind.get(kind).length > 0) return blocked(byKind.get(kind));
     }
   }
