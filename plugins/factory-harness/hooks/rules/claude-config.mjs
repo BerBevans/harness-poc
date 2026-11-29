@@ -85,10 +85,30 @@ function onlyLooksUp(runs, index) {
     all.slice(start + 1, runs[j + 1][1]).some(w => /^-[a-zA-Z]*[vV]/.test(w)));
 }
 
+// The wrapper chains a command could run, read two ways. The shared wrapper table lists the options
+// that take a value; one it doesn't list (xargs --max-chars 100, stdbuf --output L, sudo -Eu root)
+// would make its value read as the program and hide what follows. So the words are also read with
+// every long option, or cluster of short ones, taking the next word as its value unless that word is
+// itself an option (joined as --opt=value, which the table then skips). Two readings, so it stays
+// linear in the command's length.
+const MAY_TAKE_VALUE = /^(--[^=]+|-[a-zA-Z]{2,})$/;
+function withValuesJoined(words) {
+  const joined = [];
+  for (let i = 0; i < words.length; i++) {
+    const next = words[i + 1];
+    if (MAY_TAKE_VALUE.test(words[i]) && words[i] !== '--' && next !== undefined && !next.startsWith('-')) {
+      joined.push(`${words[i]}=${next}`);
+      i++;
+    } else joined.push(words[i]);
+  }
+  return joined;
+}
+const chains = words => [wrappedCommands(words), wrappedCommands(withValuesJoined(words))];
+
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const runs = wrappedCommands(words);
-    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index));
+    const run = chains(words).map(runs => runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index)))
+      .find(Boolean);
     if (run) {
       const [all, start] = run;
       const args = all.slice(start + 1);
