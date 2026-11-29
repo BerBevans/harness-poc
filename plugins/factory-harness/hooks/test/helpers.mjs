@@ -32,6 +32,17 @@ export function decisionTable({ blocked = [], allowed = [], context = fakeContex
   for (const [name, input] of allowed) {
     test(`allows: ${name}`, () => assert.equal(evaluate(input, context), null));
   }
+  // A $'...' string with \' in it, before or after the command, must not hide it: each blocked Bash
+  // row is denied for the same reason with one there.
+  test("every Bash denial holds with a $'...' string with \\' beside it", () => {
+    for (const [name, input] of blocked.filter(([, input]) => input.tool_name === 'Bash')) {
+      const reason = evaluate(input, context);
+      for (const command of [String.raw`echo $'\'' ; ` + input.tool_input.command, input.tool_input.command + String.raw`
+echo $'a\'b'`]) {
+        assert.equal(evaluate({ ...input, tool_input: { command } }, context), reason, `${name}: ${command}`);
+      }
+    }
+  });
   test('every denial says what to do instead', () => {
     for (const [, input] of blocked) assert.match(evaluate(input, context), /Stop and tell the user/);
   });

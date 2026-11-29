@@ -102,11 +102,17 @@ test('shells nested too deep make the guard fail closed', () => {
   assert.throws(() => splitSegments(command), /nests commands more than 4 deep/);
 });
 
-test("a $'...' string with \\' in it makes the guard fail closed", () => {
+test("the bash split reads $'...' with \\' in it, so the command after one is still checked", () => {
   for (const command of [String.raw`echo $'\'';git reset --hard`, String.raw`echo $'it\'s';git push -f origin x`]) {
-    assert.throws(() => evaluate(bash(command), fakeContext()), /can't split/, command);
+    assert.match(evaluate(bash(command), fakeContext()), /^Blocked: (?!.*can't split)/, command);
   }
+  assert.equal(evaluate(bash(String.raw`printf $'it\'s\n'; git status`), fakeContext()), null);
   assert.equal(evaluate(bash(String.raw`printf $'a\tb\\'; git status`), fakeContext()), null);
+});
+
+test("PowerShell, and a pwsh line in bash, with a $'...' string with \\' in it are denied: only the text rules read them", () => {
+  assert.match(evaluate(powershell(String.raw`Write-Host $'a\'; Remove-Item x`), fakeContext()), /can't split/);
+  assert.match(evaluate(bash(String.raw`pwsh -c "Write-Host $'a\'; Remove-Item x"`), fakeContext()), /can't split/);
 });
 
 // A context whose realpath follows the symlinks given, as the guard's does on disk.
