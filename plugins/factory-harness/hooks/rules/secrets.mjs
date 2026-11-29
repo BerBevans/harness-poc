@@ -60,14 +60,31 @@ function envPrints(args) {
   return i >= args.length;
 }
 
+// ps's BSD-style e option (ps e, ps eww, ps eo pid,args) prints each process's environment. The
+// values of ps's value options (-U runner, ps U runner, -C dotnet) are names, not options, so they're skipped.
+const PS_OPTS_WITH_VALUE = new Set(['-u', '-U', '-g', '-G', '-p', '-C', '-o', '-O', '-t', '-q', '-s', '-k',
+  '--pid', '--ppid', '--user', '--User', '--group', '--Group', '--format', '--sort', '--tty', '--sid', '--quick-pid']);
+function psPrintsEnvironment(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg.startsWith('-')) {
+      // A short cluster ending in a value letter (-fu runner) takes the next word too.
+      if (PS_OPTS_WITH_VALUE.has(arg) || /^-[A-Za-z]*[uUgGpCoOtqsk]$/.test(arg)) i++;
+      continue;
+    }
+    // A BSD cluster: the letters before any value letter, where an e means the environment.
+    if (/^[acefhjlmnrsuvwxSTXZ]*e/.test(arg)) return true;
+    if (/[oOpqtUk]/.test(arg)) i++;
+  }
+  return false;
+}
+
 function printsVariables(program, args) {
   if (program === 'printenv') return true;
   // The older test (only options and assignments) is kept as well: it also counts env -S, whose
   // string can be assignments alone.
   if (program === 'env') return envPrints(args) || args.every(arg => arg.startsWith('-') || /^[A-Za-z_]\w*=/.test(arg));
-  // ps's BSD-style e option (ps e, ps eww) prints each process's environment. Only a word made of
-  // ps's BSD option letters counts, so a process name such as dotnet doesn't.
-  if (program === 'ps') return args.some(arg => /^[acefhjlmnrsuvwxSTXZ]*e[acefhjlmnrsuvwxSTXZ]*$/.test(arg));
+  if (program === 'ps') return psPrintsEnvironment(args);
   const letters = LISTS_VARIABLES[program];
   return args.every(arg => new RegExp(`^-[${letters}]+$`).test(arg)) && (letters !== '' || args.length === 0);
 }
@@ -88,10 +105,10 @@ function printsEnvironment(command) {
 }
 
 // A token's path readings: as written, after a name and = (an assignment, --env-file=.env, after
-// the first = and after the last), and without a leading @ (curl -d @.env, gh api -F body=@.env).
+// the first = and after the last), and after an @ (curl -d @.env, curl -d@.env, gh api -F body=@.env).
 function pathCandidates(token) {
   const afterEquals = [token, token.slice(token.indexOf('=') + 1), token.slice(token.lastIndexOf('=') + 1)];
-  return afterEquals.flatMap(t => [t, t.replace(/^@/, '')]).filter(Boolean);
+  return afterEquals.flatMap(t => [t, t.slice(t.indexOf('@') + 1)]).filter(Boolean);
 }
 
 // Every token in the command that could be a path, as written and in bash's reading, checked

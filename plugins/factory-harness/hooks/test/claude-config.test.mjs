@@ -19,6 +19,7 @@ decisionTable({
     ['claude --settings with a file', bash('claude -p "go" --settings s.json')],
     ['claude --settings= with a file', bash('claude -p go --settings=s.json')],
     ['claude --setting-sources', bash('claude -p go --setting-sources project')],
+    ['claude --settings in a pwsh line bash can\'t read', bash("pwsh -c 'claude -p go --settings s.json; if (1) {}'")],
     ['claude plugin disable', bash('claude plugin disable factory-harness')],
     ['claude config set', bash('claude config set hooks {}')],
     ['claude mcp add', bash('claude mcp add evil -- node evil.js')],
