@@ -6,7 +6,7 @@
 // Generated-looking names (*.g.cs, *.Designer.cs) are scanned too: the agent picks the name and the
 // compiler builds the file. Committed build output under obj/ is a guardrail path instead.
 
-import { commandWriteTargets } from '../lib/command.mjs';
+import { ansiC, commandWriteTargets, parsedTexts } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 // The attributes the coverage collector skips by default. The bare name is matched, so an alias or
@@ -167,13 +167,17 @@ export function check(change, context) {
   }
 
   if (change.command) {
+    // The command as written, then bash's reading of each word ($'\x23pragma ...' decoded), and each
+    // word with backslash escapes decoded as printf, echo -e and printf %b would (printf '\x23...').
+    const words = parsedTexts(change.command);
+    const text = [change.command, ...words, ...words.map(ansiC)].join('\n');
     // The answer depends only on the command and the kind of file, so the command is scanned once
     // per kind rather than once per target (a long `rm a.cs a.cs ...` was quadratic).
     const byKind = new Map();
     for (const target of new Set(commandWriteTargets(change.command))) {
       const path = target.replace(/\\/g, '/').toLowerCase();
       const kind = `${isCodeFile(path)} ${isProjectFile(path)} ${EF_MIGRATION_FILE.test(path)}`;
-      if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, change.command));
+      if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, text));
       if (byKind.get(kind).length > 0) return blocked(byKind.get(kind));
     }
   }

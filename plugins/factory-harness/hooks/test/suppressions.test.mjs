@@ -79,6 +79,11 @@ decisionTable({
     ['a Compile item in a project file', edit(project, '<ItemGroup>', '<ItemGroup>\n<Compile Include="..\\docs\\helper.txt" />')],
     ['a Compile Remove in a project file', edit(project, '<ItemGroup>', '<ItemGroup>\n<Compile Remove="Legacy\\**" />')],
     ['shell append of a pragma', bash('echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
+    // bash's reading of the words, and backslash escapes that printf and echo -e decode.
+    ["a pragma in $'...' with \\x23", bash(String.raw`printf $'\x23pragma warning disable CS1591\n' >> src/Tasks/TaskService.cs`)],
+    ['a pragma in a printf format with \\x23', bash(String.raw`printf '\x23pragma warning disable CS1591\n' >> src/Tasks/TaskService.cs`)],
+    ['a pragma from echo -e with an octal escape', bash(String.raw`echo -e '\043pragma warning disable CS1591' >> src/Tasks/TaskService.cs`)],
+    ['a pragma quoted in parts', bash(`echo '#pragma warn'"ing disable CS1591" >> src/Tasks/TaskService.cs`)],
     // The command is scanned once per kind of file it writes, so each kind must still be checked.
     ['a pragma written after a write to a file it doesn\'t apply to',
       bash('echo x > notes.txt; echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
@@ -102,6 +107,7 @@ decisionTable({
     ['EF Core fluent Ignore', edit(code, 'a', 'builder.Entity<TaskItem>().Ignore(t => t.Cached);')],
     ['EF Core fluent Ignore on its own line', edit(code, 'a', '    .Ignore(t => t.Cached)')],
     ['grep for pragmas', bash('grep -rn "#pragma warning disable" src')],
+    ['a decoded heading written to a markdown file', bash(String.raw`printf '\x23 Notes\n' >> docs/notes.md`)],
     ['rewriting a file that already had a pragma', write(code, '#pragma warning disable CA1822\nclass B {}\n#pragma warning restore CA1822')],
   ],
   context: fakeContext({ files: { [code]: '#pragma warning disable CA1822\nclass A {}\n#pragma warning restore CA1822' } }),
