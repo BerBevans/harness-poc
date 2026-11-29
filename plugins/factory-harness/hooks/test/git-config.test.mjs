@@ -5,6 +5,8 @@ import { evaluate } from '../guard.mjs';
 
 decisionTable({
   blocked: [
+    // cp's last argument may be a folder, so a git config file copied anywhere reads as a write of its name.
+    ['a git config file copied out', bash('cp ~/.gitconfig /tmp/bak/')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],

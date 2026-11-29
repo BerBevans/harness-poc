@@ -602,19 +602,22 @@ function envSplitString(option, next) {
 // the value attached or the next word, or the rest of a cluster as in -vtDIR), or into the last
 // argument when it is a folder, each source under its own name: cp /tmp/x/.editorconfig . writes
 // ./.editorconfig. The hook can't tell whether the last argument is a folder, so it is read both
-// ways; a guarded file copied out under its own name (cp global.json /tmp/) reads as a write too.
+// ways; a guarded file copied anywhere (cp global.json /tmp/x) reads as a write of its name too.
+// Other options take a value even when it starts with - (cp -S -t -t dir x sets the suffix to -t),
+// so no word is skipped as a value: every word after a -t spelling is a folder too. A decoy only
+// adds folders, and a guarded name matches in whichever folder it is put.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
 function folderWrites(args) {
   const folders = [];
   const sources = [];
   for (let i = 0; i < args.length; i++) {
     const long = args[i].match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
-    const short = args[i].match(/^-[a-zA-Z]*t([\s\S]*)$/);
+    const short = args[i].match(/^-[a-zA-Z]*?t([\s\S]*)$/);
     if (long && 'target-directory'.startsWith(long[1])) {
-      const folder = long[2] ?? args[++i];
+      const folder = long[2] ?? args[i + 1];
       if (folder !== undefined) folders.push(folder);
     } else if (short) {
-      const folder = short[1] || args[++i];
+      const folder = short[1] || args[i + 1];
       if (folder !== undefined) folders.push(folder);
     } else if (!isOption(args[i])) sources.push(args[i]);
   }
