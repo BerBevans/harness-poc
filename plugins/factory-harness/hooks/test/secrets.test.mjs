@@ -58,6 +58,12 @@ decisionTable({
     ['the Claude token variable quoted in part in a bash -c line', bash("bash -c 'echo $C''LAUDE_CODE_OAUTH_TOKEN'")],
     ['the Claude token variable with a backslash, through eval', bash(String.raw`eval echo \$C\LAUDE_CODE_OAUTH_TOKEN`)],
     ["the Claude token variable in a $'...' bash -c line", bash(String.raw`bash -c $'echo $\x43LAUDE_CODE_OAUTH_TOKEN'`)],
+    // Words bash reads outside any simple command: for and case lists, [[ ]] and array values.
+    ['.env in an array', bash('a=(.env x); cat "$' + '{a[@]}"')],
+    ['.env in a for list, with a backslash', bash(String.raw`for f in .e\nv; do cat "$f"; done`)],
+    ['.env as a case word, with a backslash', bash(String.raw`case .e\nv in *) cat .e*;; esac`)],
+    ['.env in [[ ]], with a backslash', bash(String.raw`[[ -f .e\nv ]] && cat .e*`)],
+    ['.env in a for list in bash -c', bash(String.raw`bash -c 'for f in .e\nv; do cat "$f"; done'`)],
     // A secret path after a name and =, or an @.
     ['.env in an assignment with an underscore', bash('MY_FILE=.env; cat "$MY_FILE"')],
     ['.env in a long option', bash('docker run --env-file=.env alpine true')],
@@ -93,6 +99,8 @@ decisionTable({
     ['process.env in a node one-liner', bash('node -e "console.log(process.env.PATH)"')],
     ['commit message mentioning a pem file', bash('git commit -m "Stop loading server.pem at startup"')],
     ['gh auth status', bash('gh auth status')],
+    ['a for loop over source files', bash('for f in src/*.cs; do wc -l "$f"; done')],
+    ['an array of projects', bash('p=(src/A src/B); for x in "$' + '{p[@]}"; do dotnet build "$x"; done')],
     ['env -u with a command', bash('env -u X dotnet test')],
     ['env -S with a command', bash("env -S 'dotnet build'")],
     ['ps aux', bash('ps aux')],
