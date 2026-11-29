@@ -357,29 +357,33 @@ function laterCommand(tokens, i) {
 }
 
 // One run per program name, so a long run of rm words stays linear: the first, whose arguments
-// include every later word, except env's last, the one most likely to have nothing left to run.
-// env's run is followed as a wrapper, and every -S string after an env is read, since an earlier
-// env's string runs with the later env as an argument (env -S 'rm x' env -i true).
+// include every later word. env's first and last are both followed as wrappers (the first is the
+// one that runs if the program before it runs its arguments; the last is the one most likely to
+// have nothing left to run), without this later-word scan again, which already covers their
+// words; every -S string after an env is read on its own as well.
 function laterCommands(tokens, start) {
   const runs = new Map();
+  let firstEnv = null;
   const splits = [];
   for (let i = start + 1; i < tokens.length; i++) {
-    if (runs.has('env')) {
+    if (firstEnv !== null) {
       const split = envSplitString(tokens[i], tokens[i + 1]);
-      if (split) splits.push(...wrappedCommands(tokenise(split.string).map(unquote), true));
+      if (split !== null) splits.push(...wrappedCommands(tokenise(split).map(unquote), true));
     }
     const name = laterCommand(tokens, i);
     if (!name) continue;
+    if (name === 'env' && firstEnv === null) firstEnv = i;
     if (!runs.has(name) || name === 'env') runs.set(name, [tokens, i]);
   }
-  return [...[...runs].flatMap(([name, run]) => (name === 'env' ? wrappedCommands(tokens, true, run[1]) : [run])), ...splits];
+  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(tokens, false, i));
+  return [...[...runs].filter(([name]) => name !== 'env').map(([, run]) => run), ...envRuns, ...splits];
 }
 
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
  * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
- * string is a command too. With laterWords, so is a later word naming a program in
+ * words are read in front of the rest, as env runs them. With laterWords, so is a later word naming a program in
  * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
  * the text readings also see prose (a here-document's body) as words.
  */
@@ -396,27 +400,68 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
       if (laterWords) found.push(...laterCommands(tokens, start));
       break;
     }
+    if (name === 'env') {
+      const [words, next] = envCommand(tokens, start + 1);
+      tokens = words;
+      start = next;
+      continue;
+    }
     let i = start + 1;
     while (i < tokens.length && tokens[i].startsWith('-')) {
       if (tokens[i] === '--') { i++; break; }
-      const split = name === 'env' ? envSplitString(tokens[i], tokens[i + 1]) : null;
-      if (split) found.push(...wrappedCommands(tokenise(split.string).map(unquote), laterWords));
-      i += split?.takesNext || wrapper.values.includes(tokens[i]) ? 2 : 1;
+      i += wrapper.values.includes(tokens[i]) ? 2 : 1;
     }
     start = i + (wrapper.skip ?? 0);
   }
   return found;
 }
 
-// The string env -S splits into a command, as { string, takesNext }, or null: -S or a cluster
-// ending in it (-iS), and any prefix of --split-string, which getopt takes (--s, --split), attached
-// or separate. A cluster's S may be another letter's value (-uS); reading it as -S only blocks more.
+// env's options as GNU getopt reads them, and the command env runs, as [words, start]. In a cluster
+// -u and -C take the rest as their value (-uS unsets S); only S splits a string. A long option may
+// be any unique prefix (--un, --s=), and an = always attaches its value, even an empty one. -S's
+// words go in front of the words after it, and option reading carries on through them, as env does
+// (env -S 'rm -f' x runs rm -f x; env -S '-i claude'). Only a split copies the words, so a long run
+// of plain env options stays positional.
+const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
+  'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
+const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
+function envCommand(tokens, from) {
+  let head = [], h = 0, j = from;
+  const peek = () => (h < head.length ? head[h] : tokens[j]);
+  const take = () => (h < head.length ? head[h++] : tokens[j++]);
+  for (let word = peek(); word !== undefined && word.startsWith('-') && word !== '-'; word = peek()) {
+    take();
+    if (word === '--') break;
+    let split = null;
+    if (word.startsWith('--')) {
+      const name = word.slice(2).split('=')[0];
+      const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : undefined;
+      const matches = ENV_LONG.filter(o => o.startsWith(name));
+      const option = matches.includes(name) ? name : matches.length === 1 ? matches[0] : null;
+      const given = option && ENV_LONG_VALUES.has(option) && value === undefined ? take() ?? '' : value;
+      if (option === 'split-string') split = given;
+    } else {
+      const k = word.slice(1).search(/[uCS]/) + 1;
+      if (k > 0) {
+        const value = k + 1 < word.length ? word.slice(k + 1) : take() ?? '';
+        if (word[k] === 'S') split = value;
+      }
+    }
+    if (split !== null) { head = [...tokenise(split).map(unquote), ...head.slice(h)]; h = 0; }
+  }
+  if (peek() === '-') take();
+  return h < head.length ? [[...head.slice(h), ...tokens.slice(j)], 0] : [tokens, j];
+}
+
+// A loose reading of an env -S string, for words behind a program that isn't a listed wrapper,
+// where it can only add readings: -S or a cluster with S in it (-iS), and any prefix of
+// --split-string, attached or the next word.
 function envSplitString(option, next) {
   const short = option.match(/^-[a-zA-Z0-9]*S(.*)$/s);
   const long = option.match(/^--([a-z-]+)(?:=(.*))?$/s);
   const attached = short ? short[1] : long && 'split-string'.startsWith(long[1]) ? long[2] ?? '' : null;
   if (attached === null) return null;
-  return attached ? { string: attached, takesNext: false } : { string: next ?? '', takesNext: next !== undefined };
+  return attached || next || '';
 }
 
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
