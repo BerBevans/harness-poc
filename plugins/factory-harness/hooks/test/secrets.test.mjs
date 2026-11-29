@@ -5,6 +5,9 @@ const glob = pattern => ({ tool_name: 'Glob', tool_input: { pattern }, cwd: REPO
 
 decisionTable({
   blocked: [
+    ['.env in a su -c line', bash("su -c 'cat .env'")],
+    ['env in a script -c line', bash("script -qc 'env | grep TOKEN' /dev/null")],
+    ['printenv in a watch line', bash("watch 'printenv | sort'")],
     // An escaped quote doesn't start a quoted part, so .env stays a word of its own.
     ['cat .env after an escaped quote', bash(String.raw`cat \' .env 'y'`)],
     ['Read of .env', read(`${REPO}\\.env`)],

@@ -51,6 +51,8 @@ test('a chain of env -S strings past the cap fails closed, quickly', () => {
   assert.throws(() => evaluate(bash('x env' + ' -S x'.repeat(33)), fakeContext()), /env -S strings/);
   assert.throws(() => evaluate(bash('x' + ' env -S rm'.repeat(33)), fakeContext()), /env -S strings/);
   assert.throws(() => evaluate(bash("env -S 'rm -f' ".repeat(34)), fakeContext()), /env -S strings/);
+  // watch's joined line holds the next watch, so a run of them nests past the depth limit.
+  assert.throws(() => evaluate(bash('watch' + ' watch'.repeat(5000)), fakeContext()), /nests commands more than 4 deep/);
   // Nested -S strings behind an unlisted program share the budget, so the deepest under 32 KB
   // fails closed at once instead of growing 4x a level.
   const envQuote = s => "'" + s.split('\\').join('\\\\').split("'").join("\\'") + "'";
@@ -83,6 +85,16 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
     fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'),
     fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
+    // String runners: every -c value is a line of its own, and watch joins the rest.
+    fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
+    fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
+    // su -c nested to the depth limit, the value apart and attached: a line reached through more
+    // than one parent is read once.
+    ...["su -c '", "su -c' "].map(open => {
+      let line = fill('rm', ' a.cs').slice(0, MAX_COMMAND_BYTES - 200);
+      for (let d = 0; d < 4; d++) line = open + line.split("'").join("'\\''") + "'";
+      return line;
+    }),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

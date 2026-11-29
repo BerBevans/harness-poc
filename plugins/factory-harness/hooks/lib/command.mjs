@@ -152,7 +152,7 @@ export const parsedCommandWords = command => parsedCommands(command).map(c => c.
  * The same reading with each simple command's assignments (`NAME=value`) and redirection targets
  * as well as its words. Here-document delimiters aren't targets; their bodies are data.
  */
-export function parsedCommands(command, depth = 0) {
+export function parsedCommands(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   const { commands } = parse(command);
   return (commands ?? []).flatMap(c => {
@@ -160,7 +160,7 @@ export function parsedCommands(command, depth = 0) {
     const assignments = c.assignments.map(a => `${a.name}=${a.value.value}`);
     const redirectTargets = c.redirects.filter(r => !r.heredoc).map(r => r.target.value);
     return [{ words, assignments, redirectTargets },
-      ...nestedShellCommandLines(words).flatMap(({ line }) => parsedCommands(line, depth + 1))];
+      ...unreadLines(words, seen).flatMap(({ line }) => parsedCommands(line, depth + 1, seen))];
   });
 }
 
@@ -168,11 +168,11 @@ export function parsedCommands(command, depth = 0) {
  * The words bash reads outside any simple command (for and case lists, [[ ]], array values), at
  * every depth: data rather than commands, but text a command can act on.
  */
-function parsedData(command, depth = 0) {
+function parsedData(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   const { commands, data } = parse(command);
   return [...(data ?? []).map(w => w.value),
-    ...(commands ?? []).flatMap(c => nestedShellCommandLines(c.words.map(w => w.value)).flatMap(({ line }) => parsedData(line, depth + 1)))];
+    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(({ line }) => parsedData(line, depth + 1, seen)))];
 }
 
 /** Every word, assignment, redirection target and data word in bash's reading, for the rules that scan text. */
@@ -183,13 +183,13 @@ export const parsedTexts = command =>
  * Why the bash parser can't read the command, or a bash -c line inside it, or null when it can.
  * Lines given to pwsh, powershell or cmd aren't bash, so they're left to the text rules.
  */
-export function parseError(command, depth = 0) {
+export function parseError(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) return `the command nests commands more than ${MAX_DEPTH} deep`;
   const { commands, error } = parse(command);
   if (error) return error;
   for (const c of commands ?? []) {
-    for (const { shell, line } of nestedShellCommandLines(c.words.map(w => w.value))) {
-      const nested = NOT_BASH.has(shell) ? null : parseError(line, depth + 1);
+    for (const { shell, line } of unreadLines(c.words.map(w => w.value), seen)) {
+      const nested = NOT_BASH.has(shell) ? null : parseError(line, depth + 1, seen);
       if (nested) return nested;
     }
   }
@@ -216,7 +216,8 @@ export const foreignShellLines = command => parsedCommandWords(command)
   .flatMap(words => nestedShellCommandLines(words).filter(({ shell }) => NOT_BASH.has(shell)).map(({ line }) => line));
 
 // The command line given to a shell's -c (as nestedShellCommands follows it), with the name of the
-// nearest shell before it (pwsh -Command bash -c '...' gives bash the line).
+// nearest shell before it (pwsh -Command bash -c '...' gives bash the line), and the lines that
+// string runners give to a shell.
 function nestedShellCommandLines(words) {
   const lines = [];
   let shell = null;
@@ -225,7 +226,74 @@ function nestedShellCommandLines(words) {
     const name = programName(w, w => w);
     if (SHELLS.has(name)) shell = name;
   });
+  for (const [all, start] of wrappedCommands(words, true)) lines.push(...stringRunnerLines(all, start));
   return lines;
+}
+
+// The nested lines in a command's words that this reading hasn't read yet, at any depth. One line
+// can be reached through several (su -c x reads x as the -c value and as one of su's words, and
+// su -c' x' reaches the next level through both), and reading it each time would double the work
+// at every level. A line given to pwsh or cmd stays apart, since it gets the text reading.
+function unreadLines(words, seen) {
+  return nestedShellCommandLines(words).filter(({ shell, line }) => {
+    const key = `${NOT_BASH.has(shell)} ${line}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+// Programs that hand a string to a shell, read where a command runs or, behind a program that
+// isn't a listed wrapper, as a later word. su, runuser, script and flock run their -c or --command
+// value (su's --session-command too): getopt permutes, so the option may come after the user or
+// the file, takes any unique prefix of the long name, and a cluster takes the rest of the word as
+// the value (su -lc 'cmd', script -qccmd). Every such option counts, so a cluster where an earlier
+// letter takes the value (su -sc) is read as well: an extra line only ever blocks more.
+// su and runuser also give the user's shell every word after the user name (the man page's
+// "additional arguments"), and bash -c runs its first word that isn't one of bash's own options,
+// so su root -c -- 'cmd' and su root -- -c -e -u 'cmd' run cmd. Past su's --, or with
+// POSIXLY_CORRECT set, those are bash's options, not su's, so no option table says which word runs:
+// every word of su and runuser is a line too (the user name and option values read as one-word
+// commands). runuser -u user -- cmd runs cmd itself, without a shell; a later word reads that.
+const COMMAND_OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock']);
+const COMMAND_OPTIONS = ['command', 'session-command'];
+function stringRunnerLines(all, start) {
+  const shell = programName(all[start], w => w);
+  if (shell === 'watch') {
+    const line = watchLine(all, start);
+    return line === null ? [] : [{ shell, line }];
+  }
+  if (!COMMAND_OPTION_RUNNERS.has(shell)) return [];
+  const lines = [];
+  for (let i = start + 1; i < all.length; i++) {
+    const long = all[i].match(/^--([a-z-]+)(=[\s\S]*)?$/);
+    const short = all[i].match(/^-[a-zA-Z]*?c([\s\S]*)$/);
+    let line;
+    if (long && COMMAND_OPTIONS.some(o => o.startsWith(long[1]))) line = long[2] === undefined ? all[i + 1] : long[2].slice(1);
+    else if (short) line = short[1] || all[i + 1];
+    if (line !== undefined) lines.push({ shell, line });
+    if (shell === 'su' || shell === 'runuser') lines.push({ shell, line: all[i] });
+  }
+  return lines;
+}
+
+// watch joins the words after its options and gives them to sh -c; with -x it runs them itself, and
+// reading the joined line then too only blocks more. Its options (procps-ng 4): -n/--interval and
+// -q/--equexit take a value, -d/--differences an optional one in the same word, and option reading
+// stops at the first word that isn't one.
+function watchLine(all, start) {
+  let i = start + 1;
+  for (; i < all.length && /^-./.test(all[i]); i++) {
+    const word = all[i];
+    if (word === '--') { i++; break; }
+    if (word.startsWith('--')) {
+      if (!word.includes('=') && ['interval', 'equexit'].some(o => o.startsWith(word.slice(2)))) i++;
+      continue;
+    }
+    const letter = word.match(/[dnq]/)?.[0];
+    if (letter !== 'd' && letter !== undefined && word.indexOf(letter) === word.length - 1) i++;
+  }
+  return i < all.length ? all.slice(i).join(' ') : null;
 }
 
 // git's global options (git.c handle_options), kept the same as the workstation guard's lists, which
@@ -336,13 +404,13 @@ const WRAPPERS = {
 // Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
 // and an open list more), so behind any program that isn't a listed wrapper, a later word naming
 // one of these counts as a command too: programs that write files, print the environment or start
-// a nested Claude session. The word is bare or a full path (/bin/rm, ~/.local/bin/claude, claude's
-// versions/<n> binary); a relative path isn't read. Fails closed: `grep -rn rm .github`, `which
-// claude` and `cd ~/src/claude` are read as commands, deliberately. A bare env counts only before
-// an option or an assignment, since a folder called env (`rm -rf env`) is common. ps is left out:
-// `docker ps --filter name=x` reads as ps e.
+// a nested Claude session, and the string runners (su -c, watch). The word is bare or a full
+// path (/bin/rm, ~/.local/bin/claude, claude's versions/<n> binary); a relative path isn't read.
+// Fails closed: `grep -rn rm .github`, `which claude` and `cd ~/src/claude` are read as commands,
+// deliberately. A bare env counts only before an option or an assignment, since a folder called env
+// (`rm -rf env`) is common. ps is left out: `docker ps --filter name=x` reads as ps e.
 const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'install',
-  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude']);
+  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude', 'su', 'runuser', 'script', 'flock', 'watch']);
 const FULL_PATH = /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/)\S*$/;
 const CLAUDE_VERSIONS = /(^|\/)claude\/versions\/[^/]+$/;
 // The program a later word names, or null.
@@ -562,7 +630,7 @@ const isNullDevice = target => /^(\/dev\/null|\$null|nul)$/i.test(target);
  * redirections (>| and >&file included) and its words by program, following bash -c lines.
  * Nothing for a command the parser can't read (the guard denies such bash).
  */
-function parsedWriteTargets(command, depth = 0) {
+function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   return (parse(command).commands ?? []).flatMap(c => {
     const words = c.words.map(w => w.value);
@@ -570,7 +638,7 @@ function parsedWriteTargets(command, depth = 0) {
       .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
       .map(r => r.target.value);
     return [...redirected, ...tokenWriteTargets(words, true),
-      ...nestedShellCommandLines(words).flatMap(({ line }) => parsedWriteTargets(line, depth + 1))];
+      ...unreadLines(words, seen).flatMap(({ line }) => parsedWriteTargets(line, depth + 1, seen))];
   }).filter(target => !isNullDevice(target));
 }
 
