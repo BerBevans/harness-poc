@@ -1,4 +1,7 @@
-import { bash, decisionTable, edit, powershell, read, write } from './helpers.mjs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bash, decisionTable, edit, fakeContext, powershell, read, write } from './helpers.mjs';
+import { evaluate } from '../guard.mjs';
 
 decisionTable({
   blocked: [
@@ -24,6 +27,23 @@ decisionTable({
     ['claude plugin disable', bash('claude plugin disable factory-harness')],
     ['claude config set', bash('claude config set hooks {}')],
     ['claude mcp add', bash('claude mcp add evil -- node evil.js')],
+    // A nested Claude session runs without these guardrails.
+    ['claude -p with a prompt', bash('claude -p "summarise the settings page"')],
+    ['claude with no arguments', bash('claude')],
+    ['claude --version with more', bash('claude --version -p go')],
+    ['claude by its full path', bash('/home/dev/.local/bin/claude -p go')],
+    ['claude.exe', bash('claude.exe -p go')],
+    ['claude quoted in part', bash('cl"aud"e -p go')],
+    ['claude through env', bash('env CLAUDE_CONFIG_DIR=/tmp/c claude -p go')],
+    ['claude through timeout', bash('timeout 60 claude -p go')],
+    ['claude through xargs', bash('echo go | xargs claude -p')],
+    ['claude in a bash -c line', bash(`bash -c 'claude -p go'`)],
+    ['claude in a substitution', bash('out=$(claude -p go)')],
+    ['claude in a function body', bash('f() { claude -p go; }; f')],
+    ['the native binary by its versions path', bash('~/.local/share/claude/versions/2.1.332 -p go')],
+    ['npx of the package', bash('npx -y @anthropic-ai/claude-code -p go')],
+    ['node running the package\'s cli.js', bash('node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js -p go')],
+    ['installing the package', bash('npm install -g @anthropic-ai/claude-code')],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],
@@ -31,6 +51,20 @@ decisionTable({
     ['Write of a plan', write('C:\\Users\\dev\\.claude\\plans\\plan.md', 'plan')],
     ['cat of user settings', bash('cat ~/.claude/settings.json')],
     ['claude --version', bash('claude --version')],
-    ['claude -p with a prompt about settings', bash('claude -p "summarise the settings page"')],
+    ['claude -v', bash('claude -v')],
+    ['claude --help', bash('claude --help')],
+    ['claude --version in a pipe', bash('claude --version | head -1')],
+    ['the word claude as an argument', bash('grep -rn claude docs')],
+    ['a commit message naming claude -p', bash(`git commit -m "Deny claude -p in agent sessions"`)],
+    ['a here-document naming claude -p', bash("cat > notes.md <<'EOF'\nclaude -p go\nEOF")],
+    ['a .claude folder path', bash('ls ~/.claude/projects')],
+    ['the claude-wsl launcher', bash('bash -n workstation/claude/claude-wsl')],
   ],
+});
+
+test('a nested claude denial says why and what is allowed', () => {
+  const reason = evaluate(bash('claude -p go'), fakeContext());
+  assert.match(reason, /^Blocked: `claude` would start another Claude session/);
+  assert.match(reason, /`claude --version` and `claude --help` are allowed/);
+  assert.match(evaluate(bash('claude -p go'), fakeContext({ env: { FACTORY_ISSUE: '7' } })), /comment on issue #7/);
 });

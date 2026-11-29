@@ -3,7 +3,9 @@
 // Session data the agent legitimately writes (memory, plans, todos) stays writable.
 
 import { expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import { commandWriteTargets, foreignShellLines, invocationsOf, parsedCommandWords, parsedTexts, programName } from '../lib/command.mjs';
+import {
+  commandWriteTargets, foreignShellLines, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands,
+} from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const WRITABLE_SESSION_FOLDERS = new Set(['projects', 'plans', 'todos']);
@@ -54,7 +56,37 @@ export function check(change, context) {
     ];
     const settingsOption = claudeArgs.flat().find(arg => /^--settings?(-sources)?(=|$)/.test(arg));
     if (settingsOption) return blocked(`\`claude ${settingsOption.split('=')[0]}\` changes which settings load`);
+
+    const nested = nestedClaude(change.command);
+    if (nested) {
+      return `Blocked: ${nested} would start another Claude session, which runs without these guardrails (one ` +
+        'started without --plugin-dir loads no guard at all). Do the work in this session; `claude --version` ' +
+        `and \`claude --help\` are allowed. ${nextStep}`;
+    }
   }
 
+  return null;
+}
+
+// A nested Claude session, read by the parser: claude (or a path whose folder is claude, as the
+// native install's versions/<n> binary is) where a command runs, through wrappers, at any depth;
+// and the npm package named anywhere a command reads it (npx @anthropic-ai/claude-code, node
+// .../@anthropic-ai/claude-code/cli.js). Only a lone --version or --help is allowed.
+const VERSION_OR_HELP = new Set(['--version', '-v', '--help', '-h']);
+// The package as a whole word: a spec (@anthropic-ai/claude-code@2.1.0) or a path into it, not a
+// mention inside a script or a search pattern.
+const CLAUDE_PACKAGE = /^[^\s'"]*@anthropic-ai\/claude-code(@[\w.-]+)?(\/\S*)?$/i;
+const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/[^/]+/.test(word.replace(/\\/g, '/'));
+
+function nestedClaude(command) {
+  for (const words of parsedCommandWords(command)) {
+    const run = wrappedCommands(words).find(([all, start]) => isClaudeProgram(all[start]));
+    if (run) {
+      const [all, start] = run;
+      const args = all.slice(start + 1);
+      if (!(args.length === 1 && VERSION_OR_HELP.has(args[0]))) return `\`${programName(all[start], w => w)}\``;
+    }
+    if (words.some(w => CLAUDE_PACKAGE.test(w))) return 'the `@anthropic-ai/claude-code` package';
+  }
   return null;
 }
