@@ -96,6 +96,9 @@ decisionTable({
     ['claude by its full path behind ionice', bash('ionice ~/.local/bin/claude -p go')],
     ['claude by a $HOME path behind ionice', bash('ionice "$HOME/.local/bin/claude" -p go')],
     ['the versions binary behind ionice', bash('ionice ~/.local/share/claude/versions/2.1.332 -p go')],
+    ['claude in an env -S string before another env', bash("ionice env -S 'claude -p go' env -i true")],
+    ['claude in an env -iS cluster behind ionice', bash("ionice env -iS'claude -p go'")],
+    ['claude in an abbreviated --split-string behind ionice', bash("ionice env --s='claude -p go'")],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],

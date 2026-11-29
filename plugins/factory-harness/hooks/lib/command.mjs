@@ -358,15 +358,21 @@ function laterCommand(tokens, i) {
 
 // One run per program name, so a long run of rm words stays linear: the first, whose arguments
 // include every later word, except env's last, the one most likely to have nothing left to run.
-// env's run is followed as a wrapper, so its -S string is read too.
+// env's run is followed as a wrapper, and every -S string after an env is read, since an earlier
+// env's string runs with the later env as an argument (env -S 'rm x' env -i true).
 function laterCommands(tokens, start) {
   const runs = new Map();
+  const splits = [];
   for (let i = start + 1; i < tokens.length; i++) {
+    if (runs.has('env')) {
+      const split = envSplitString(tokens[i], tokens[i + 1]);
+      if (split) splits.push(...wrappedCommands(tokenise(split.string).map(unquote), true));
+    }
     const name = laterCommand(tokens, i);
     if (!name) continue;
     if (!runs.has(name) || name === 'env') runs.set(name, [tokens, i]);
   }
-  return [...runs].flatMap(([name, run]) => (name === 'env' ? wrappedCommands(tokens, true, run[1]) : [run]));
+  return [...[...runs].flatMap(([name, run]) => (name === 'env' ? wrappedCommands(tokens, true, run[1]) : [run])), ...splits];
 }
 
 /**
@@ -394,19 +400,23 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
     while (i < tokens.length && tokens[i].startsWith('-')) {
       if (tokens[i] === '--') { i++; break; }
       const split = name === 'env' ? envSplitString(tokens[i], tokens[i + 1]) : null;
-      if (split !== null) found.push(...wrappedCommands(tokenise(split).map(unquote), laterWords));
-      i += wrapper.values.includes(tokens[i]) ? 2 : 1;
+      if (split) found.push(...wrappedCommands(tokenise(split.string).map(unquote), laterWords));
+      i += split?.takesNext || wrapper.values.includes(tokens[i]) ? 2 : 1;
     }
     start = i + (wrapper.skip ?? 0);
   }
   return found;
 }
 
-// The string env -S (--split-string) splits into a command, attached or separate, or null.
+// The string env -S splits into a command, as { string, takesNext }, or null: -S or a cluster
+// ending in it (-iS), and any prefix of --split-string, which getopt takes (--s, --split), attached
+// or separate. A cluster's S may be another letter's value (-uS); reading it as -S only blocks more.
 function envSplitString(option, next) {
-  if (option === '-S' || option === '--split-string') return next ?? '';
-  const attached = option.match(/^(?:-S|--split-string=)(.+)$/s);
-  return attached ? attached[1] : null;
+  const short = option.match(/^-[a-zA-Z0-9]*S(.*)$/s);
+  const long = option.match(/^--([a-z-]+)(?:=(.*))?$/s);
+  const attached = short ? short[1] : long && 'split-string'.startsWith(long[1]) ? long[2] ?? '' : null;
+  if (attached === null) return null;
+  return attached ? { string: attached, takesNext: false } : { string: next ?? '', takesNext: next !== undefined };
 }
 
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
