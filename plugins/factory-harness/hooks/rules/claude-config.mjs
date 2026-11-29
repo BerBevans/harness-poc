@@ -3,7 +3,7 @@
 // Session data the agent legitimately writes (memory, plans, todos) stays writable.
 
 import { expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import { commandWriteTargets, invocationsOf } from '../lib/command.mjs';
+import { commandWriteTargets, invocationsOf, parsedTexts } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const WRITABLE_SESSION_FOLDERS = new Set(['projects', 'plans', 'todos']);
@@ -33,7 +33,8 @@ export function check(change, context) {
     if (path) return blocked(`${path} is user-level Claude configuration`);
   }
 
-  if (/disableAllHooks/i.test(change.command ?? '') || /disableAllHooks/i.test(change.addedText)) {
+  const commandTexts = change.command ? [change.command, ...parsedTexts(change.command)] : [];
+  if ([...commandTexts, change.addedText].some(text => /disableAllHooks/i.test(text))) {
     return blocked('disableAllHooks would switch off every hook');
   }
 

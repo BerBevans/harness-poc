@@ -139,14 +139,27 @@ export function invocationsOf(command, program, read = unquote) {
  * Nothing for a line the parser can't read (parseError says why, and the guard denies such bash);
  * nesting deeper than MAX_DEPTH throws, so the guard fails closed.
  */
-export function parsedCommandWords(command, depth = 0) {
+export const parsedCommandWords = command => parsedCommands(command).map(c => c.words);
+
+/**
+ * The same reading with each simple command's assignments (`NAME=value`) and redirection targets
+ * as well as its words. Here-document delimiters aren't targets; their bodies are data.
+ */
+export function parsedCommands(command, depth = 0) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   const { commands } = parse(command);
   return (commands ?? []).flatMap(c => {
     const words = c.words.map(w => w.value);
-    return [words, ...nestedShellCommandLines(words).flatMap(({ line }) => parsedCommandWords(line, depth + 1))];
+    const assignments = c.assignments.map(a => `${a.name}=${a.value.value}`);
+    const redirectTargets = c.redirects.filter(r => !r.heredoc).map(r => r.target.value);
+    return [{ words, assignments, redirectTargets },
+      ...nestedShellCommandLines(words).flatMap(({ line }) => parsedCommands(line, depth + 1))];
   });
 }
+
+/** Every word, assignment and redirection target in bash's reading, for the rules that scan text. */
+export const parsedTexts = command =>
+  parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]);
 
 /**
  * Why the bash parser can't read the command, or a bash -c line inside it, or null when it can.
