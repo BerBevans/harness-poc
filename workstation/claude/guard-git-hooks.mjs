@@ -8,7 +8,8 @@
 // guard can't see (a command name or eval string known only when it runs, a shell reading
 // stdin from something it can't follow) is denied, and so is bash it can't parse. Under that,
 // the old text rules run as a floor (floorReason), so the guard is never weaker than the
-// pattern-matching one it replaced. PowerShell gets the text rules alone. Script files run by
+// pattern-matching one it replaced. The PowerShell tool, PowerShell and cmd started from bash,
+// and Windows programs are denied: nothing here uses them. Script files run by
 // an interpreter are not checked; pre-push and CI are the backstops.
 //
 // Allows by printing nothing; denies by printing a PreToolUse permission decision.
@@ -41,6 +42,9 @@ const REASON = {
     `evaluates it as arithmetic or an array subscript. ${NEXT_STEP}`,
   unparsed: detail => `Blocked: the guard couldn't parse this command (${detail}), so it failed closed. ${REWRITE_STEP}`,
   unseen: what => `Blocked: this runs code the guard can't see (${what}). ${REWRITE_STEP}`,
+  windows: what => `Blocked: ${what}. Nothing here uses PowerShell, cmd or Windows programs: everything is Linux, ` +
+    `so use bash, or a node script for anything longer. If the name only appears as text (a search or a message), ` +
+    `leave it out. ${NEXT_STEP}`,
   gitOption: option => `Blocked: "${option}" isn't on the guard's list of git's global options, so it can't tell ` +
     `which git subcommand runs. If git accepts it, the guard's list needs it added. The guard checks the word git ` +
     `wherever it appears, so if this isn't a git call (grep -rn git --include=...), put the other program's ` +
@@ -105,6 +109,11 @@ const COMMAND_ENV = /^(GIT_EDITOR|GIT_SEQUENCE_EDITOR|GIT_PAGER|GIT_SSH_COMMAND|
 
 const SHELLS = new Set(['bash', 'sh', 'dash', 'zsh', 'ksh', 'mksh', 'ash', 'fish']);
 const POWERSHELLS = new Set(['pwsh', 'powershell']);
+// PowerShell and cmd by name, Windows executables, and PowerShell or batch scripts. WSL interop
+// runs a Windows program under any name, so the sandbox (which stops one starting) is the control.
+const WINDOWS_NAME = /^(?:(?:pwsh(?:-preview)?|powershell|cmd)(?:\.exe)?|.+\.(?:exe|ps1|psm1|bat|cmd))$/i;
+const WINDOWS_DRIVE = /^\/mnt\/[a-z]\//i;
+const windowsName = word => norm(word.value).split('/').pop();
 // Interpreters and the options that pass them code inline. Their script files are not checked.
 const INTERPRETERS = {
   node: ['-e', '--eval', '-p', '--print'], nodejs: ['-e', '--eval', '-p', '--print'], bun: ['-e', '--eval', '-p', '--print'],
@@ -189,7 +198,11 @@ function makeContext(env) {
   const guardedDirs = homeForms(home).flatMap(f => [`${f}/.config/git`, `${f}/.claude/hooks`]);
   const termsPaths = [`${home}/.config/git/blocked-terms.txt`, `${home}/.config/git/blocked_terms.txt`, `${home}/.config/git`];
   if (termsFile) termsPaths.push(termsFile);
-  return { home, termsFile, mentionsTerms, guardedDirs, termsPaths };
+  // The PowerShell and Windows-program denials are for the WSL agent sessions. On Windows the guard
+  // runs in claude-admin, the supervised admin console, which keeps PowerShell. The platform is the
+  // hook's own, so an agent can't change it.
+  const windowsRules = (env.platform ?? process.platform) !== 'win32';
+  return { home, termsFile, mentionsTerms, guardedDirs, termsPaths, windowsRules };
 }
 
 // Text rules, kept from the pattern-matching guard, for text it can't parse: PowerShell, and
@@ -467,14 +480,20 @@ function resolveWord(word, facts) {
 
 // A variable used as a command name is allowed when every assignment to it ends in a literal
 // program name that isn't git, a shell, an interpreter or a wrapper (te="$dir/bin/te"; "$te").
-// The same holds for a path that ends in a literal program name ("$S/run.sh").
+// The same holds for a path that ends in a literal program name ("$S/run.sh"). A Windows program
+// name, or a path on a Windows drive, is never harmless, nor is a path whose variables are ever
+// given a Windows-drive value.
 function harmlessCommandVariable(word, facts) {
   const harmless = raw => {
-    const name = raw.replace(/["']/g, '').split('/').pop().toLowerCase().replace(/\.exe$/, '');
+    const plain = raw.replace(/["']/g, '');
+    if (WINDOWS_NAME.test(norm(plain).split('/').pop()) || WINDOWS_DRIVE.test(norm(plain))) return false;
+    const name = plain.split('/').pop().toLowerCase().replace(/\.exe$/, '');
     return /^[\w.+-]+$/.test(name) && !isUnsafe(name) && !['source', '.', 'alias'].includes(name);
   };
+  const onWindowsDrive = raw => [...raw.matchAll(/\$\{?([A-Za-z_]\w*)/g)]
+    .some(([, name]) => (facts.all.get(name) ?? []).some(value => WINDOWS_DRIVE.test(norm(value.replace(/["']/g, '')))));
   // Quoted, so a variable holding blanks can't split it into another command.
-  if (/\/[\w.+-]+["']?$/.test(word.raw)) return !hasUnquotedExpansion(word.raw) && harmless(word.raw);
+  if (/\/[\w.+-]+["']?$/.test(word.raw)) return !hasUnquotedExpansion(word.raw) && harmless(word.raw) && !onWindowsDrive(word.raw);
   const m = /^"?\$\{?([A-Za-z_]\w*)\}?"?$/.exec(word.raw);
   const raws = m && facts.all.get(m[1]);
   if (!raws || raws.length !== facts.counts.get(m[1])) return false;
@@ -569,6 +588,12 @@ function commandReason(original, ctx, nesting, facts) {
 
   // git, shell -c strings and inline interpreter code are checked wherever they appear, so a
   // wrapper the guard doesn't know (flock f git ..., find -exec sh -c ...) can't hide them.
+  // PowerShell, cmd and Windows program names are too, except on Windows itself (claude-admin).
+  const windows = ctx.windowsRules && words.find(w => WINDOWS_NAME.test(windowsName(w)));
+  if (windows) return REASON.windows(`\`${windowsName(windows)}\``);
+  if (ctx.windowsRules && start !== null && start < words.length && WINDOWS_DRIVE.test(norm(words[start].value))) {
+    return REASON.windows(`a program on a Windows drive (\`${words[start].value}\`)`);
+  }
   for (let i = 0; i < words.length; i++) {
     const name = commandName(words[i]);
     const rest = words.slice(i + 1);
@@ -906,7 +931,8 @@ export function evaluate(input, env) {
   const ctx = makeContext(env);
 
   if (typeof args.command === 'string') {
-    const reason = tool === 'PowerShell' ? textReason(args.command, ctx) : bashReason(args.command, ctx, 0);
+    const reason = tool !== 'PowerShell' ? bashReason(args.command, ctx, 0)
+      : ctx.windowsRules ? REASON.windows('the PowerShell tool') : textReason(args.command, ctx);
     if (reason) return reason;
   }
 

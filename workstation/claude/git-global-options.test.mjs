@@ -78,10 +78,22 @@ test('the denial names the option and says the list may need it', () => {
   assert.match(reason, /"--future-opt" isn't on the guard's list of git's global options/);
 });
 
-test('the text rules check every commit after an unknown option', () => {
-  const reason = decide({ tool_name: 'PowerShell', tool_input: { command: 'git --future-opt x commit -n -m y' } }, { home: '/home/dev' });
-  assert.ok(reason);
-  assert.equal(decide({ tool_name: 'PowerShell', tool_input: { command: 'git --no-pager commit -m y' } }, { home: '/home/dev' }), null);
+test('the PowerShell tool is denied outright, except on Windows (claude-admin), where the text rules read it', () => {
+  for (const command of ['git --future-opt x commit -n -m y', 'git --no-pager commit -m y']) {
+    assert.match(decide({ tool_name: 'PowerShell', tool_input: { command } }, { home: '/home/dev', platform: 'linux' }), /^Blocked: the PowerShell tool\./);
+  }
+  const windows = { home: 'C:\\Users\\dev', platform: 'win32' };
+  assert.ok(decide({ tool_name: 'PowerShell', tool_input: { command: 'git --future-opt x commit -n -m y' } }, windows));
+  assert.equal(decide({ tool_name: 'PowerShell', tool_input: { command: 'git --no-pager commit -m y' } }, windows), null);
+});
+
+test('on Windows (claude-admin) cmd and Windows programs are allowed; the git rules still apply', () => {
+  const windows = { home: 'C:\\Users\\dev', platform: 'win32' };
+  for (const command of ['cmd //c mklink a b', 'explorer.exe .', 'pwsh -c ls', '/mnt/c/Tools/thing --version']) {
+    assert.equal(decide({ tool_name: 'Bash', tool_input: { command } }, windows), null, command);
+    assert.match(decide({ tool_name: 'Bash', tool_input: { command } }, { home: '/home/dev', platform: 'linux' }), /^Blocked: /, command);
+  }
+  assert.match(decide({ tool_name: 'Bash', tool_input: { command: 'git commit -n -m x' } }, windows), /^Blocked: /);
 });
 
 // The factory plugin keeps its own copy of the lists (it ships without this folder), so the real-git
