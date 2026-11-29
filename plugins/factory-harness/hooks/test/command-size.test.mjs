@@ -56,6 +56,12 @@ test('a chain of env -S strings past the cap fails closed, quickly', () => {
   assert.doesNotThrow(() => evaluate(bash(folders(8)), fakeContext()));
   assert.throws(() => evaluate(bash(folders(9)), fakeContext()), /more than 8 folders it could copy into/);
   assert.doesNotThrow(() => evaluate(bash('cp' + ' -tx'.repeat(9) + ' a'), fakeContext()));
+  // Many distinct names into several folders fail closed too, quickly.
+  let names = 'cp';
+  for (let i = 0; names.length < MAX_COMMAND_BYTES - 20; i++) names += ` x${i}`;
+  const manyStart = performance.now();
+  assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 files into folders/);
+  assert.ok(performance.now() - manyStart < 4000);
   // watch's joined line holds the next watch, so a run of them nests past the depth limit.
   assert.throws(() => evaluate(bash('watch' + ' watch'.repeat(5000)), fakeContext()), /nests commands more than 4 deep/);
   // Nested -S strings behind an unlisted program share the budget, so the deepest under 32 KB
@@ -94,7 +100,8 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
     fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
     // Each source into the last argument as a folder, and many -t folders.
-    fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' x', ' -tx -ty'),
+    fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' x', ' -tx -ty'), fill('cp x', ' -v'),
+    distinct.replace(/^rm/, 'cp'),
     // su -c nested to the depth limit, the value apart and attached: a line reached through more
     // than one parent is read once.
     ...["su -c '", "su -c' "].map(open => {
