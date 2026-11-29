@@ -50,6 +50,13 @@ decisionTable({
     ['PowerShell env: listing', powershell('Get-ChildItem env:')],
     ['PowerShell token variable', powershell('Write-Host $env:CLAUDE_CODE_OAUTH_TOKEN')],
     ['dotnet user-secrets list', bash('dotnet user-secrets list --project src/Tasks')],
+    // The bash parser's reading: bash's own spellings of a path, a program or a variable name.
+    ['.env with a backslash', bash(String.raw`cat .e\nv`)],
+    ['printenv with a backslash', bash(String.raw`print\env`)],
+    ['env after an assignment', bash('X=1 env')],
+    ['export -p with a backslash', bash(String.raw`ex\port -p`)],
+    ['the Claude token variable with a backslash', bash(String.raw`echo $C\LAUDE_CODE_OAUTH_TOKEN`)],
+    ["the Claude token variable in a $'...' bash -c line", bash(String.raw`bash -c $'echo $\x43LAUDE_CODE_OAUTH_TOKEN'`)],
   ],
   allowed: [
     ['env running a command', bash('env DOTNET_CLI_TELEMETRY_OPTOUT=1 dotnet build')],

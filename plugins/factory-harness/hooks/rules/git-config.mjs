@@ -6,7 +6,7 @@
 // run, so setting, clearing or unsetting any of them is blocked whatever the key.
 
 import {
-  bashWord, commandWriteTargets, gitInvocations, hasShortFlag, invocationsOf, splitSegments, tokenisations, unquote,
+  bashWord, commandWriteTargets, gitInvocations, hasShortFlag, invocationsOf, parsedTexts, splitSegments, tokenisations, unquote,
 } from '../lib/command.mjs';
 import { pathForms, segments } from '../lib/paths.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
@@ -73,8 +73,10 @@ export function check(change, context) {
   }
   if (!change.command) return null;
 
-  // The raw text, and every word as written and as bash reads it (GIT''_CONFIG_COUNT, G\IT_CONFIG).
-  const words = splitSegments(change.command).flatMap(tokenisations).flat().flatMap(t => [unquote(t), bashWord(t)]);
+  // The raw text, every word as written and as bash reads it (GIT''_CONFIG_COUNT, G\IT_CONFIG), and
+  // the bash parser's reading (assignments, redirection targets and bash -c lines included).
+  const words = [...splitSegments(change.command).flatMap(tokenisations).flat().flatMap(t => [unquote(t), bashWord(t)]),
+    ...parsedTexts(change.command)];
   const variable = [change.command, ...words].map(text => text.match(GIT_CONFIG_VARIABLE)).find(Boolean);
   if (variable) {
     return `Blocked: ${variable[0]} changes git's settings, and a factory run sets git's settings through the ` +

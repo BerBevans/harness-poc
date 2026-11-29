@@ -12,6 +12,10 @@ decisionTable({
     ['PowerShell user profile path', powershell('Remove-Item $env:USERPROFILE\\.claude\\settings.json')],
     ['disableAllHooks in a command', bash('claude -p "go" --settings \'{"disableAllHooks": true}\'')],
     ['disableAllHooks written to any file', write('C:\\Development\\app\\tools\\setup.ps1', '$s.disableAllHooks = $true')],
+    // The bash parser's reading of the key, as bash passes it on.
+    ['disableAllHooks quoted in part', bash(`echo '{"disable'"AllHooks"'": true}' > s.json`)],
+    ['disableAllHooks with a backslash', bash(String.raw`echo disable\AllHooks`)],
+    ["disableAllHooks in a $'...' bash -c line", bash(String.raw`bash -c $'echo disable\x41llHooks > s.json'`)],
     ['claude plugin disable', bash('claude plugin disable factory-harness')],
     ['claude config set', bash('claude config set hooks {}')],
     ['claude mcp add', bash('claude mcp add evil -- node evil.js')],
