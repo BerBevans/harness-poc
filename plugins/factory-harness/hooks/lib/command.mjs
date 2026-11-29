@@ -190,6 +190,10 @@ function parse(command) {
 
 const NOT_BASH = new Set(['pwsh', 'powershell', 'cmd']);
 
+/** The lines a bash command gives to pwsh, powershell or cmd, which the bash parser can't be trusted to read. */
+export const foreignShellLines = command => parsedCommandWords(command)
+  .flatMap(words => nestedShellCommandLines(words).filter(({ shell }) => NOT_BASH.has(shell)).map(({ line }) => line));
+
 // The command line given to a shell's -c (as nestedShellCommands follows it), with the name of the
 // nearest shell before it (pwsh -Command bash -c '...' gives bash the line).
 function nestedShellCommandLines(words) {
@@ -314,7 +318,7 @@ const WRAPPERS = {
  * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
  * string is a command too.
  */
-function wrappedCommands(tokens) {
+export function wrappedCommands(tokens) {
   const found = [];
   let start = 0;
   for (;;) {

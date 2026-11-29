@@ -16,6 +16,10 @@ decisionTable({
     ['disableAllHooks quoted in part', bash(`echo '{"disable'"AllHooks"'": true}' > s.json`)],
     ['disableAllHooks with a backslash', bash(String.raw`echo disable\AllHooks`)],
     ["disableAllHooks in a $'...' bash -c line", bash(String.raw`bash -c $'echo disable\x41llHooks > s.json'`)],
+    ['claude --settings with a file', bash('claude -p "go" --settings s.json')],
+    ['claude --settings= with a file', bash('claude -p go --settings=s.json')],
+    ['claude --setting-sources', bash('claude -p go --setting-sources project')],
+    ['claude --settings in a pwsh line bash can\'t read', bash("pwsh -c 'claude -p go --settings s.json; if (1) {}'")],
     ['claude plugin disable', bash('claude plugin disable factory-harness')],
     ['claude config set', bash('claude config set hooks {}')],
     ['claude mcp add', bash('claude mcp add evil -- node evil.js')],
@@ -26,5 +30,6 @@ decisionTable({
     ['Write of a plan', write('C:\\Users\\dev\\.claude\\plans\\plan.md', 'plan')],
     ['cat of user settings', bash('cat ~/.claude/settings.json')],
     ['claude --version', bash('claude --version')],
+    ['claude -p with a prompt about settings', bash('claude -p "summarise the settings page"')],
   ],
 });
