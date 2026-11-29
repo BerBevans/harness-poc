@@ -3,7 +3,7 @@
 // Session data the agent legitimately writes (memory, plans, todos) stays writable.
 
 import { expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import { commandWriteTargets, invocationsOf, parsedTexts } from '../lib/command.mjs';
+import { commandWriteTargets, invocationsOf, parsedCommandWords, parsedTexts, programName } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const WRITABLE_SESSION_FOLDERS = new Set(['projects', 'plans', 'todos']);
@@ -44,6 +44,13 @@ export function check(change, context) {
 
     const configCommand = invocationsOf(change.command, 'claude').find(args => CONFIG_SUBCOMMANDS.has(args[0]?.toLowerCase()));
     if (configCommand) return blocked(`\`claude ${configCommand[0]}\` changes which plugins, settings or servers load`);
+    // --settings loads a settings file or JSON that can switch hooks off (disableAllHooks behind a
+    // JSON escape), and --setting-sources leaves out the user's settings. Bash is read by the parser
+    // alone, so a here-document that mentions the options (a commit message) is data, not a command.
+    const claudeArgs = change.tool !== 'Bash' ? invocationsOf(change.command, 'claude')
+      : parsedCommandWords(change.command).map(words => words.slice(words.findIndex(w => programName(w, w => w) === 'claude') + 1 || words.length));
+    const settingsOption = claudeArgs.flat().find(arg => /^--settings?(-sources)?(=|$)/.test(arg));
+    if (settingsOption) return blocked(`\`claude ${settingsOption.split('=')[0]}\` changes which settings load`);
   }
 
   return null;

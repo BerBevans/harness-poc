@@ -314,7 +314,7 @@ const WRAPPERS = {
  * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
  * string is a command too.
  */
-function wrappedCommands(tokens) {
+export function wrappedCommands(tokens) {
   const found = [];
   let start = 0;
   for (;;) {
