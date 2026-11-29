@@ -180,11 +180,14 @@ const NOT_BASH = new Set(['pwsh', 'powershell', 'cmd']);
 // The command line given to a shell's -c (as nestedShellCommands follows it), with the name of the
 // nearest shell before it (pwsh -Command bash -c '...' gives bash the line).
 function nestedShellCommandLines(words) {
-  const shells = words.map(w => programName(w, w => w)).map(name => SHELLS.has(name) ? name : null);
-  return words.flatMap((w, i) => {
-    const shell = shells.slice(0, i).findLast(Boolean);
-    return shell && words[i + 1] !== undefined && /^(-[a-z]*c[a-z]*|\/c)$/i.test(w) ? [{ shell, line: words[i + 1] }] : [];
+  const lines = [];
+  let shell = null;
+  words.forEach((w, i) => {
+    if (shell && words[i + 1] !== undefined && /^(-[a-z]*c[a-z]*|\/c)$/i.test(w)) lines.push({ shell, line: words[i + 1] });
+    const name = programName(w, w => w);
+    if (SHELLS.has(name)) shell = name;
   });
+  return lines;
 }
 
 // git's global options (git.c handle_options), kept the same as the workstation guard's lists, which
@@ -252,6 +255,7 @@ const DELETES_OR_OVERWRITES_ALL_ARGS = new Set([
 const COPIES_TO_LAST_ARG = new Set(['cp', 'copy', 'copy-item', 'cpi', 'install', 'xcopy', 'robocopy']);
 const EDITS_IN_PLACE = new Set(['sed', 'perl']);
 const GIT_SUBCOMMANDS_THAT_WRITE_PATHS = new Set(['checkout', 'restore', 'rm', 'mv']);
+const WRITING_PROGRAMS = new Set([...DELETES_OR_OVERWRITES_ALL_ARGS, ...COPIES_TO_LAST_ARG, ...EDITS_IN_PLACE, 'dd', 'git']);
 
 /** The paths a command segment writes, overwrites or deletes, as written in the command. */
 export function writeTargets(segment) {
@@ -278,7 +282,7 @@ export function writeTargets(segment) {
 
 // The paths a simple command's words name as written, deleted or overwritten. Each command it
 // runs is checked, whatever wraps it.
-const tokenWriteTargets = tokens => wrappedCommands(tokens).flatMap(programWriteTargets);
+const tokenWriteTargets = tokens => wrappedCommands(tokens).flatMap(([words, start]) => programWriteTargets(words, start));
 
 // Commands that run the command after their options, as the workstation guard lists them. `values`:
 // options taking a separate value; `skip`: positional words before the command (timeout's duration).
@@ -292,27 +296,29 @@ const WRAPPERS = {
 };
 
 /**
- * The command a simple command runs, and the one each wrapper in front of it runs in turn. Every
- * pass uses up at least one word, so the loop ends without a cap. env -S's string is a command too.
+ * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
+ * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
+ * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
+ * string is a command too.
  */
 function wrappedCommands(tokens) {
   const found = [];
-  let rest = tokens;
+  let start = 0;
   for (;;) {
-    rest = rest.slice(Math.max(0, rest.findIndex(t => !isEnvAssignment(t))));
-    if (rest.length === 0 || rest.every(isEnvAssignment)) break;
-    found.push(rest);
-    const name = programName(rest[0]);
+    while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
+    if (start >= tokens.length) break;
+    found.push([tokens, start]);
+    const name = programName(tokens[start]);
     const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
     if (!wrapper) break;
-    let i = 1;
-    while (i < rest.length && rest[i].startsWith('-')) {
-      if (rest[i] === '--') { i++; break; }
-      const split = name === 'env' ? envSplitString(rest[i], rest[i + 1]) : null;
+    let i = start + 1;
+    while (i < tokens.length && tokens[i].startsWith('-')) {
+      if (tokens[i] === '--') { i++; break; }
+      const split = name === 'env' ? envSplitString(tokens[i], tokens[i + 1]) : null;
       if (split !== null) found.push(...wrappedCommands(tokenise(split).map(unquote)));
-      i += wrapper.values.includes(rest[i]) ? 2 : 1;
+      i += wrapper.values.includes(tokens[i]) ? 2 : 1;
     }
-    rest = rest.slice(i + (wrapper.skip ?? 0));
+    start = i + (wrapper.skip ?? 0);
   }
   return found;
 }
@@ -324,11 +330,12 @@ function envSplitString(option, next) {
   return attached ? attached[1] : null;
 }
 
-// The paths one command's words name as written, deleted or overwritten, by program.
-function programWriteTargets(tokens) {
+// The paths one command's words (from start on) name as written, deleted or overwritten, by program.
+function programWriteTargets(words, start) {
   const targets = [];
-  const program = programName(tokens[0]);
-  const args = tokens.slice(1);
+  const program = programName(words[start]);
+  if (!WRITING_PROGRAMS.has(program)) return targets;
+  const args = words.slice(start + 1);
   const plainArgs = args.filter(a => !isOption(a));
 
   if (DELETES_OR_OVERWRITES_ALL_ARGS.has(program)) targets.push(...plainArgs);

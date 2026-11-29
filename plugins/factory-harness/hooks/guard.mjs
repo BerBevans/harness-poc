@@ -19,9 +19,20 @@ import * as gitConfig from './rules/git-config.mjs';
 
 const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, destructiveGit];
 
+// Commands longer than this are denied before any rule reads them. The rules' cost grows faster
+// than the command's length, and a hook that runs past its timeout blocks the call anyway, so this
+// keeps the guard well inside its time with a message that says what to do. The longest command
+// seen in real sessions is about 10 KB.
+export const MAX_COMMAND_BYTES = 32 * 1024;
+
 /** Returns a denial reason, or null to allow. */
 export function evaluate(input, context) {
   const change = describeChange(input, context);
+  if (change.command && Buffer.byteLength(change.command, 'utf8') > MAX_COMMAND_BYTES) {
+    return `Blocked: this command is longer than the guard checks (${MAX_COMMAND_BYTES / 1024} KB). ` +
+      'Write the script to a file with the Write tool and run the file, or split the command into smaller ones. ' +
+      nextStepAfterBlock(context.env);
+  }
   for (const rule of RULES) {
     const reason = rule.check(change, context);
     if (reason) return reason;
