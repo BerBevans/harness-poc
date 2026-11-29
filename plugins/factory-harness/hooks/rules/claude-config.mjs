@@ -61,7 +61,8 @@ export function check(change, context) {
     if (nested) {
       return `Blocked: ${nested} would start another Claude session, which runs without these guardrails (one ` +
         'started without --plugin-dir loads no guard at all). Do the work in this session; `claude --version` ' +
-        `and \`claude --help\` are allowed. ${nextStep}`;
+        'and `claude --help` are allowed. If `claude` is only an argument to another program (a search, say), ' +
+        `run that program without the wrapper in front of it. ${nextStep}`;
     }
   }
 
@@ -85,34 +86,40 @@ function onlyLooksUp(runs, index) {
     all.slice(start + 1, runs[j + 1][1]).some(w => /^-[a-zA-Z]*[vV]/.test(w)));
 }
 
-// The wrapper chains a command could run, read two ways. The shared wrapper table lists the options
-// that take a value; one it doesn't list (xargs --max-chars 100, stdbuf --output L, sudo -Eu root)
-// would make its value read as the program and hide what follows. So the words are also read with
-// every long option, or cluster of short ones, taking the next word as its value unless that word is
-// itself an option (joined as --opt=value, which the table then skips). Two readings, so it stays
-// linear in the command's length.
-const MAY_TAKE_VALUE = /^(--[^=]+|-[a-zA-Z]{2,})$/;
-function withValuesJoined(words) {
-  const joined = [];
-  for (let i = 0; i < words.length; i++) {
-    const next = words[i + 1];
-    if (MAY_TAKE_VALUE.test(words[i]) && words[i] !== '--' && next !== undefined && !next.startsWith('-')) {
-      joined.push(`${words[i]}=${next}`);
-      i++;
-    } else joined.push(words[i]);
+// Behind a wrapper, which word runs depends on which options take a value, and the wrapper table
+// can't list them all (xargs --max-chars 100, sudo --user root --login, flock -c, env -S '-i ...').
+// So when a command's program is a wrapper, any later word naming claude counts, as does a word in
+// a string the wrapper splits (env -S), unless a step of the chain is command -v. A wrapper running
+// another program with claude as an argument (timeout 5 grep claude) is denied too, deliberately.
+const WRAPPER_NAMES = new Set(['env', 'sudo', 'doas', 'xargs', 'stdbuf', 'nice', 'timeout', 'nohup', 'setsid',
+  'flock', 'time', 'exec', 'command', 'builtin']);
+const lone = args => args.length === 1 && VERSION_OR_HELP.has(args[0]);
+
+// The first word after a wrapper that names claude and isn't a lone --version or --help, also
+// reading the parts of a string the wrapper may split (env -S). Positions, not copies, keep it linear.
+function laterClaude(all, first) {
+  const loneAfter = (list, k, rest) => list.length - k - 1 + rest === 1 && VERSION_OR_HELP.has(list[k + 1] ?? all[all.length - rest]);
+  for (let i = first + 1; i < all.length; i++) {
+    const rest = all.length - i - 1;
+    if (isClaudeProgram(all[i]) && !(rest === 1 && VERSION_OR_HELP.has(all[i + 1]))) return all[i];
+    const split = all[i].match(/^(?:-[a-zA-Z]*S|--split-string=)(.+)$/s)?.[1] ?? (/\s/.test(all[i]) ? all[i] : null);
+    if (split === null) continue;
+    const parts = split.trim().split(/\s+/);
+    const k = parts.findIndex((part, n) => isClaudeProgram(part) && !loneAfter(parts, n, rest));
+    if (k >= 0) return parts[k];
   }
-  return joined;
+  return null;
 }
-const chains = words => [wrappedCommands(words), wrappedCommands(withValuesJoined(words))];
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const run = chains(words).map(runs => runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index)))
-      .find(Boolean);
-    if (run) {
-      const [all, start] = run;
-      const args = all.slice(start + 1);
-      if (!(args.length === 1 && VERSION_OR_HELP.has(args[0]))) return `\`${programName(all[start], w => w)}\``;
+    const runs = wrappedCommands(words);
+    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index));
+    if (run && !lone(run[0].slice(run[1] + 1))) return `\`${programName(run[0][run[1]], w => w)}\``;
+    const [all, first] = runs[0] ?? [];
+    if (!run && all && WRAPPER_NAMES.has(programName(all[first], w => w)) && !runs.some((r, index) => onlyLooksUp(runs, index))) {
+      const later = laterClaude(all, first);
+      if (later) return `\`${programName(later, w => w)}\` after \`${programName(all[first], w => w)}\``;
     }
     if (words.some(w => CLAUDE_PACKAGE.test(w))) return 'the `@anthropic-ai/claude-code` package';
   }
