@@ -41,6 +41,7 @@ decisionTable({
     ['claude in a script -c line', bash("script -qc 'claude -p go' /dev/null")],
     ['claude in a watch line', bash("watch -n 60 'claude -p go'")],
     ['claude in a su -c line', bash("su -c 'claude -p go' ci")],
+    ['claude after runuser -c --', bash("runuser root -c -- 'claude -p go'")],
     ['claude in a substitution', bash('out=$(claude -p go)')],
     ['claude in a function body', bash('f() { claude -p go; }; f')],
     ['the native binary by its versions path', bash('~/.local/share/claude/versions/2.1.332 -p go')],

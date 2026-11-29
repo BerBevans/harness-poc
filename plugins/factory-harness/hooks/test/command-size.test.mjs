@@ -87,7 +87,7 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
     // String runners: every -c value is a line of its own, and watch joins the rest.
     fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
-    fill('watch', ' -n'), fill('watch', " ';'"),
+    fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

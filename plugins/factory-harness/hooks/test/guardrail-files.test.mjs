@@ -82,6 +82,11 @@ decisionTable({
     ['su --comm abbreviated, with a separate value', bash("su --comm 'rm .editorconfig'")],
     ['su --session-command=', bash("su --session-command='rm .editorconfig'")],
     ['runuser -c', bash("runuser nobody -c 'rm .editorconfig'")],
+    // su passes the words after the user to the shell, and bash -c runs the first that isn't an option.
+    ['su -c --, then the line', bash("su root -c -- 'rm .editorconfig'")],
+    ['su -c -e, then the line', bash("su root -c -e 'rm .editorconfig'")],
+    ['su - with the user, -c --, then the line', bash("su - root -c -- 'rm .editorconfig'")],
+    ['runuser -c --, then the line', bash("runuser root -c -- 'rm .editorconfig'")],
     ['script -c with its log file', bash("script -q -c 'rm .editorconfig' /dev/null")],
     ['script -qc with the value attached', bash("script -qc'rm .editorconfig' /dev/null")],
     ['flock -c after its lock file', bash("flock /tmp/x.lock -c 'rm .editorconfig'")],
@@ -156,6 +161,9 @@ decisionTable({
     ['nice around a build', bash('nice -n 10 dotnet build')],
     ['watch running a harmless line', bash("watch -n 5 'git status; ls .github'")],
     ['su -c reading a guarded file', bash("su -c 'cat .editorconfig'")],
+    // An option's value isn't a line; the user name is, as a one-word command.
+    ['su with a shell, a group and a user', bash("su -s /bin/bash -g wheel --whitelist-environment X -c 'ls' git")],
+    ['runuser -u, then a harmless command', bash('runuser -u nobody -- ls')],
     ['script -c around a build', bash("script -q -c 'dotnet build' /dev/null")],
     ['gh run watch', bash('gh run watch 123 --exit-status')],
     ['npm run watch', bash('npm run watch')],

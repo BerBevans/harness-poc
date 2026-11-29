@@ -11,6 +11,7 @@ decisionTable({
     ['push --force in a watch line', bash("watch -n 60 'git push --force'")],
     ['push -f in a flock -c line', bash("flock /tmp/x.lock -c 'git push -f'")],
     ['push -f in a su --command line', bash("su ci --command 'git push -f'")],
+    ['push --force after su -c -e', bash("su root -c -e 'git push --force'")],
     ['push -fu cluster', bash('git push -fu origin feature/42')],
     ['push --force-with-lease', bash('git push --force-with-lease origin feature/42')],
     ['push + refspec', bash('git push origin +feature/42')],
