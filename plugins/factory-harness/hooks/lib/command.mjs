@@ -22,6 +22,8 @@ function splitOutsideQuotes(command, backslashEscapes) {
     if (backslashEscapes && quote === '"' && char === '\\') { current += char + (command[++i] ?? ''); continue; }
     if (quote) { if (char === quote) quote = null; current += char; continue; }
     if (backslashEscapes && char === '\\') { current += char + (command[++i] ?? ''); continue; }
+    // $$ is the shell's process ID, so a quote after it is a plain one ($$'x' is the PID, then 'x').
+    if (backslashEscapes && char === '$' && command[i + 1] === '$') { current += '$$'; i++; continue; }
     // bash's $'...', where a backslash escapes the next character, \' included.
     if (backslashEscapes && char === '$' && command[i + 1] === "'") {
       let end = i + 2;
