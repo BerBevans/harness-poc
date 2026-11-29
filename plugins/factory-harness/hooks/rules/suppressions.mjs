@@ -155,8 +155,10 @@ export function findNewSuppressions(normalisedPath, addedText, removedText = '')
   return found;
 }
 
-// An escape out of range (\UFFFFFFFF) has no character; the line is then scanned as written.
-const decodedEscapes = line => { try { return ansiC(line); } catch { return line; } };
+// A \U escape past U+10FFFF has no character, so it's dropped before decoding; one such escape
+// mustn't leave the rest of the line undecoded. (\x and \u can't go out of range.)
+const decodedEscapes = line =>
+  ansiC(line.replace(/\\U([0-9a-fA-F]{1,8})/g, (escape, hex) => parseInt(hex, 16) > 0x10FFFF ? '' : escape));
 
 export function check(change, context) {
   const nextStep = nextStepAfterBlock(context.env);

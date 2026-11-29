@@ -86,6 +86,8 @@ decisionTable({
     ['a pragma quoted in parts', bash(`echo '#pragma warn'"ing disable CS1591" >> src/Tasks/TaskService.cs`)],
     ['a pragma split across echo arguments', bash(`echo '#pragma' warning disable CS1591 >> src/Tasks/TaskService.cs`)],
     ['a Skip split across echo arguments', bash(`echo '[Fact(Skip' '= "x")]' >> tests/Tasks.Tests/TaskTests.cs`)],
+    ['a printf pragma next to an escape with no character',
+      bash(String.raw`printf '\x23pragma warning disable CS1591\n\UFFFFFFFF' >> src/Tasks/TaskService.cs`)],
     // The command is scanned once per kind of file it writes, so each kind must still be checked.
     ['a pragma written after a write to a file it doesn\'t apply to',
       bash('echo x > notes.txt; echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
