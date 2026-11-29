@@ -167,9 +167,14 @@ export function check(change, context) {
   }
 
   if (change.command) {
-    for (const target of commandWriteTargets(change.command)) {
-      const found = findNewSuppressions(target.replace(/\\/g, '/').toLowerCase(), change.command);
-      if (found.length > 0) return blocked(found);
+    // The answer depends only on the command and the kind of file, so the command is scanned once
+    // per kind rather than once per target (a long `rm a.cs a.cs ...` was quadratic).
+    const byKind = new Map();
+    for (const target of new Set(commandWriteTargets(change.command))) {
+      const path = target.replace(/\\/g, '/').toLowerCase();
+      const kind = `${isCodeFile(path)} ${isProjectFile(path)} ${EF_MIGRATION_FILE.test(path)}`;
+      if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, change.command));
+      if (byKind.get(kind).length > 0) return blocked(byKind.get(kind));
     }
   }
 

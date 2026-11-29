@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bash, fakeContext, powershell } from './helpers.mjs';
-import { evaluate, MAX_COMMAND_BYTES } from '../guard.mjs';
+import { createContext, evaluate, MAX_COMMAND_BYTES } from '../guard.mjs';
 
 const padded = (bytes, prefix = 'echo ') => prefix + 'a'.repeat(bytes - prefix.length);
 
@@ -31,20 +31,26 @@ test('the limit counts bytes, not characters', () => {
   assert.match(evaluate(bash(command), fakeContext()), /longer than the guard checks/);
 });
 
-// Shapes that were quadratic before the guard passed positions and kept the nearest shell as it went:
-// at this size a run of wrappers or arguments took 7-16 s, past the hook's 10 s timeout.
+// Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
+// long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
+// The real context resolves every path on disk, so its cost is measured too.
 test('the longest commands the guard reads finish well inside the hook timeout', () => {
   const fill = (prefix, unit, suffix = '') =>
     prefix + unit.repeat(Math.floor((MAX_COMMAND_BYTES - prefix.length - suffix.length) / unit.length)) + suffix;
+  let distinct = 'rm';
+  for (let i = 0; distinct.length < MAX_COMMAND_BYTES - 10; i++) distinct += ` x${i}`;
   const shapes = [
-    fill('', 'nohup ', 'rm x'), fill('', 'sudo -u x ', 'rm x'), fill('rm', ' x'), fill('echo', ' word'),
-    fill('echo', ' env -S'), fill('echo', ' sh -c'), fill('echo', " 'a'"), fill('echo', ' $(a)'),
+    fill('', 'nohup ', 'rm x'), fill('', 'sudo -u x ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
+    fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'), fill('echo', ' sh -c'),
+    fill('echo', " 'a'"), fill('echo', ' $(a)'),
   ];
-  for (const command of shapes) {
-    assert.ok(Buffer.byteLength(command) <= MAX_COMMAND_BYTES);
-    const start = performance.now();
-    evaluate(bash(command), fakeContext());
-    const elapsed = performance.now() - start;
-    assert.ok(elapsed < 4000, `${command.slice(0, 20)}... took ${elapsed.toFixed(0)} ms`);
+  for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
+    for (const command of shapes) {
+      assert.ok(Buffer.byteLength(command) <= MAX_COMMAND_BYTES);
+      const start = performance.now();
+      evaluate({ ...bash(command), cwd: process.cwd() }, context);
+      const elapsed = performance.now() - start;
+      assert.ok(elapsed < 4000, `${name} context: ${command.slice(0, 20)}... took ${elapsed.toFixed(0)} ms`);
+    }
   }
 });

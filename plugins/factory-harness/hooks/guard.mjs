@@ -74,10 +74,16 @@ export function resolveLinks(filePath, hops = 0) {
 }
 
 export function createContext(env = process.env) {
+  // One hook call checks one tool call, so a path's resolution is kept for the rest of the call.
+  const resolved = new Map();
   return {
     home: os.homedir(),
     env,
-    realpath: filePath => resolveLinks(String(filePath)),
+    realpath: filePath => {
+      const key = String(filePath);
+      if (!resolved.has(key)) resolved.set(key, resolveLinks(key));
+      return resolved.get(key);
+    },
     readFile: filePath => {
       try {
         return fs.readFileSync(filePath, 'utf8');
