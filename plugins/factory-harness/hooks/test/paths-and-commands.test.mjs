@@ -113,6 +113,12 @@ test("the bash split reads $'...' with \\' in it, so the command after one is st
 test("PowerShell, and a pwsh line in bash, with a $'...' string with \\' in it are denied: only the text rules read them", () => {
   assert.match(evaluate(powershell(String.raw`Write-Host $'a\'; Remove-Item x`), fakeContext()), /can't split/);
   assert.match(evaluate(bash(String.raw`pwsh -c "Write-Host $'a\'; Remove-Item x"`), fakeContext()), /can't split/);
+  assert.match(evaluate(bash(String.raw`bash -c "pwsh -c 'Write-Host \$'\''a\'\''; ls'"`), fakeContext()), /can't split/);
+});
+
+test("$$ before a quote is the process ID, so the quote after it is a plain one", () => {
+  const segments = splitSegments(String.raw`echo \' $$'\' ; git push -f origin x ; echo ''`);
+  assert.ok(segments.some(s => s.startsWith('git push -f')), JSON.stringify(segments));
 });
 
 // A context whose realpath follows the symlinks given, as the guard's does on disk.
