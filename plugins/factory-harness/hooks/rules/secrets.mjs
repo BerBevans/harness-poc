@@ -68,13 +68,14 @@ function psPrintsEnvironment(args) {
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg.startsWith('-')) {
-      // A short cluster ending in a value letter (-fu runner) takes the next word too.
-      if (PS_OPTS_WITH_VALUE.has(arg) || /^-[A-Za-z]*[uUgGpCoOtqsk]$/.test(arg)) i++;
+      // A value letter takes the rest of its cluster (-oargs), or the next word when it ends the cluster (-fu runner).
+      if (PS_OPTS_WITH_VALUE.has(arg) || /^-[^uUgGpCoOtqsk]*[uUgGpCoOtqsk]$/.test(arg)) i++;
       continue;
     }
-    // A BSD cluster: the letters before any value letter, where an e means the environment.
-    if (/^[acefhjlmnrsuvwxSTXZ]*e/.test(arg)) return true;
-    if (/[oOpqtUk]/.test(arg)) i++;
+    // A BSD cluster: an e before any value letter means the environment (any other letter there is
+    // either a flag or a ps error). A value letter takes the rest of the word, or the next word when it ends it.
+    if (/^[^oOpqtUk]*e/.test(arg)) return true;
+    if (/^[^oOpqtUk]*[oOpqtUk]$/.test(arg)) i++;
   }
   return false;
 }
