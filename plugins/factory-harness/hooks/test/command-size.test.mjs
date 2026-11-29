@@ -45,6 +45,8 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('echo', " 'a'"), fill('echo', ' $(a)'),
     fill('', 'command ', 'echo x'), fill('', 'command -p ', 'echo x'), fill('', 'command ', 'claude -p go'),
     fill('', 'env -u x ', 'claude -p go'),
+    // Later bare words behind a program that isn't a listed wrapper.
+    fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

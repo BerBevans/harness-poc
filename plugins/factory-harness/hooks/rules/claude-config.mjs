@@ -62,7 +62,7 @@ export function check(change, context) {
       return `Blocked: ${nested} would start another Claude session, which runs without these guardrails (one ` +
         'started without --plugin-dir loads no guard at all). Do the work in this session; `claude --version` ' +
         'and `claude --help` are allowed. If `claude` is only an argument to another program (a search, say), ' +
-        `run that program without the wrapper in front of it. ${nextStep}`;
+        `write it so that it isn't a bare word, as the pattern \`[c]laude\` does. ${nextStep}`;
     }
   }
 
@@ -124,7 +124,7 @@ function laterClaude(all, first) {
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const runs = wrappedCommands(words);
+    const runs = wrappedCommands(words, true);
     // Every claude step, not just the first (env -S 'claude --version' claude -p go).
     const lookup = lookupFrom(runs);
     const run = runs.find(([all, start], index) => index < lookup && isClaudeProgram(all[start]) && !lone(all.slice(start + 1)));

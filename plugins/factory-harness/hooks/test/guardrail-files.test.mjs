@@ -38,6 +38,13 @@ decisionTable({
     ['env -S attached', bash("env -S'rm global.json'")],
     ['env --split-string=', bash("env --split-string='rm global.json'")],
     ['a wrapper in PowerShell', powershell('command rm .editorconfig')],
+    // Behind a program that isn't a listed wrapper, a later bare word naming a writing program.
+    ['ionice, then rm', bash('ionice -c 3 rm .editorconfig')],
+    ['taskset with its mask, then rm', bash('taskset -c 0 rm .editorconfig')],
+    ['chroot, then cp', bash('chroot / cp x .editorconfig')],
+    ['find -exec rm', bash("find . -name x -exec rm .editorconfig ';'")],
+    ['parallel rm', bash('parallel rm ::: .editorconfig')],
+    ['two unlisted programs, then sed -i', bash("strace -f ionice sed -i 's/a/b/' .editorconfig")],
     ['rm after a here-document whose prose has an apostrophe',
       bash("cat > notes.md <<'EOF'\nthe docs' note\nEOF\nrm Directory.Build.props")],
     ['rm inside bash -c after an apostrophe', bash(`bash -c "echo it's; rm global.json"`)],

@@ -320,7 +320,7 @@ export function writeTargets(segment) {
 
 // The paths a simple command's words name as written, deleted or overwritten. Each command it
 // runs is checked, whatever wraps it.
-const tokenWriteTargets = tokens => wrappedCommands(tokens).flatMap(([words, start]) => programWriteTargets(words, start));
+const tokenWriteTargets = (tokens, laterWords = false) => wrappedCommands(tokens, laterWords).flatMap(([words, start]) => programWriteTargets(words, start));
 
 // Commands that run the command after their options, as the workstation guard lists them. `values`:
 // options taking a separate value; `skip`: positional words before the command (timeout's duration).
@@ -333,13 +333,41 @@ const WRAPPERS = {
   flock: { values: ['-w', '--timeout', '-E', '--conflict-exit-code'], skip: 1 },
 };
 
+// Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
+// and an open list more), so behind any program that isn't a listed wrapper, a later bare word
+// naming one of these counts as a command too: programs that write files, print the environment or
+// start a nested Claude session. Fails closed: `grep -rn rm .github` and `which claude` are read
+// as commands, deliberately. A bare env counts only before an option or an assignment, since a
+// folder called env (`rm -rf env`) is common. ps is left out: `docker ps --filter name=x` reads as ps e.
+const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'dd', 'sed',
+  'perl', 'printenv', 'env', 'claude']);
+function isLaterCommand(tokens, i) {
+  const word = tokens[i];
+  if (/[\s/\\]/.test(word) || !LATER_COMMANDS.has(programName(word))) return false;
+  return programName(word) !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '');
+}
+
+// One run per program name, so a long run of rm words stays linear: the first, whose arguments
+// include every later word, except env's last, the one most likely to have nothing left to run.
+function laterCommands(tokens, start) {
+  const runs = new Map();
+  for (let i = start + 1; i < tokens.length; i++) {
+    if (!isLaterCommand(tokens, i)) continue;
+    const name = programName(tokens[i]);
+    if (!runs.has(name) || name === 'env') runs.set(name, [tokens, i]);
+  }
+  return [...runs.values()];
+}
+
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
  * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
- * string is a command too.
+ * string is a command too. With laterWords, so is a later bare word naming a program in
+ * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
+ * the text readings also see prose (a here-document's body) as words.
  */
-export function wrappedCommands(tokens) {
+export function wrappedCommands(tokens, laterWords = false) {
   const found = [];
   let start = 0;
   for (;;) {
@@ -348,12 +376,15 @@ export function wrappedCommands(tokens) {
     found.push([tokens, start]);
     const name = programName(tokens[start]);
     const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
-    if (!wrapper) break;
+    if (!wrapper) {
+      if (laterWords) found.push(...laterCommands(tokens, start));
+      break;
+    }
     let i = start + 1;
     while (i < tokens.length && tokens[i].startsWith('-')) {
       if (tokens[i] === '--') { i++; break; }
       const split = name === 'env' ? envSplitString(tokens[i], tokens[i + 1]) : null;
-      if (split !== null) found.push(...wrappedCommands(tokenise(split).map(unquote)));
+      if (split !== null) found.push(...wrappedCommands(tokenise(split).map(unquote), laterWords));
       i += wrapper.values.includes(tokens[i]) ? 2 : 1;
     }
     start = i + (wrapper.skip ?? 0);
@@ -408,7 +439,7 @@ function parsedWriteTargets(command, depth = 0) {
     const redirected = c.redirects
       .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
       .map(r => r.target.value);
-    return [...redirected, ...tokenWriteTargets(words),
+    return [...redirected, ...tokenWriteTargets(words, true),
       ...nestedShellCommandLines(words).flatMap(({ line }) => parsedWriteTargets(line, depth + 1))];
   }).filter(target => !isNullDevice(target));
 }
