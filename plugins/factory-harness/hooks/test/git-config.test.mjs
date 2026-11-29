@@ -11,6 +11,9 @@ decisionTable({
     // A decoy -t (the value of -S) doesn't stop the last argument being read as a folder.
     ['a decoy -t, then a config file into .git', bash('cp -S -t foo /tmp/config .git')],
     ['the real -t between two decoys', bash('cp -S -t -t .git -S -t x /tmp/config')],
+    // getopt permutes, so the destination can come before a trailing option and its value.
+    ['a trailing -S value after the folder', bash('cp /tmp/config .git -S x')],
+    ['a flag, then the folder, then a trailing -S value', bash('cp /tmp/config -v .git -S x')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],

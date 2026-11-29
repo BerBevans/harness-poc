@@ -52,8 +52,9 @@ test('a chain of env -S strings past the cap fails closed, quickly', () => {
   assert.throws(() => evaluate(bash('x' + ' env -S rm'.repeat(33)), fakeContext()), /env -S strings/);
   assert.throws(() => evaluate(bash("env -S 'rm -f' ".repeat(34)), fakeContext()), /env -S strings/);
   // GNU acts on one -t, so more than 8 target folders fail closed.
-  assert.doesNotThrow(() => evaluate(bash('cp' + ' -tx'.repeat(8) + ' a'), fakeContext()));
-  assert.throws(() => evaluate(bash('cp' + ' -tx'.repeat(9) + ' a'), fakeContext()), /more than 8 target folders/);
+  const folders = n => 'cp' + Array.from({ length: n }, (_, i) => ` -tx${i}`).join('') + ' a';
+  assert.doesNotThrow(() => evaluate(bash(folders(8)), fakeContext()));
+  assert.throws(() => evaluate(bash(folders(9)), fakeContext()), /more than 8 target folders/);
   // watch's joined line holds the next watch, so a run of them nests past the depth limit.
   assert.throws(() => evaluate(bash('watch' + ' watch'.repeat(5000)), fakeContext()), /nests commands more than 4 deep/);
   // Nested -S strings behind an unlisted program share the budget, so the deepest under 32 KB

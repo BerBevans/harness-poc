@@ -607,8 +607,10 @@ function envSplitString(option, next) {
 // so no word is skipped as a value: every word after a -t spelling is a folder too, and so is the
 // last argument whatever -t spellings there are (cp -S -t foo /tmp/config .git writes .git/config).
 // Each source goes into every folder, since some guards need the folder and the name together
-// (.git/config); a decoy can put the real folder anywhere. GNU acts on one -t, so more than
-// MAX_TARGET_FOLDERS of them fail closed, which keeps the mapping linear.
+// (.git/config); a decoy can put the real folder anywhere. getopt permutes, so the last operand
+// may sit before trailing options (cp x .git -S y copies into .git); it is then a plain word
+// directly before an option, so each such word is a folder too. More than MAX_TARGET_FOLDERS
+// folders fail closed (GNU acts on one), which keeps the mapping linear.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
 const MAX_TARGET_FOLDERS = 8;
 function folderWrites(args) {
@@ -624,11 +626,13 @@ function folderWrites(args) {
       const folder = short[1] || args[i + 1];
       if (folder !== undefined) folders.push(folder);
     } else if (!isOption(args[i])) sources.push(args[i]);
+    if (isOption(args[i]) && i > 0 && !isOption(args[i - 1])) folders.push(args[i - 1]);
   }
-  if (folders.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} target folders`);
   if (sources.length > 1) folders.push(sources.at(-1));
+  const distinct = [...new Set(folders)];
+  if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} target folders`);
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
-  return [...folders, ...[...new Set(folders)].flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
+  return [...distinct, ...distinct.flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
 }
 
 function programWriteTargets(words, start) {
