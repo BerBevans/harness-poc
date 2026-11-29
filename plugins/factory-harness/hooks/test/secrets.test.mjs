@@ -55,7 +55,8 @@ decisionTable({
     ['printenv with a backslash', bash(String.raw`print\env`)],
     ['env after an assignment', bash('X=1 env')],
     ['export -p with a backslash', bash(String.raw`ex\port -p`)],
-    ['the Claude token variable with a backslash', bash(String.raw`echo $C\LAUDE_CODE_OAUTH_TOKEN`)],
+    ['the Claude token variable quoted in part in a bash -c line', bash("bash -c 'echo $C''LAUDE_CODE_OAUTH_TOKEN'")],
+    ['the Claude token variable with a backslash, through eval', bash(String.raw`eval echo \$C\LAUDE_CODE_OAUTH_TOKEN`)],
     ["the Claude token variable in a $'...' bash -c line", bash(String.raw`bash -c $'echo $\x43LAUDE_CODE_OAUTH_TOKEN'`)],
   ],
   allowed: [
