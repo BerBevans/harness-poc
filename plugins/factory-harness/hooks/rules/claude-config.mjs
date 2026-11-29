@@ -82,11 +82,18 @@ const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/
 // command -v and -V only report where a program is; they run nothing. A wrapper option before it
 // could take the word command as its value (env -vu command -v claude, sudo --prompt command ...),
 // and the wrapper table can't say which do, so command -v counts only with no option before it.
-function onlyLooksUp(runs, index) {
-  const [first, firstStart] = runs[0];
-  return runs.slice(0, index).some(([all, start], j) => all === first && programName(all[start], w => w) === 'command' &&
-    !all.slice(firstStart + 1, start).some(w => w.startsWith('-')) &&
-    all.slice(start + 1, runs[j + 1][1]).some(w => /^-[a-zA-Z]*[vV]/.test(w)));
+// Returns the index of the first run that a lookup covers (every run after the command step), or
+// Infinity. One pass, so a long run of command words stays linear.
+function lookupFrom(runs) {
+  const [first, firstStart] = runs[0] ?? [];
+  const firstDash = first ? first.findIndex((w, i) => i > firstStart && w.startsWith('-')) : -1;
+  for (let j = 0; j < runs.length - 1; j++) {
+    const [all, start] = runs[j];
+    if (all !== first || (firstDash !== -1 && firstDash < start)) continue;
+    if (programName(all[start], w => w) !== 'command') continue;
+    for (let i = start + 1; i < runs[j + 1][1]; i++) if (/^-[a-zA-Z]*[vV]/.test(all[i])) return j + 1;
+  }
+  return Infinity;
 }
 
 // Behind a wrapper, which word runs depends on which options take a value, and the wrapper table
@@ -119,11 +126,11 @@ function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
     const runs = wrappedCommands(words);
     // Every claude step, not just the first (env -S 'claude --version' claude -p go).
-    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index) &&
-      !lone(all.slice(start + 1)));
+    const lookup = lookupFrom(runs);
+    const run = runs.find(([all, start], index) => index < lookup && isClaudeProgram(all[start]) && !lone(all.slice(start + 1)));
     if (run) return `\`${programName(run[0][run[1]], w => w)}\``;
     const [all, first] = runs[0] ?? [];
-    if (all && WRAPPER_NAMES.has(programName(all[first], w => w)) && !runs.some((r, index) => onlyLooksUp(runs, index))) {
+    if (all && WRAPPER_NAMES.has(programName(all[first], w => w)) && lookup === Infinity) {
       const later = laterClaude(all, first);
       if (later) return `\`${programName(later, w => w)}\` after \`${programName(all[first], w => w)}\``;
     }
