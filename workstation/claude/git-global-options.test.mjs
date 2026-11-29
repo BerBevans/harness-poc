@@ -78,10 +78,10 @@ test('the denial names the option and says the list may need it', () => {
   assert.match(reason, /"--future-opt" isn't on the guard's list of git's global options/);
 });
 
-test('the text rules check every commit after an unknown option', () => {
-  const reason = decide({ tool_name: 'PowerShell', tool_input: { command: 'git --future-opt x commit -n -m y' } }, { home: '/home/dev' });
-  assert.ok(reason);
-  assert.equal(decide({ tool_name: 'PowerShell', tool_input: { command: 'git --no-pager commit -m y' } }, { home: '/home/dev' }), null);
+test('the PowerShell tool is denied outright', () => {
+  for (const command of ['git --future-opt x commit -n -m y', 'git --no-pager commit -m y']) {
+    assert.match(decide({ tool_name: 'PowerShell', tool_input: { command } }, { home: '/home/dev' }), /^Blocked: the PowerShell tool\./);
+  }
 });
 
 // The factory plugin keeps its own copy of the lists (it ships without this folder), so the real-git

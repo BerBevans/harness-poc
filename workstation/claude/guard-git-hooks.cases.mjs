@@ -70,6 +70,24 @@ export const blocked = [
   ['node -e text', "node -e \"require('child_process').execSync('git commit -n -m x')\""],
   ['python -c text', "python3 -c \"import os; os.system('git push --no-verify')\""],
   ['pwsh -Command text', "pwsh -Command 'git commit --no-verify'"],
+  // PowerShell, cmd and Windows programs: nothing here uses them, and WSL interop would run them.
+  ['pwsh', 'pwsh -c ls'],
+  ['powershell.exe on PATH', 'powershell.exe -c ls'],
+  ['cmd', 'cmd /c dir'],
+  ['cmd.exe by its full path', '/mnt/c/WINDOWS/system32/cmd.exe /c ver'],
+  ['wsl.exe', 'wsl.exe -e bash'],
+  ['pwsh quoted in part', 'p"ws"h -c ls'],
+  ['pwsh through sudo', 'sudo -u root pwsh -c ls'],
+  ['pwsh through find -exec', 'find . -name x -exec pwsh -c ls ;'],
+  ['pwsh in a bash -c line', "bash -c 'pwsh -c ls'"],
+  ['pwsh named by a variable', 'P=pwsh; $P -c ls'],
+  ['pwsh spelt with an expansion', '${x:-pwsh} -c ls'],
+  ['pwsh spelt with a brace list', '{pw,}sh -c ls'],
+  ['a Windows executable', './tool.exe --help'],
+  ['a PowerShell script', './build.ps1'],
+  ['a batch file', './run.bat'],
+  ['a program on a Windows drive', '/mnt/c/Tools/thing --version'],
+  ['a program on a Windows drive through timeout', 'timeout 5 /mnt/d/bin/x'],
   // Files.
   ['a redirect into a nested .git/config', "printf '[core]\\n' >> nested/.git/config"],
   ['cp over a .git/config', 'cp x nested/.git/config'],
@@ -224,6 +242,12 @@ export const blocked = [
 ];
 
 export const allowed = [
+  // Windows names only as part of a word, in a message or a here-document, or a Windows-drive file read.
+  ['a word containing cmd', 'node cmdline.mjs'],
+  ['a commit message naming PowerShell', `git commit -m "Say why PowerShell isn't used"`],
+  ['an executable-looking word inside text', 'echo "the setup.exe step is gone"'],
+  ['a here-document naming pwsh', "cat > notes.md <<'EOF'\npwsh -c ls\nEOF"],
+  ['a file on a Windows drive read, not run', 'cat /mnt/c/Users/dev/notes.txt'],
   // git global options the guard knows.
   ['flag-only global options', 'git --no-pager -P --no-optional-locks --literal-pathspecs log -1'],
   ['global options newer than local git', 'git --no-advice --no-lazy-fetch status'],
@@ -278,7 +302,7 @@ export const allowed = [
   ['a literal tag message naming the flag', "git tag -a v1 -m 'Blocks --no-verify'"],
   ['a function that forwards a harmless command', 't() { local n="$1"; shift; "$@"; }; t label touch x'],
   ['inline node code with a variable', 'node -e "console.log(process.argv[1])" "$S/x"'],
-  ['an empty array', 'a=(); [ "$t" = x ] && a=(--flag); cmd "${a[@]}"'],
+  ['an empty array', 'a=(); [ "$t" = x ] && a=(--flag); run "${a[@]}"'],
   ['a refspec built from a command', 'C=$(git commit-tree "$T" -m x); git push origin "$C:refs/heads/main"'],
   ['a ref with a literal prefix', 'git push origin "refs/tags/$TAG"'],
   ['a markdown body with links and code', 'B=x; f1=$(gh issue create --title t --body "See [the doc]($B/a.md) and `code`")'],
