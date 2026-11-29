@@ -74,6 +74,8 @@ test('bash the parser can\'t read is denied with a rewrite hint', () => {
 test('a bash -c line the parser can\'t read is denied too', () => {
   assert.match(evaluate(bash(`bash -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
   assert.match(evaluate(bash(`sh -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
+  assert.match(evaluate(bash(`su -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
+  assert.match(evaluate(bash(`watch 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
 });
 
 test('only the parser follows a bash -c after a here-document whose prose has an apostrophe', () => {

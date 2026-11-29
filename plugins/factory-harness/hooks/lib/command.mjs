@@ -216,7 +216,8 @@ export const foreignShellLines = command => parsedCommandWords(command)
   .flatMap(words => nestedShellCommandLines(words).filter(({ shell }) => NOT_BASH.has(shell)).map(({ line }) => line));
 
 // The command line given to a shell's -c (as nestedShellCommands follows it), with the name of the
-// nearest shell before it (pwsh -Command bash -c '...' gives bash the line).
+// nearest shell before it (pwsh -Command bash -c '...' gives bash the line), and the lines that
+// string runners give to a shell.
 function nestedShellCommandLines(words) {
   const lines = [];
   let shell = null;
@@ -225,7 +226,54 @@ function nestedShellCommandLines(words) {
     const name = programName(w, w => w);
     if (SHELLS.has(name)) shell = name;
   });
+  for (const [all, start] of wrappedCommands(words, true)) lines.push(...stringRunnerLines(all, start));
   return lines;
+}
+
+// Programs that hand a string to a shell, read where a command runs or, behind a program that
+// isn't a listed wrapper, as a later word. su, runuser, script and flock run their -c or --command
+// value (su's --session-command too): getopt permutes, so the option may come after the user or
+// the file, takes any unique prefix of the long name, and a cluster takes the rest of the word as
+// the value (su -lc 'cmd', script -qccmd). Every such option counts, so a cluster where an earlier
+// letter takes the value (su -sc) is read as well: an extra line only ever blocks more.
+const COMMAND_OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock']);
+const COMMAND_OPTIONS = ['command', 'session-command'];
+function stringRunnerLines(all, start) {
+  const shell = programName(all[start], w => w);
+  if (shell === 'watch') {
+    const line = watchLine(all, start);
+    return line === null ? [] : [{ shell, line }];
+  }
+  if (!COMMAND_OPTION_RUNNERS.has(shell)) return [];
+  const lines = [];
+  for (let i = start + 1; i < all.length; i++) {
+    const long = all[i].match(/^--([a-z-]+)(=[\s\S]*)?$/);
+    const short = all[i].match(/^-[a-zA-Z]*?c([\s\S]*)$/);
+    let line;
+    if (long && COMMAND_OPTIONS.some(o => o.startsWith(long[1]))) line = long[2] === undefined ? all[i + 1] : long[2].slice(1);
+    else if (short) line = short[1] || all[i + 1];
+    if (line !== undefined) lines.push({ shell, line });
+  }
+  return lines;
+}
+
+// watch joins the words after its options and gives them to sh -c; with -x it runs them itself, and
+// reading the joined line then too only blocks more. Its options (procps-ng 4): -n/--interval and
+// -q/--equexit take a value, -d/--differences an optional one in the same word, and option reading
+// stops at the first word that isn't one.
+function watchLine(all, start) {
+  let i = start + 1;
+  for (; i < all.length && /^-./.test(all[i]); i++) {
+    const word = all[i];
+    if (word === '--') { i++; break; }
+    if (word.startsWith('--')) {
+      if (!word.includes('=') && ['interval', 'equexit'].some(o => o.startsWith(word.slice(2)))) i++;
+      continue;
+    }
+    const letter = word.match(/[dnq]/)?.[0];
+    if (letter !== 'd' && letter !== undefined && word.indexOf(letter) === word.length - 1) i++;
+  }
+  return i < all.length ? all.slice(i).join(' ') : null;
 }
 
 // git's global options (git.c handle_options), kept the same as the workstation guard's lists, which
@@ -336,13 +384,13 @@ const WRAPPERS = {
 // Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
 // and an open list more), so behind any program that isn't a listed wrapper, a later word naming
 // one of these counts as a command too: programs that write files, print the environment or start
-// a nested Claude session. The word is bare or a full path (/bin/rm, ~/.local/bin/claude, claude's
+// a nested Claude session, and the string runners (su -c, watch). The word is bare or a full path (/bin/rm, ~/.local/bin/claude, claude's
 // versions/<n> binary); a relative path isn't read. Fails closed: `grep -rn rm .github`, `which
 // claude` and `cd ~/src/claude` are read as commands, deliberately. A bare env counts only before
 // an option or an assignment, since a folder called env (`rm -rf env`) is common. ps is left out:
 // `docker ps --filter name=x` reads as ps e.
 const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'install',
-  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude']);
+  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude', 'su', 'runuser', 'script', 'flock', 'watch']);
 const FULL_PATH = /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/)\S*$/;
 const CLAUDE_VERSIONS = /(^|\/)claude\/versions\/[^/]+$/;
 // The program a later word names, or null.
