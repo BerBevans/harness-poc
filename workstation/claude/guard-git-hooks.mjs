@@ -198,7 +198,11 @@ function makeContext(env) {
   const guardedDirs = homeForms(home).flatMap(f => [`${f}/.config/git`, `${f}/.claude/hooks`]);
   const termsPaths = [`${home}/.config/git/blocked-terms.txt`, `${home}/.config/git/blocked_terms.txt`, `${home}/.config/git`];
   if (termsFile) termsPaths.push(termsFile);
-  return { home, termsFile, mentionsTerms, guardedDirs, termsPaths };
+  // The PowerShell and Windows-program denials are for the WSL agent sessions. On Windows the guard
+  // runs in claude-admin, the supervised admin console, which keeps PowerShell. The platform is the
+  // hook's own, so an agent can't change it.
+  const windowsRules = (env.platform ?? process.platform) !== 'win32';
+  return { home, termsFile, mentionsTerms, guardedDirs, termsPaths, windowsRules };
 }
 
 // Text rules, kept from the pattern-matching guard, for text it can't parse: PowerShell, and
@@ -584,10 +588,10 @@ function commandReason(original, ctx, nesting, facts) {
 
   // git, shell -c strings and inline interpreter code are checked wherever they appear, so a
   // wrapper the guard doesn't know (flock f git ..., find -exec sh -c ...) can't hide them.
-  // PowerShell, cmd and Windows program names are too.
-  const windows = words.find(w => WINDOWS_NAME.test(windowsName(w)));
+  // PowerShell, cmd and Windows program names are too, except on Windows itself (claude-admin).
+  const windows = ctx.windowsRules && words.find(w => WINDOWS_NAME.test(windowsName(w)));
   if (windows) return REASON.windows(`\`${windowsName(windows)}\``);
-  if (start !== null && start < words.length && WINDOWS_DRIVE.test(norm(words[start].value))) {
+  if (ctx.windowsRules && start !== null && start < words.length && WINDOWS_DRIVE.test(norm(words[start].value))) {
     return REASON.windows(`a program on a Windows drive (\`${words[start].value}\`)`);
   }
   for (let i = 0; i < words.length; i++) {
@@ -927,7 +931,8 @@ export function evaluate(input, env) {
   const ctx = makeContext(env);
 
   if (typeof args.command === 'string') {
-    const reason = tool === 'PowerShell' ? REASON.windows('the PowerShell tool') : bashReason(args.command, ctx, 0);
+    const reason = tool !== 'PowerShell' ? bashReason(args.command, ctx, 0)
+      : ctx.windowsRules ? REASON.windows('the PowerShell tool') : textReason(args.command, ctx);
     if (reason) return reason;
   }
 
