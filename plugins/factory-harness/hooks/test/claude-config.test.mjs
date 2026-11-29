@@ -44,6 +44,10 @@ decisionTable({
     ['npx of the package', bash('npx -y @anthropic-ai/claude-code -p go')],
     ['node running the package\'s cli.js', bash('node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js -p go')],
     ['installing the package', bash('npm install -g @anthropic-ai/claude-code')],
+    ['installing a version range of the package', bash('npm i -g @anthropic-ai/claude-code@^2.1')],
+    ['installing a tilde range of the package', bash('npm i -g @anthropic-ai/claude-code@~2.1.0')],
+    ['the package under a substituted root', bash('node "$(npm root -g)/@anthropic-ai/claude-code/cli.js" -p go')],
+    ['claude through command', bash('command claude -p go')],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],
@@ -59,6 +63,10 @@ decisionTable({
     ['a here-document naming claude -p', bash("cat > notes.md <<'EOF'\nclaude -p go\nEOF")],
     ['a .claude folder path', bash('ls ~/.claude/projects')],
     ['the claude-wsl launcher', bash('bash -n workstation/claude/claude-wsl')],
+    ['command -v claude', bash('command -v claude >/dev/null && echo yes')],
+    ['command -V claude', bash('command -V claude')],
+    ['a program under some other claude folder', bash('~/src/claude/tools/build.sh')],
+    ['a node -e script naming the package', bash(`node -e 'console.log("@anthropic-ai/claude-code is pinned")'`)],
   ],
 });
 

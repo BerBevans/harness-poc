@@ -75,12 +75,15 @@ export function check(change, context) {
 const VERSION_OR_HELP = new Set(['--version', '-v', '--help', '-h']);
 // The package as a whole word: a spec (@anthropic-ai/claude-code@2.1.0) or a path into it, not a
 // mention inside a script or a search pattern.
-const CLAUDE_PACKAGE = /^[^\s'"]*@anthropic-ai\/claude-code(@[\w.-]+)?(\/\S*)?$/i;
-const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/[^/]+/.test(word.replace(/\\/g, '/'));
+// Anchored at the end, so a version range (@^2.1) or a substituted root ("$(npm root -g)/...") counts.
+const CLAUDE_PACKAGE = /(^|[/=:)@])@anthropic-ai\/claude-code([@/][^\s'"]*)?$/i;
+const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/versions\/[^/]+$/.test(word.replace(/\\/g, '/'));
+// command -v and -V only report where a program is; they run nothing.
+const onlyLooksUp = (all, start) => all.slice(0, start).some((w, i) => programName(w, x => x) === 'command' && /^-[a-zA-Z]*[vV]/.test(all[i + 1] ?? ''));
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const run = wrappedCommands(words).find(([all, start]) => isClaudeProgram(all[start]));
+    const run = wrappedCommands(words).find(([all, start]) => isClaudeProgram(all[start]) && !onlyLooksUp(all, start));
     if (run) {
       const [all, start] = run;
       const args = all.slice(start + 1);
