@@ -88,6 +88,12 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     // String runners: every -c value is a line of its own, and watch joins the rest.
     fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
     fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
+    // su -c nested to the depth limit: each level reads its line once.
+    (() => {
+      let line = fill('rm', ' a.cs').slice(0, MAX_COMMAND_BYTES - 200);
+      for (let d = 0; d < 4; d++) line = "su -c '" + line.split("'").join("'\\''") + "'";
+      return line;
+    })(),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

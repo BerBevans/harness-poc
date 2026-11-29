@@ -227,7 +227,9 @@ function nestedShellCommandLines(words) {
     if (SHELLS.has(name)) shell = name;
   });
   for (const [all, start] of wrappedCommands(words, true)) lines.push(...stringRunnerLines(all, start));
-  return lines;
+  // Each line once (su -c x reads x as the -c value and as a word), or nesting doubles the work
+  // at every level; a line given to pwsh or cmd stays apart, since it gets the text reading.
+  return [...new Map(lines.map(l => [`${NOT_BASH.has(l.shell)} ${l.line}`, l])).values()];
 }
 
 // Programs that hand a string to a shell, read where a command runs or, behind a program that
@@ -241,7 +243,7 @@ function nestedShellCommandLines(words) {
 // so su root -c -- 'cmd' and su root -- -c -e -u 'cmd' run cmd. Past su's --, or with
 // POSIXLY_CORRECT set, those are bash's options, not su's, so no option table says which word runs:
 // every word of su and runuser is a line too (the user name and option values read as one-word
-// commands).
+// commands). runuser -u user -- cmd runs cmd itself, without a shell; a later word reads that.
 const COMMAND_OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock']);
 const COMMAND_OPTIONS = ['command', 'session-command'];
 function stringRunnerLines(all, start) {
