@@ -616,7 +616,6 @@ function envSplitString(option, next) {
 // command could write into fail closed (a real one names one or two), which keeps it linear.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
 const MAX_TARGET_FOLDERS = 8;
-const MAX_FOLDER_NAMES = 16384;
 function folderWrites(args) {
   const folders = [];
   const sources = [];
@@ -645,10 +644,7 @@ function folderWrites(args) {
   const distinct = [...new Set(folders)];
   if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
-  // Each name once per folder, since every target is looked up on disk; past MAX_FOLDER_NAMES pairs
-  // (as many targets as a 32 KB rm of distinct names gives) it fails closed rather than run long.
   const names = [...new Set(sources.map(name))];
-  if (distinct.length * names.length > MAX_FOLDER_NAMES) throw new Error(`the command copies more than ${MAX_FOLDER_NAMES} files into folders to check`);
   return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/[/\\]+$/, '')}/${n}`))];
 }
 
@@ -697,5 +693,14 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   }).filter(target => !isNullDevice(target));
 }
 
-/** Write targets across every segment of a command, read by the text rules and by the bash parser. */
-export const commandWriteTargets = command => [...splitSegments(command).flatMap(writeTargets), ...parsedWriteTargets(command)];
+// Every rule looks each target up on disk, so past MAX_WRITE_TARGETS distinct targets (three times
+// what a 32 KB rm of distinct names gives) the command fails closed rather than run long: copies
+// into several folders multiply (each name in each folder), and several such cp commands add up.
+const MAX_WRITE_TARGETS = 16384;
+
+/** Write targets across every segment of a command, read by the text rules and by the bash parser, each once. */
+export function commandWriteTargets(command) {
+  const targets = [...new Set([...splitSegments(command).flatMap(writeTargets), ...parsedWriteTargets(command)])];
+  if (targets.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
+  return targets;
+}

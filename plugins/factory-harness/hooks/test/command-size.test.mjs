@@ -34,7 +34,7 @@ test('the limit counts bytes, not characters', () => {
 // Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
 // long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
 // The real context resolves every path on disk, so its cost is measured too.
-test('a chain of env -S strings past the cap fails closed, quickly', () => {
+test('too many env -S strings, copy folders or paths to check fail closed, quickly', () => {
   const chain = n => 'env -S env '.repeat(n) + 'true';
   assert.equal(evaluate(bash(chain(32)), fakeContext()), null);
   assert.throws(() => evaluate(bash(chain(33)), fakeContext()), /chains more than 32 env -S strings/);
@@ -56,11 +56,14 @@ test('a chain of env -S strings past the cap fails closed, quickly', () => {
   assert.doesNotThrow(() => evaluate(bash(folders(8)), fakeContext()));
   assert.throws(() => evaluate(bash(folders(9)), fakeContext()), /more than 8 folders it could copy into/);
   assert.doesNotThrow(() => evaluate(bash('cp' + ' -tx'.repeat(9) + ' a'), fakeContext()));
-  // Many distinct names into several folders fail closed too, quickly.
+  // Many distinct paths to check fail closed too, quickly, in one cp or across several.
   let names = 'cp';
   for (let i = 0; names.length < MAX_COMMAND_BYTES - 20; i++) names += ` x${i}`;
   const manyStart = performance.now();
-  assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 files into folders/);
+  assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
+  const several = Array.from({ length: 5 }, (_, k) => 'cp ' + Array.from({ length: 1850 }, (_, i) => i.toString(36)).join(' ') + ['a', 'b', 'c', 'd', 'e', 'f'].map(f => ` -t${k}${f}`).join('') + ';').join(' ');
+  assert.ok(Buffer.byteLength(several) <= MAX_COMMAND_BYTES);
+  assert.throws(() => evaluate({ ...bash(several), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   assert.ok(performance.now() - manyStart < 4000);
   // watch's joined line holds the next watch, so a run of them nests past the depth limit.
   assert.throws(() => evaluate(bash('watch' + ' watch'.repeat(5000)), fakeContext()), /nests commands more than 4 deep/);
