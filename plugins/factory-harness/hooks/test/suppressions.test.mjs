@@ -79,6 +79,11 @@ decisionTable({
     ['a Compile item in a project file', edit(project, '<ItemGroup>', '<ItemGroup>\n<Compile Include="..\\docs\\helper.txt" />')],
     ['a Compile Remove in a project file', edit(project, '<ItemGroup>', '<ItemGroup>\n<Compile Remove="Legacy\\**" />')],
     ['shell append of a pragma', bash('echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
+    // The command is scanned once per kind of file it writes, so each kind must still be checked.
+    ['a pragma written after a write to a file it doesn\'t apply to',
+      bash('echo x > notes.txt; echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
+    ['the EF Core pragma written to a migration and to a code file',
+      bash("cat > src/Data/Migrations/X.Designer.cs <<'EOF'\n#pragma warning disable 612, 618\nEOF\ncp src/Data/Migrations/X.Designer.cs src/Tasks/TaskService.cs")],
   ],
   allowed: [
     ['moving an existing pragma', edit(code, '#pragma warning disable CA1822\nvoid A() {}', 'void B() {}\n#pragma warning disable CA1822\nvoid A() {}')],

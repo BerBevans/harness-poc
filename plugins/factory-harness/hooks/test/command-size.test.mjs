@@ -1,0 +1,56 @@
+// The size cap on Bash and PowerShell commands, and the guard's time on the longest commands it
+// reads: the hook's timeout blocks the call, so a slow guard would deny without saying why.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { bash, fakeContext, powershell } from './helpers.mjs';
+import { createContext, evaluate, MAX_COMMAND_BYTES } from '../guard.mjs';
+
+const padded = (bytes, prefix = 'echo ') => prefix + 'a'.repeat(bytes - prefix.length);
+
+test('a command at the size limit is read by the rules', () => {
+  assert.equal(evaluate(bash(padded(MAX_COMMAND_BYTES)), fakeContext()), null);
+  assert.match(evaluate(bash(padded(MAX_COMMAND_BYTES, 'git push -f ')), fakeContext()), /force/i);
+});
+
+test('a command one byte over the limit is denied with a rewrite hint', () => {
+  const reason = evaluate(bash(padded(MAX_COMMAND_BYTES + 1)), fakeContext());
+  assert.match(reason, /longer than the guard checks \(32 KB\)/);
+  assert.match(reason, /Write the script to a file/);
+  assert.match(reason, /Stop and tell the user/);
+});
+
+test('PowerShell commands have the same limit', () => {
+  assert.equal(evaluate(powershell(padded(MAX_COMMAND_BYTES, 'Write-Host ')), fakeContext()), null);
+  assert.match(evaluate(powershell(padded(MAX_COMMAND_BYTES + 1, 'Write-Host ')), fakeContext()), /longer than the guard checks/);
+});
+
+test('the limit counts bytes, not characters', () => {
+  const command = 'echo ' + 'é'.repeat(MAX_COMMAND_BYTES / 2);
+  assert.ok(command.length < MAX_COMMAND_BYTES);
+  assert.match(evaluate(bash(command), fakeContext()), /longer than the guard checks/);
+});
+
+// Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
+// long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
+// The real context resolves every path on disk, so its cost is measured too.
+test('the longest commands the guard reads finish well inside the hook timeout', () => {
+  const fill = (prefix, unit, suffix = '') =>
+    prefix + unit.repeat(Math.floor((MAX_COMMAND_BYTES - prefix.length - suffix.length) / unit.length)) + suffix;
+  let distinct = 'rm';
+  for (let i = 0; distinct.length < MAX_COMMAND_BYTES - 10; i++) distinct += ` x${i}`;
+  const shapes = [
+    fill('', 'nohup ', 'rm x'), fill('', 'sudo -u x ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
+    fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'), fill('echo', ' sh -c'),
+    fill('echo', " 'a'"), fill('echo', ' $(a)'),
+  ];
+  for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
+    for (const command of shapes) {
+      assert.ok(Buffer.byteLength(command) <= MAX_COMMAND_BYTES);
+      const start = performance.now();
+      evaluate({ ...bash(command), cwd: process.cwd() }, context);
+      const elapsed = performance.now() - start;
+      assert.ok(elapsed < 4000, `${name} context: ${command.slice(0, 20)}... took ${elapsed.toFixed(0)} ms`);
+    }
+  }
+});
