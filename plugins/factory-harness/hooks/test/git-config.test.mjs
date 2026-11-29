@@ -14,6 +14,7 @@ decisionTable({
     // getopt permutes, so the destination can come before a trailing option and its value.
     ['a trailing -S value after the folder', bash('cp /tmp/config .git -S x')],
     ['a flag, then the folder, then a trailing -S value', bash('cp /tmp/config -v .git -S x')],
+    ['a destination after --, starting with -', bash('cp /tmp/config -- -x/../.git')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],

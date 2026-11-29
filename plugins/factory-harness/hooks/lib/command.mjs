@@ -609,28 +609,34 @@ function envSplitString(option, next) {
 // Each source goes into every folder, since some guards need the folder and the name together
 // (.git/config); a decoy can put the real folder anywhere. getopt permutes, so the last operand
 // may sit before trailing options (cp x .git -S y copies into .git); it is then a plain word
-// directly before an option, so each such word is a folder too. More than MAX_TARGET_FOLDERS
-// folders fail closed (GNU acts on one), which keeps the mapping linear.
+// directly before an option, so each such word is a folder too. After --, every word is an
+// operand, even one starting with - (cp x -- -d/../.git). More than MAX_TARGET_FOLDERS folders the
+// command could write into fail closed (a real one names one or two), which keeps it linear.
 const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
 const MAX_TARGET_FOLDERS = 8;
 function folderWrites(args) {
   const folders = [];
   const sources = [];
+  let operands = false;
+  let previousPlain = null;
   for (let i = 0; i < args.length; i++) {
-    const long = args[i].match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
-    const short = args[i].match(/^-[a-zA-Z]*?t([\s\S]*)$/);
-    if (long && 'target-directory'.startsWith(long[1])) {
-      const folder = long[2] ?? args[i + 1];
-      if (folder !== undefined) folders.push(folder);
-    } else if (short) {
-      const folder = short[1] || args[i + 1];
-      if (folder !== undefined) folders.push(folder);
-    } else if (!isOption(args[i])) sources.push(args[i]);
-    if (isOption(args[i]) && i > 0 && !isOption(args[i - 1])) folders.push(args[i - 1]);
+    const word = args[i];
+    if (!operands && word === '--') { operands = true; continue; }
+    if (operands || !isOption(word)) {
+      sources.push(word);
+      previousPlain = word;
+      continue;
+    }
+    if (previousPlain !== null) folders.push(previousPlain);
+    previousPlain = null;
+    const long = word.match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
+    const short = word.match(/^-[a-zA-Z]*?t([\s\S]*)$/);
+    const folder = long && 'target-directory'.startsWith(long[1]) ? long[2] ?? args[i + 1] : short ? short[1] || args[i + 1] : undefined;
+    if (folder !== undefined) folders.push(folder);
   }
   if (sources.length > 1) folders.push(sources.at(-1));
   const distinct = [...new Set(folders)];
-  if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} target folders`);
+  if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
   return [...distinct, ...distinct.flatMap(folder => sources.map(source => `${folder.replace(/[/\\]+$/, '')}/${name(source)}`))];
 }
