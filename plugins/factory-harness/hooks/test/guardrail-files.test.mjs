@@ -64,6 +64,16 @@ decisionTable({
     ['env --split-string= empty, then rm', bash('env --split-string= rm global.json')],
     ['env --un abbreviated, then rm', bash('env --un X rm global.json')],
     ['env -S running env -S', bash("env -S 'env -S rm' global.json")],
+    // env -S's own escapes: \_ separates words, \c ends the string.
+    ['env -S with \\_ between words', bash(String.raw`env -S 'rm\_global.json'`)],
+    ['env -S ending in \\c', bash(String.raw`env -S 'rm\c' global.json`)],
+    ['ionice, then env -S with \\_', bash(String.raw`ionice env -S 'rm\_.editorconfig'`)],
+    // find's -exec ends at ; or {} +.
+    ['find -exec cp to a guarded path', bash("find . -maxdepth 0 -exec cp /tmp/x .editorconfig ';'")],
+    ['find -exec install to a guarded path', bash("find . -maxdepth 0 -exec install -m 644 x .editorconfig ';'")],
+    ['a harmless git -exec before a checkout', bash("find . -maxdepth 0 -exec git status ';' -exec git checkout HEAD -- .editorconfig ';'")],
+    ['decoy env -execs around env -S', bash("find . -maxdepth 0 -exec env -i true ';' -exec env -S 'rm -f' .editorconfig ';' -exec env -i true ';'")],
+    ['a ; that is only an argument', bash("ionice cp a ';' .editorconfig")],
     ['rm after a here-document whose prose has an apostrophe',
       bash("cat > notes.md <<'EOF'\nthe docs' note\nEOF\nrm Directory.Build.props")],
     ['rm inside bash -c after an apostrophe', bash(`bash -c "echo it's; rm global.json"`)],

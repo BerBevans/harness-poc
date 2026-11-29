@@ -49,6 +49,7 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
     fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'), fill('x env', ' -S x'), fill('x', ' env -S rm'),
     fill('', "env -S 'rm -f' "), fill('', 'env -S env '), fill('env', ' -S -S'),
+    fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

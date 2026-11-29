@@ -99,6 +99,7 @@ decisionTable({
     ['claude in an env -S string before another env', bash("ionice env -S 'claude -p go' env -i true")],
     ['claude in an env -iS cluster behind ionice', bash("ionice env -iS'claude -p go'")],
     ['claude in an abbreviated --split-string behind ionice', bash("ionice env --s='claude -p go'")],
+    ['claude in an env -S string with \\_', bash(String.raw`env -S 'claude\_-p\_go'`)],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],

@@ -361,29 +361,47 @@ function laterCommand(tokens, i) {
 // one that runs if the program before it runs its arguments; the last is the one most likely to
 // have nothing left to run), without this later-word scan again, which already covers their
 // words; every -S string after an env is read on its own as well.
+// The words after the program are read whole and, when find's -exec ends there (; or {} +), once
+// per section too, so a run ends where find's command does (find -exec cp x y ';' copies to y, not
+// to ;) and a harmless first -exec can't stand in for a later one. Reading the whole as well keeps
+// a ; that is only an argument (cp a ';' b) from hiding the rest. Each word is in one section.
 function laterCommands(tokens, start) {
+  const words = tokens.slice(start + 1);
+  const found = sectionCommands(words);
+  if (!words.some((w, i) => w === ';' || (w === '+' && words[i - 1] === '{}'))) return found;
+  let from = 0;
+  for (let i = 0; i <= words.length; i++) {
+    if (i < words.length && words[i] !== ';' && !(words[i] === '+' && words[i - 1] === '{}')) continue;
+    found.push(...sectionCommands(words.slice(from, i)));
+    from = i + 1;
+  }
+  return found;
+}
+
+function sectionCommands(words) {
   const runs = new Map();
   let firstEnv = null;
   const splits = [];
-  for (let i = start + 1; i < tokens.length; i++) {
+  for (let i = 0; i < words.length; i++) {
     if (firstEnv !== null) {
-      const split = envSplitString(tokens[i], tokens[i + 1]);
-      if (split !== null) splits.push(...wrappedCommands(tokenise(split).map(unquote), true));
+      const split = envSplitString(words[i], words[i + 1]);
+      if (split !== null) splits.push(...wrappedCommands(envSplitWords(split), true));
     }
-    const name = laterCommand(tokens, i);
+    const name = laterCommand(words, i);
     if (!name) continue;
     if (name === 'env' && firstEnv === null) firstEnv = i;
-    if (!runs.has(name) || name === 'env') runs.set(name, [tokens, i]);
+    if (!runs.has(name) || name === 'env') runs.set(name, [words, i]);
   }
-  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(tokens, false, i));
+  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(words, false, i));
   return [...[...runs].filter(([name]) => name !== 'env').map(([, run]) => run), ...envRuns, ...splits];
 }
 
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
- * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
- * words are read in front of the rest, as env runs them. With laterWords, so is a later word naming a program in
+ * wrappers linear. Every pass uses up at least one word, or swaps in env -S's words in front of the
+ * rest (as env runs them), which come from a shorter string, so the loop ends without a cap. With
+ * laterWords, a later word naming a program in
  * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
  * the text readings also see prose (a here-document's body) as words.
  */
@@ -447,10 +465,42 @@ function envCommand(tokens, from) {
         if (word[k] === 'S') split = value;
       }
     }
-    if (split !== null) { head = [...tokenise(split).map(unquote), ...head.slice(h)]; h = 0; }
+    if (split !== null) { head = [...envSplitWords(split), ...head.slice(h)]; h = 0; }
   }
   if (peek() === '-') take();
   return h < head.length ? [[...head.slice(h), ...tokens.slice(j)], 0] : [tokens, j];
+}
+
+// env -S's string split into words as env splits it (coreutils manual, "-S/--split-string
+// syntax"): spaces, tabs and \_ separate words outside quotes; single quotes keep everything but
+// \' and \; elsewhere \f \n \r \t \v \# \$ \_ \" \' \\ are decoded; \c outside quotes, or # at
+// the start of a word, ends the string. env rejects any other escape, so reading it as its letter
+// only over-reads. ${NAME} stays as written: env expands it when it runs.
+const ENV_ESCAPES = { f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '#': '#', $: '$', '"': '"', "'": "'", '\\': '\\' };
+function envSplitWords(string) {
+  const words = [];
+  let word = null, quote = null;
+  const add = text => { word = (word ?? '') + text; };
+  const end = () => { if (word !== null) words.push(word); word = null; };
+  for (let i = 0; i < string.length; i++) {
+    const ch = string[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else if (ch === '\\' && (string[i + 1] === "'" || string[i + 1] === '\\')) add(string[++i]);
+      else add(ch);
+    } else if (ch === '\\') {
+      const escape = string[++i] ?? '';
+      if (escape === 'c' && !quote) break;
+      if (escape === '_' && !quote) end();
+      else add(escape === '_' ? ' ' : ENV_ESCAPES[escape] ?? escape);
+    } else if (quote === '"' && ch === '"') quote = null;
+    else if (!quote && (ch === '"' || ch === "'")) { quote = ch; add(''); }
+    else if (!quote && /[ \t\n\r\v\f]/.test(ch)) end();
+    else if (!quote && ch === '#' && word === null) break;
+    else add(ch);
+  }
+  end();
+  return words;
 }
 
 // A loose reading of an env -S string, for words behind a program that isn't a listed wrapper,
