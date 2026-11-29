@@ -64,6 +64,8 @@ decisionTable({
     ['append to .git/config quoted in part', bash('echo x >> ".git/con"fig')],
     ['>& to .git/config', bash('echo x >& .git/config')],
     ['>| to .git/config', bash('echo x >| .git/config')],
+    ['a group appended to .git/config', bash('{ echo "[alias]"; echo " r = reset --hard"; } >> .git/config')],
+    ['a loop written to .git/config', bash('for k in a b; do echo "$k"; done > .git/config')],
     ['append to .git/config with a backslash', bash(String.raw`printf '[alias]\n\tr = reset --hard\n' >> .git/con\fig; git r`)],
     ['tee to .git/config with a backslash', bash(String.raw`tee -a .git/con\fig < x.cfg`)],
     ['append to ~/.gitconfig', bash('echo x >> ~/.gitconfig')],
