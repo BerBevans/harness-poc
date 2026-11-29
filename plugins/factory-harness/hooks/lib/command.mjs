@@ -645,6 +645,9 @@ function folderWrites(args) {
   if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
   const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
   const names = [...new Set(sources.map(name))];
+  // One cp past the per-call cap fails here, before its pairs are built (eight folders of short
+  // names would otherwise overflow the stack when the targets are spread into a list).
+  if (distinct.length * names.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
   return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/[/\\]+$/, '')}/${n}`))];
 }
 
@@ -693,8 +696,8 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   }).filter(target => !isNullDevice(target));
 }
 
-// Every rule looks each target up on disk, so past MAX_WRITE_TARGETS distinct targets (three times
-// what a 32 KB rm of distinct names gives) the command fails closed rather than run long: copies
+// Every rule looks each target up on disk, so past MAX_WRITE_TARGETS distinct targets (more than a
+// 32 KB rm of the shortest distinct names gives) the command fails closed rather than run long: copies
 // into several folders multiply (each name in each folder), and several such cp commands add up.
 const MAX_WRITE_TARGETS = 16384;
 

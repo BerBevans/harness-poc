@@ -63,6 +63,16 @@ test('too many env -S strings, copy folders or paths to check fail closed, quick
   assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   const several = Array.from({ length: 5 }, (_, k) => 'cp ' + Array.from({ length: 1850 }, (_, i) => i.toString(36)).join(' ') + ['a', 'b', 'c', 'd', 'e', 'f'].map(f => ` -t${k}${f}`).join('') + ';').join(' ');
   assert.ok(Buffer.byteLength(several) <= MAX_COMMAND_BYTES);
+  // One cp with eight folders of the shortest names, bare and inside bash -c.
+  // Upper case, leaving out CMD (the windows-programs rule ignores case), so no name is a program
+  // another rule denies first.
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const short = [...alphabet, ...[...alphabet].flatMap(a => [...alphabet].map(b => a + b)), ...[...alphabet].flatMap(a => [...alphabet].flatMap(b => [...alphabet].map(c => a + b + c)))].filter(n => n !== 'CMD');
+  for (const wrap of [c => c, c => `bash -c '${c}'`]) {
+    let one = 'cp';
+    for (const n of short) { if (wrap(`${one} ${n} -t1 -t2 -t3 -t4 -t5 -t6`).length > MAX_COMMAND_BYTES) break; one += ` ${n}`; }
+    assert.throws(() => evaluate({ ...bash(wrap(one + ' -t1 -t2 -t3 -t4 -t5 -t6')), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
+  }
   assert.throws(() => evaluate({ ...bash(several), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   assert.ok(performance.now() - manyStart < 4000);
   // watch's joined line holds the next watch, so a run of them nests past the depth limit.
