@@ -365,34 +365,37 @@ function laterCommand(tokens, i) {
 // per section too, so a run ends where find's command does (find -exec cp x y ';' copies to y, not
 // to ;) and a harmless first -exec can't stand in for a later one. Reading the whole as well keeps
 // a ; that is only an argument (cp a ';' b) from hiding the rest. Each word is in one section.
-function laterCommands(tokens, start) {
+function laterCommands(tokens, start, budget) {
   const words = tokens.slice(start + 1);
-  const found = sectionCommands(words);
+  const found = sectionCommands(words, budget);
   if (!words.some((w, i) => w === ';' || (w === '+' && words[i - 1] === '{}'))) return found;
   let from = 0;
   for (let i = 0; i <= words.length; i++) {
     if (i < words.length && words[i] !== ';' && !(words[i] === '+' && words[i - 1] === '{}')) continue;
-    found.push(...sectionCommands(words.slice(from, i)));
+    found.push(...sectionCommands(words.slice(from, i), budget));
     from = i + 1;
   }
   return found;
 }
 
-function sectionCommands(words) {
+function sectionCommands(words, budget) {
   const runs = new Map();
   let firstEnv = null;
   const splits = [];
   for (let i = 0; i < words.length; i++) {
     if (firstEnv !== null) {
       const split = envSplitString(words[i], words[i + 1]);
-      if (split !== null) splits.push(...wrappedCommands(envSplitWords(split), true));
+      if (split !== null) {
+        spendSplit(budget);
+        splits.push(...wrappedCommands(envSplitWords(split), true, 0, budget));
+      }
     }
     const name = laterCommand(words, i);
     if (!name) continue;
     if (name === 'env' && firstEnv === null) firstEnv = i;
     if (!runs.has(name) || name === 'env') runs.set(name, [words, i]);
   }
-  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(words, false, i));
+  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(words, false, i, budget));
   return [...[...runs].filter(([name]) => name !== 'env').map(([, run]) => run), ...envRuns, ...splits];
 }
 
@@ -400,15 +403,15 @@ function sectionCommands(words) {
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
  * wrappers linear. Every pass uses up at least one word, or swaps in env -S's words in front of the
- * rest (as env runs them), which come from a shorter string, so the loop ends without a cap. With
+ * rest (as env runs them), which come from a shorter string, so the loop ends; one budget of env -S
+ * splits for the whole reading, nested readings included, bounds its cost. With
  * laterWords, a later word naming a program in
  * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
  * the text readings also see prose (a here-document's body) as words.
  */
-export function wrappedCommands(tokens, laterWords = false, from = 0) {
+export function wrappedCommands(tokens, laterWords = false, from = 0, budget = { splits: MAX_ENV_SPLICES }) {
   const found = [];
   let start = from;
-  const budget = { splits: MAX_ENV_SPLICES };
   for (;;) {
     while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
     if (start >= tokens.length) break;
@@ -416,7 +419,7 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
     const name = programName(tokens[start]);
     const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
     if (!wrapper) {
-      if (laterWords) found.push(...laterCommands(tokens, start));
+      if (laterWords) found.push(...laterCommands(tokens, start, budget));
       break;
     }
     if (name === 'env') {
@@ -445,6 +448,9 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
 // env -S '-S-i -S-i ...') would be quadratic; real commands use one or two, and past the cap the
 // guard fails closed.
 const MAX_ENV_SPLICES = 32;
+function spendSplit(budget) {
+  if (--budget.splits < 0) throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
+}
 const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
   'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
 const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
@@ -471,7 +477,7 @@ function envCommand(tokens, from, budget) {
       }
     }
     if (split !== null) {
-      if (--budget.splits < 0) throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
+      spendSplit(budget);
       head = [...envSplitWords(split), ...head.slice(h)];
       h = 0;
     }
