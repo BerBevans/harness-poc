@@ -157,9 +157,20 @@ export function parsedCommands(command, depth = 0) {
   });
 }
 
-/** Every word, assignment and redirection target in bash's reading, for the rules that scan text. */
+/**
+ * The words bash reads outside any simple command (for and case lists, [[ ]], array values), at
+ * every depth: data rather than commands, but text a command can act on.
+ */
+function parsedData(command, depth = 0) {
+  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
+  const { commands, data } = parse(command);
+  return [...(data ?? []).map(w => w.value),
+    ...(commands ?? []).flatMap(c => nestedShellCommandLines(c.words.map(w => w.value)).flatMap(({ line }) => parsedData(line, depth + 1)))];
+}
+
+/** Every word, assignment, redirection target and data word in bash's reading, for the rules that scan text. */
 export const parsedTexts = command =>
-  parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]);
+  [...parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]), ...parsedData(command)];
 
 /**
  * Why the bash parser can't read the command, or a bash -c line inside it, or null when it can.
@@ -183,7 +194,10 @@ const parsed = new Map();
 function parse(command) {
   if (!parsed.has(command)) {
     if (parsed.size > 50) parsed.clear();
-    try { parsed.set(command, { commands: parseShell(command).commands }); } catch (error) { parsed.set(command, { error: error.message }); }
+    try {
+      const { commands, data } = parseShell(command);
+      parsed.set(command, { commands, data });
+    } catch (error) { parsed.set(command, { error: error.message }); }
   }
   return parsed.get(command);
 }

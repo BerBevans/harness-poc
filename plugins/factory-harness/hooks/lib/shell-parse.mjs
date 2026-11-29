@@ -44,7 +44,10 @@ const REDIRECT = /^(\d*)(&>>|&>|<<<|<<-|<<|<>|<&|>>|>&|>\||<|>)/;
  *   pipedFrom is the command whose output a pipe feeds into this one's stdin, or 'compound'
  *   when it comes from a subshell, group or loop. null means unknown, not clean: commands
  *   inside a compound that is piped into (echo x | (sh)) also show null.
- * @returns {{commands: SimpleCommand[], functions: Map<string, SimpleCommand[]>}}
+ * @returns {{commands: SimpleCommand[], functions: Map<string, SimpleCommand[]>, data: Word[]}}
+ *   data holds the words read outside any simple command: a for loop's name and list, a case
+ *   word and its patterns, the words inside [[ ]], and array values (a=(x y), declare -a a=(x)).
+ *   They aren't run, but they are text a command can act on (for f in .env; do cat "$f"; done).
  */
 // bash runs $((text)) as a command substitution, $( (text) ), unless a plain scan of the text
 // (quotes and backslashes skipped, nothing else understood) finds its parens balanced. A case
@@ -76,7 +79,7 @@ export function parseShell(source) {
   if (/[^ \t;&|()]\\\n/.test(source)) throw new ShellParseError('a line continuation inside a word');
   // One straight before an operator character can join two operators (| and & into |&).
   if (/\\\n[&|;<>]/.test(source)) throw new ShellParseError('a line continuation inside an operator');
-  const sink = { commands: [], functions: new Map() };
+  const sink = { commands: [], functions: new Map(), data: [] };
   try {
     new Parser(source, 0, sink).parseList(null);
   } catch (error) {
@@ -270,7 +273,7 @@ class Parser {
   forClause() {
     this.skipBlanks();
     if (this.startsWith('((')) { this.pos += 2; this.readArithmetic(); return; }
-    if (!this.readWord()) this.fail('for without a name');
+    if (!this.dataWord()) this.fail('for without a name');
     this.skipBlanksAndNewlines();
     if (!this.atWord('in')) return;
     this.pos += 2;
@@ -278,13 +281,13 @@ class Parser {
       this.skipBlanks();
       const c = this.peek();
       if (c === undefined || c === '\n' || c === ';') return;
-      if (!this.readWord()) this.fail('bad word in for list');
+      if (!this.dataWord()) this.fail('bad word in for list');
     }
   }
 
   caseClause() {
     this.skipBlanks();
-    if (!this.readWord()) this.fail('case without a word');
+    if (!this.dataWord()) this.fail('case without a word');
     this.skipBlanksAndNewlines();
     if (!this.atWord('in')) this.fail('case without in');
     this.pos += 2;
@@ -306,9 +309,9 @@ class Parser {
       if (this.peek() === undefined) this.fail('missing ]]');
       if (this.atWord(']]')) { this.pos += 2; return; }
       if (this.peek() === '\n') { this.newline(); continue; }
-      if ('<>'.includes(this.peek()) && this.peek(1) === '(') { this.readWord(); continue; }
+      if ('<>'.includes(this.peek()) && this.peek(1) === '(') { this.dataWord(); continue; }
       if ('<>()!|&'.includes(this.peek())) { this.pos++; continue; }
-      if (!this.readWord()) this.fail('bad word in [[');
+      if (!this.dataWord()) this.fail('bad word in [[');
     }
   }
 
@@ -319,8 +322,15 @@ class Parser {
       const c = this.peek();
       if (c === close) { this.pos++; return; }
       if (c === separator) { this.pos++; continue; }
-      if (c === undefined || !this.readWord()) this.fail(`missing ${close}`);
+      if (c === undefined || !this.dataWord()) this.fail(`missing ${close}`);
     }
+  }
+
+  // A word read outside any simple command, kept in the sink's data.
+  dataWord() {
+    const word = this.readWord();
+    if (word) this.sink.data.push(word);
+    return word;
   }
 
   redirect(command) {

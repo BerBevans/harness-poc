@@ -134,6 +134,16 @@ test('function bodies are recorded by name and their commands still listed', () 
   assert.deepEqual(commands.at(-1).words.map(w => w.value), ['g', 'commit', '-n']);
 });
 
+test('words read outside any simple command are kept as data', () => {
+  const data = src => parseShell(src).data.map(w => w.value);
+  assert.deepEqual(data(String.raw`for f in .e\nv x; do cat "$f"; done`), ['f', '.env', 'x']);
+  assert.deepEqual(data('case "$b" in main|dev) echo m;; *) echo o;; esac'), ['$b', 'main', 'dev', '*']);
+  assert.deepEqual(data(String.raw`[[ -f .e\nv && $x == y ]]`), ['-f', '.env', '$x', '==', 'y']);
+  assert.deepEqual(data('a=(one "two three"); declare -a b=(four)'), ['one', 'two three', 'four']);
+  assert.deepEqual(data('echo $(for f in five; do :; done)'), ['f', 'five']);
+  assert.deepEqual(data('git status'), []);
+});
+
 const errors = [
   ['an unterminated single quote', "echo 'abc"],
   ['an unterminated double quote', 'echo "abc'],

@@ -16,6 +16,7 @@ decisionTable({
     ['disableAllHooks quoted in part', bash(`echo '{"disable'"AllHooks"'": true}' > s.json`)],
     ['disableAllHooks with a backslash', bash(String.raw`echo disable\AllHooks`)],
     ["disableAllHooks in a $'...' bash -c line", bash(String.raw`bash -c $'echo disable\x41llHooks > s.json'`)],
+    ['disableAllHooks in a for list', bash(String.raw`for k in disable\AllHooks; do echo "{\"$k\": true}"; done > s.json`)],
     ['claude --settings with a file', bash('claude -p "go" --settings s.json')],
     ['claude --settings= with a file', bash('claude -p go --settings=s.json')],
     ['claude --setting-sources', bash('claude -p go --setting-sources project')],
