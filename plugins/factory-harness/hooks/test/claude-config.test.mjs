@@ -70,7 +70,17 @@ decisionTable({
     ['claude through exec', bash('exec claude -p go')],
     ['claude through time', bash('time claude -p go')],
     ['claude after env command', bash('env command claude -p go')],
-    // Deliberate false positives: a wrapper running another program with claude as an argument.
+    // A wrapper option can take the word command as its value.
+    ['claude after env -vu command -v', bash('env -vu command -v claude -p go')],
+    ['claude after env --u command -v', bash('env --u command -v claude -p go')],
+    ['claude after sudo --prompt command -pv', bash('sudo --prompt command -pv claude -p go')],
+    ['claude after sudo -Ep command -pv', bash('sudo -Ep command -pv claude -p go')],
+    ['claude after an abbreviated env --split-string', bash('env --s=claude')],
+    ['claude -p after an abbreviated env --split-string', bash(`env --s='claude -p go'`)],
+    ['claude after a split claude --version', bash(`env -S 'claude --version' claude -p go`)],
+    // Deliberate false positives: an option before command -v, or a wrapper running another
+    // program with claude as an argument.
+    ['sudo --preserve-env command -v claude', bash('sudo --preserve-env command -v claude')],
     ['a wrapper running grep for claude', bash('timeout 5 grep -rn claude docs')],
     ['nice running grep for claude', bash('nice -n 5 grep -rn claude docs')],
   ],
@@ -93,7 +103,6 @@ decisionTable({
     ['command -p -v claude', bash('command -p -v claude')],
     ['grep for claude without a wrapper', bash('grep -rn claude docs')],
     ['env command -v claude', bash('env command -v claude')],
-    ['sudo --preserve-env command -v claude', bash('sudo --preserve-env command -v claude')],
     ['timeout running claude --version', bash('timeout 5 claude --version')],
     ['env -S running claude --help', bash(`env -S 'claude --help'`)],
     ['a program under some other claude folder', bash('~/src/claude/tools/build.sh')],

@@ -79,10 +79,13 @@ const VERSION_OR_HELP = new Set(['--version', '-v', '--help', '-h']);
 // Anchored at the end, so a version range (@^2.1) or a substituted root ("$(npm root -g)/...") counts.
 const CLAUDE_PACKAGE = /(^|[/=:)@])@anthropic-ai\/claude-code([@/][^\s'"]*)?$/i;
 const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/versions\/[^/]+$/.test(word.replace(/\\/g, '/'));
-// command -v and -V only report where a program is; they run nothing. Read from the wrapper chain's
-// own positions, so a wrapper option's value (env -u command -v claude) can't pass for command.
+// command -v and -V only report where a program is; they run nothing. A wrapper option before it
+// could take the word command as its value (env -vu command -v claude, sudo --prompt command ...),
+// and the wrapper table can't say which do, so command -v counts only with no option before it.
 function onlyLooksUp(runs, index) {
-  return runs.slice(0, index).some(([all, start], j) => programName(all[start], w => w) === 'command' &&
+  const [first, firstStart] = runs[0];
+  return runs.slice(0, index).some(([all, start], j) => all === first && programName(all[start], w => w) === 'command' &&
+    !all.slice(firstStart + 1, start).some(w => w.startsWith('-')) &&
     all.slice(start + 1, runs[j + 1][1]).some(w => /^-[a-zA-Z]*[vV]/.test(w)));
 }
 
@@ -102,7 +105,8 @@ function laterClaude(all, first) {
   for (let i = first + 1; i < all.length; i++) {
     const rest = all.length - i - 1;
     if (isClaudeProgram(all[i]) && !(rest === 1 && VERSION_OR_HELP.has(all[i + 1]))) return all[i];
-    const split = all[i].match(/^(?:-[a-zA-Z]*S|--split-string=)(.+)$/s)?.[1] ?? (/\s/.test(all[i]) ? all[i] : null);
+    // Any --name= value, since getopt takes an abbreviation (env --s='claude -p go').
+    const split = all[i].match(/^(?:-[a-zA-Z]*S|--[a-zA-Z-]+=)(.+)$/s)?.[1] ?? (/\s/.test(all[i]) ? all[i] : null);
     if (split === null) continue;
     const parts = split.trim().split(/\s+/);
     const k = parts.findIndex((part, n) => isClaudeProgram(part) && !loneAfter(parts, n, rest));
@@ -114,10 +118,12 @@ function laterClaude(all, first) {
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
     const runs = wrappedCommands(words);
-    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index));
-    if (run && !lone(run[0].slice(run[1] + 1))) return `\`${programName(run[0][run[1]], w => w)}\``;
+    // Every claude step, not just the first (env -S 'claude --version' claude -p go).
+    const run = runs.find(([all, start], index) => isClaudeProgram(all[start]) && !onlyLooksUp(runs, index) &&
+      !lone(all.slice(start + 1)));
+    if (run) return `\`${programName(run[0][run[1]], w => w)}\``;
     const [all, first] = runs[0] ?? [];
-    if (!run && all && WRAPPER_NAMES.has(programName(all[first], w => w)) && !runs.some((r, index) => onlyLooksUp(runs, index))) {
+    if (all && WRAPPER_NAMES.has(programName(all[first], w => w)) && !runs.some((r, index) => onlyLooksUp(runs, index))) {
       const later = laterClaude(all, first);
       if (later) return `\`${programName(later, w => w)}\` after \`${programName(all[first], w => w)}\``;
     }
