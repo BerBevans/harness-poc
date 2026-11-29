@@ -42,6 +42,10 @@ test('a chain of env -S strings past the cap fails closed, quickly', () => {
   const long = "x env -S '" + 'env -S '.repeat(4600) + "env' ';'";
   assert.ok(Buffer.byteLength(long) <= MAX_COMMAND_BYTES);
   assert.throws(() => evaluate({ ...bash(long), cwd: process.cwd() }, createContext({})), /env -S strings/);
+  // Many -S options inside one -S string count too.
+  assert.throws(() => evaluate({ ...bash("env -S '" + '-S-i '.repeat(6500) + "true'"), cwd: process.cwd() }, createContext({})), /env -S strings/);
+  assert.doesNotThrow(() => evaluate(bash("env -S '" + '-S-i '.repeat(31) + "true'"), fakeContext()));
+  assert.throws(() => evaluate(bash('env' + ' -S -S'.repeat(5000)), fakeContext()), /env -S strings/);
   assert.ok(performance.now() - start < 4000);
 });
 
@@ -59,7 +63,7 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     // Later bare words behind a program that isn't a listed wrapper.
     fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
     fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'), fill('x env', ' -S x'), fill('x', ' env -S rm'),
-    fill('', "env -S 'rm -f' "), fill('env', ' -S -S'),
+    fill('', "env -S 'rm -f' "),
     fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {

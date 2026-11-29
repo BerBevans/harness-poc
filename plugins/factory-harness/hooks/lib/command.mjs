@@ -407,7 +407,8 @@ function sectionCommands(words) {
  */
 export function wrappedCommands(tokens, laterWords = false, from = 0) {
   const found = [];
-  let start = from, splices = 0;
+  let start = from;
+  const budget = { splits: MAX_ENV_SPLICES };
   for (;;) {
     while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
     if (start >= tokens.length) break;
@@ -419,10 +420,7 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
       break;
     }
     if (name === 'env') {
-      const [words, next] = envCommand(tokens, start + 1);
-      if (words !== tokens && ++splices > MAX_ENV_SPLICES) {
-        throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
-      }
+      const [words, next] = envCommand(tokens, start + 1, budget);
       tokens = words;
       start = next;
       continue;
@@ -443,13 +441,14 @@ export function wrappedCommands(tokens, laterWords = false, from = 0) {
 // words go in front of the words after it, and option reading carries on through them, as env does
 // (env -S 'rm -f' x runs rm -f x; env -S '-i claude'). Only a split copies the words, so a long run
 // of plain env options stays positional.
-// Each splice copies the words after it, so a long chain of them (env -S env -S env ...) would be
-// quadratic; real commands use one or two, and past the cap the guard fails closed.
+// Each split copies the words after it, so many of them in one reading (env -S env -S env ..., or
+// env -S '-S-i -S-i ...') would be quadratic; real commands use one or two, and past the cap the
+// guard fails closed.
 const MAX_ENV_SPLICES = 32;
 const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
   'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
 const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
-function envCommand(tokens, from) {
+function envCommand(tokens, from, budget) {
   let head = [], h = 0, j = from;
   const peek = () => (h < head.length ? head[h] : tokens[j]);
   const take = () => (h < head.length ? head[h++] : tokens[j++]);
@@ -471,7 +470,11 @@ function envCommand(tokens, from) {
         if (word[k] === 'S') split = value;
       }
     }
-    if (split !== null) { head = [...envSplitWords(split), ...head.slice(h)]; h = 0; }
+    if (split !== null) {
+      if (--budget.splits < 0) throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
+      head = [...envSplitWords(split), ...head.slice(h)];
+      h = 0;
+    }
   }
   if (peek() === '-') take();
   return h < head.length ? [[...head.slice(h), ...tokens.slice(j)], 0] : [tokens, j];
