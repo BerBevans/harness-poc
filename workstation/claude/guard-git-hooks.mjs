@@ -476,14 +476,20 @@ function resolveWord(word, facts) {
 
 // A variable used as a command name is allowed when every assignment to it ends in a literal
 // program name that isn't git, a shell, an interpreter or a wrapper (te="$dir/bin/te"; "$te").
-// The same holds for a path that ends in a literal program name ("$S/run.sh").
+// The same holds for a path that ends in a literal program name ("$S/run.sh"). A Windows program
+// name, or a path on a Windows drive, is never harmless, nor is a path whose variables are ever
+// given a Windows-drive value.
 function harmlessCommandVariable(word, facts) {
   const harmless = raw => {
-    const name = raw.replace(/["']/g, '').split('/').pop().toLowerCase().replace(/\.exe$/, '');
+    const plain = raw.replace(/["']/g, '');
+    if (WINDOWS_NAME.test(norm(plain).split('/').pop()) || WINDOWS_DRIVE.test(norm(plain))) return false;
+    const name = plain.split('/').pop().toLowerCase().replace(/\.exe$/, '');
     return /^[\w.+-]+$/.test(name) && !isUnsafe(name) && !['source', '.', 'alias'].includes(name);
   };
+  const onWindowsDrive = raw => [...raw.matchAll(/\$\{?([A-Za-z_]\w*)/g)]
+    .some(([, name]) => (facts.all.get(name) ?? []).some(value => WINDOWS_DRIVE.test(norm(value.replace(/["']/g, '')))));
   // Quoted, so a variable holding blanks can't split it into another command.
-  if (/\/[\w.+-]+["']?$/.test(word.raw)) return !hasUnquotedExpansion(word.raw) && harmless(word.raw);
+  if (/\/[\w.+-]+["']?$/.test(word.raw)) return !hasUnquotedExpansion(word.raw) && harmless(word.raw) && !onWindowsDrive(word.raw);
   const m = /^"?\$\{?([A-Za-z_]\w*)\}?"?$/.exec(word.raw);
   const raws = m && facts.all.get(m[1]);
   if (!raws || raws.length !== facts.counts.get(m[1])) return false;
