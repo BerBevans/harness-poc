@@ -16,6 +16,7 @@ import * as secrets from './rules/secrets.mjs';
 import * as suppressions from './rules/suppressions.mjs';
 import * as destructiveGit from './rules/destructive-git.mjs';
 import * as gitConfig from './rules/git-config.mjs';
+import * as windowsPrograms from './rules/windows-programs.mjs';
 
 const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, destructiveGit];
 
@@ -37,6 +38,9 @@ export function evaluate(input, context) {
       'Write the script to a file with the Write tool and run the file, or split the command into smaller ones. ' +
       nextStepAfterBlock(context.env);
   }
+  // First, so PowerShell and cmd lines are denied for what they are before the text rules misread them.
+  const windows = windowsPrograms.check(change, context);
+  if (windows) return windows;
   const textOnlyLines = !change.command ? [] : change.tool === 'Bash' ? foreignShellLines(change.command) : [change.command];
   if (textOnlyLines.some(line => ANSI_QUOTE_WITH_ESCAPED_QUOTE.test(line))) {
     return "Blocked: this PowerShell or cmd line has a $'...' string with \\' in it, which the guard can't split. " +

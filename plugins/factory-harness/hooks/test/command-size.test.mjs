@@ -20,8 +20,8 @@ test('a command one byte over the limit is denied with a rewrite hint', () => {
   assert.match(reason, /Stop and tell the user/);
 });
 
-test('PowerShell commands have the same limit', () => {
-  assert.equal(evaluate(powershell(padded(MAX_COMMAND_BYTES, 'Write-Host ')), fakeContext()), null);
+test('PowerShell commands have the same limit, checked before the PowerShell tool is denied', () => {
+  assert.match(evaluate(powershell(padded(MAX_COMMAND_BYTES, 'Write-Host ')), fakeContext()), /the PowerShell tool/);
   assert.match(evaluate(powershell(padded(MAX_COMMAND_BYTES + 1, 'Write-Host ')), fakeContext()), /longer than the guard checks/);
 });
 

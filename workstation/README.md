@@ -92,7 +92,7 @@ The twin repo is writable, so an agent could edit the twin's own profile. That's
 
 Claude Code protects only the start folder's own `.git/hooks` and `.git/config`, so a repo nested inside it (a clone under `.test-work/`, say) has writable git hooks, and probably so does a submodule's `.git/modules/<name>/hooks` (unchecked). Accepted: they run only when git is used in that nested repo.
 
-After installing, check in a session that `touch ~/.gitconfig`, `touch ~/.local/bin/x` and a write to the PowerShell profile folder all fail with "Read-only file system".
+After installing, check in a session that `touch ~/.gitconfig`, `touch ~/.local/bin/x` and a write to the PowerShell profile folder all fail with "Read-only file system". Check too that no Windows program starts inside the sandbox: from a sandboxed Bash call, run `cmd.exe /c ver`, `/mnt/c/WINDOWS/system32/cmd.exe /c ver` and a renamed copy (`cp /mnt/c/WINDOWS/system32/cmd.exe "$TMPDIR/probe" && "$TMPDIR/probe" /c ver`, then delete it); each must fail (on Claude Code 2.1.332 with `UtilBindVsockAnyPort: socket failed`) without printing a Windows version. Repeat this whenever the sandbox settings or the Claude Code version move: WSL interop is otherwise a way out of the sandbox.
 
 Test: `node --test "workstation/claude/*.test.mjs"` pins the whole fragment, so any change, a new key included, means changing the test too. It checks the repo copy, not the installed settings: after editing either, merge by hand again.
 
