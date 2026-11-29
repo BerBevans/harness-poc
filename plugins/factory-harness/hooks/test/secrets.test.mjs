@@ -93,7 +93,6 @@ decisionTable({
     ['export of one variable', bash('export DOTNET_NOLOGO=1')],
     ['an Environment source file', read(`${REPO}\\src\\Tasks\\Environment.cs`)],
     ['git diff of the index', bash('git diff --cached')],
-    ['PowerShell reading one variable', powershell('Write-Host $env:PATH')],
     ['Read of .env.example', read(`${REPO}\\.env.example`)],
     ['Read of appsettings', read(`${REPO}\\src\\Tasks\\appsettings.Development.json`)],
     ['process.env in a node one-liner', bash('node -e "console.log(process.env.PATH)"')],

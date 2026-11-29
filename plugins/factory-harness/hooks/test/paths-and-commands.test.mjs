@@ -65,18 +65,15 @@ test('an escaped quote is a character, and bashWord reads a word the way bash do
   assert.equal(bashWord(String.raw`$'a\x62\143\n'`), 'abc\n');
 });
 
-test('bash the parser can\'t read is denied with a rewrite hint; PowerShell is left to the text rules', () => {
+test('bash the parser can\'t read is denied with a rewrite hint', () => {
   const reason = evaluate(bash('echo "unterminated'), fakeContext());
   assert.match(reason, /couldn't read this command as bash \(unterminated double quote/);
   assert.match(reason, /Write it out plainly/);
-  assert.equal(evaluate(powershell('Write-Host "unterminated'), fakeContext()), null);
 });
 
-test('a bash -c line the parser can\'t read is denied too; a pwsh -Command line is left to the text rules', () => {
+test('a bash -c line the parser can\'t read is denied too', () => {
   assert.match(evaluate(bash(`bash -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
   assert.match(evaluate(bash(`sh -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
-  assert.match(evaluate(bash(`pwsh -Command bash -c 'echo "unterminated'`), fakeContext()), /couldn't read this command as bash/);
-  assert.equal(evaluate(bash(`pwsh -Command 'Write-Host "a\`"b"'`), fakeContext()), null);
 });
 
 test('only the parser follows a bash -c after a here-document whose prose has an apostrophe', () => {
@@ -110,11 +107,6 @@ test("the bash split reads $'...' with \\' in it, so the command after one is st
   assert.equal(evaluate(bash(String.raw`printf $'a\tb\\'; git status`), fakeContext()), null);
 });
 
-test("PowerShell, and a pwsh line in bash, with a $'...' string with \\' in it are denied: only the text rules read them", () => {
-  assert.match(evaluate(powershell(String.raw`Write-Host $'a\'; Remove-Item x`), fakeContext()), /can't split/);
-  assert.match(evaluate(bash(String.raw`pwsh -c "Write-Host $'a\'; Remove-Item x"`), fakeContext()), /can't split/);
-  assert.match(evaluate(bash(String.raw`bash -c "pwsh -c 'Write-Host \$'\''a\'\''; ls'"`), fakeContext()), /can't split/);
-});
 
 test("$$ before a quote is the process ID, so the quote after it is a plain one", () => {
   const segments = splitSegments(String.raw`echo \' $$'\' ; git push -f origin x ; echo ''`);

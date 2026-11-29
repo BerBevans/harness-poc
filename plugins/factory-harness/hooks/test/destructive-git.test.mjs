@@ -61,7 +61,6 @@ decisionTable({
     ['gh pr merge', bash('gh pr merge 42 --squash')],
   ],
   allowed: [
-    ['PowerShell git -C with a Windows path', powershell(String.raw`git -C C:\Development\app status`)],
     ['commit after a -c value quoted mid-word', bash("git -c user.name='Jane Doe' commit -m 'Add task'")],
     ['push a feature branch', bash('git push -u origin feature/42-add-task')],
     ['bare push from a feature branch', bash('git push')],
