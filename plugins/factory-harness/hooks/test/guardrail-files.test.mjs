@@ -87,6 +87,12 @@ decisionTable({
     ['su -c -e, then the line', bash("su root -c -e 'rm .editorconfig'")],
     ['su - with the user, -c --, then the line', bash("su - root -c -- 'rm .editorconfig'")],
     ['runuser -c --, then the line', bash("runuser root -c -- 'rm .editorconfig'")],
+    // Past su's --, or with POSIXLY_CORRECT set, the words are bash's options, not su's.
+    ['su --, then bash options before the line', bash("su root -- -c -e -u 'rm .editorconfig'")],
+    ['su -c -e --, then -u before the line', bash("su root -c -e -- -u 'rm .editorconfig'")],
+    ['su -c -- --, then a line starting with -', bash("su root -c -- -- '-x; rm .editorconfig'")],
+    ['su under POSIXLY_CORRECT, then -u before the line', bash("POSIXLY_CORRECT=1 su root -c -e -u 'rm .editorconfig'")],
+    ['runuser -u, then rm run directly', bash('runuser -u nobody -- rm .editorconfig')],
     ['script -c with its log file', bash("script -q -c 'rm .editorconfig' /dev/null")],
     ['script -qc with the value attached', bash("script -qc'rm .editorconfig' /dev/null")],
     ['flock -c after its lock file', bash("flock /tmp/x.lock -c 'rm .editorconfig'")],
@@ -161,7 +167,7 @@ decisionTable({
     ['nice around a build', bash('nice -n 10 dotnet build')],
     ['watch running a harmless line', bash("watch -n 5 'git status; ls .github'")],
     ['su -c reading a guarded file', bash("su -c 'cat .editorconfig'")],
-    // An option's value isn't a line; the user name is, as a one-word command.
+    // Every su word is a line; the user name and option values read as one-word commands.
     ['su with a shell, a group and a user', bash("su -s /bin/bash -g wheel --whitelist-environment X -c 'ls' git")],
     ['runuser -u, then a harmless command', bash('runuser -u nobody -- ls')],
     ['script -c around a build', bash("script -q -c 'dotnet build' /dev/null")],
