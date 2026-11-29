@@ -98,11 +98,12 @@ function printsVariables(program, args) {
 function printsEnvironment(command) {
   if (/\b(gci|get-childitem|ls|dir|gi|get-item)\b[^|;]*\benv:/i.test(command)) return true;
   if (/\[(system\.)?environment\]::getenvironmentvariables/i.test(command)) return true;
-  const words = [...splitSegments(command).flatMap(tokenisations).map(tokens => tokens.map(unquote)), ...parsedCommandWords(command)];
-  return words.some(tokens => wrappedCommands(tokens).some(([all, start]) => {
+  const prints = ([all, start]) => {
     const program = programName(all[start]);
     return ENVIRONMENT_PRINTERS.has(program) && printsVariables(program, all.slice(start + 1));
-  }));
+  };
+  return splitSegments(command).flatMap(tokenisations).some(tokens => wrappedCommands(tokens.map(unquote)).some(prints)) ||
+    parsedCommandWords(command).some(words => wrappedCommands(words, true).some(prints));
 }
 
 // A token's path readings: as written, after a name and = (an assignment, --env-file=.env, after

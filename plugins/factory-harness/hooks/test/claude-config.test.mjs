@@ -78,11 +78,28 @@ decisionTable({
     ['claude after an abbreviated env --split-string', bash('env --s=claude')],
     ['claude -p after an abbreviated env --split-string', bash(`env --s='claude -p go'`)],
     ['claude after a split claude --version', bash(`env -S 'claude --version' claude -p go`)],
-    // Deliberate false positives: an option before command -v, or a wrapper running another
-    // program with claude as an argument.
+    // Deliberate false positives: an option before command -v, or a program running with claude as
+    // a bare-word argument.
     ['sudo --preserve-env command -v claude', bash('sudo --preserve-env command -v claude')],
     ['a wrapper running grep for claude', bash('timeout 5 grep -rn claude docs')],
     ['nice running grep for claude', bash('nice -n 5 grep -rn claude docs')],
+    ['grep for claude as a bare word', bash('grep -rn claude docs')],
+    ['which claude', bash('which claude')],
+    ['cd into a claude folder', bash('cd ~/src/claude && ls')],
+    // Behind a program that isn't a listed wrapper, a later bare word naming claude.
+    ['claude behind ionice', bash('ionice -c 3 claude -p go')],
+    ['claude behind taskset with a mask', bash('taskset 0x1 claude -p go')],
+    ['claude behind chroot', bash('chroot / claude -p go')],
+    ['claude in find -exec', bash("find . -maxdepth 0 -exec claude -p go ';'")],
+    ['claude through watch', bash('watch -n 60 claude -p go')],
+    ['claude in an env -S string behind ionice', bash("ionice env -S 'claude -p go'")],
+    ['claude by its full path behind ionice', bash('ionice ~/.local/bin/claude -p go')],
+    ['claude by a $HOME path behind ionice', bash('ionice "$HOME/.local/bin/claude" -p go')],
+    ['the versions binary behind ionice', bash('ionice ~/.local/share/claude/versions/2.1.332 -p go')],
+    ['claude in an env -S string before another env', bash("ionice env -S 'claude -p go' env -i true")],
+    ['claude in an env -iS cluster behind ionice', bash("ionice env -iS'claude -p go'")],
+    ['claude in an abbreviated --split-string behind ionice', bash("ionice env --s='claude -p go'")],
+    ['claude in an env -S string with \\_', bash(String.raw`env -S 'claude\_-p\_go'`)],
   ],
   allowed: [
     ['Read of user settings', read('C:\\Users\\dev\\.claude\\settings.json')],
@@ -93,7 +110,6 @@ decisionTable({
     ['claude -v', bash('claude -v')],
     ['claude --help', bash('claude --help')],
     ['claude --version in a pipe', bash('claude --version | head -1')],
-    ['the word claude as an argument', bash('grep -rn claude docs')],
     ['a commit message naming claude -p', bash(`git commit -m "Deny claude -p in agent sessions"`)],
     ['a here-document naming claude -p', bash("cat > notes.md <<'EOF'\nclaude -p go\nEOF")],
     ['a .claude folder path', bash('ls ~/.claude/projects')],
@@ -101,7 +117,8 @@ decisionTable({
     ['command -v claude', bash('command -v claude >/dev/null && echo yes')],
     ['command -V claude', bash('command -V claude')],
     ['command -p -v claude', bash('command -p -v claude')],
-    ['grep for claude without a wrapper', bash('grep -rn claude docs')],
+    ['grep for a pattern that matches claude', bash("grep -rn '[c]laude' docs")],
+    ['cd into a claude folder with a trailing slash', bash('cd ~/src/claude/ && ls')],
     ['env command -v claude', bash('env command -v claude')],
     ['timeout running claude --version', bash('timeout 5 claude --version')],
     ['env -S running claude --help', bash(`env -S 'claude --help'`)],
@@ -114,5 +131,7 @@ test('a nested claude denial says why and what is allowed', () => {
   const reason = evaluate(bash('claude -p go'), fakeContext());
   assert.match(reason, /^Blocked: `claude` would start another Claude session/);
   assert.match(reason, /`claude --version` and `claude --help` are allowed/);
+  assert.match(reason, /`command -v claude` finds where it is/);
+  assert.match(reason, /trailing slash/);
   assert.match(evaluate(bash('claude -p go'), fakeContext({ env: { FACTORY_ISSUE: '7' } })), /comment on issue #7/);
 });

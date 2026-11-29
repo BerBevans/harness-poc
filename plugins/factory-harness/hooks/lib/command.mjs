@@ -320,7 +320,7 @@ export function writeTargets(segment) {
 
 // The paths a simple command's words name as written, deleted or overwritten. Each command it
 // runs is checked, whatever wraps it.
-const tokenWriteTargets = tokens => wrappedCommands(tokens).flatMap(([words, start]) => programWriteTargets(words, start));
+const tokenWriteTargets = (tokens, laterWords = false) => wrappedCommands(tokens, laterWords).flatMap(([words, start]) => programWriteTargets(words, start));
 
 // Commands that run the command after their options, as the workstation guard lists them. `values`:
 // options taking a separate value; `skip`: positional words before the command (timeout's duration).
@@ -333,27 +333,104 @@ const WRAPPERS = {
   flock: { values: ['-w', '--timeout', '-E', '--conflict-exit-code'], skip: 1 },
 };
 
+// Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
+// and an open list more), so behind any program that isn't a listed wrapper, a later word naming
+// one of these counts as a command too: programs that write files, print the environment or start
+// a nested Claude session. The word is bare or a full path (/bin/rm, ~/.local/bin/claude, claude's
+// versions/<n> binary); a relative path isn't read. Fails closed: `grep -rn rm .github`, `which
+// claude` and `cd ~/src/claude` are read as commands, deliberately. A bare env counts only before
+// an option or an assignment, since a folder called env (`rm -rf env`) is common. ps is left out:
+// `docker ps --filter name=x` reads as ps e.
+const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'install',
+  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude']);
+const FULL_PATH = /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/)\S*$/;
+const CLAUDE_VERSIONS = /(^|\/)claude\/versions\/[^/]+$/;
+// The program a later word names, or null.
+function laterCommand(tokens, i) {
+  const word = tokens[i];
+  const fullPath = FULL_PATH.test(word);
+  if (fullPath && CLAUDE_VERSIONS.test(word)) return 'claude';
+  if (/[\s/\\]/.test(word) && !fullPath) return null;
+  const name = programName(word);
+  if (!LATER_COMMANDS.has(name)) return null;
+  return name !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '') ? name : null;
+}
+
+// One run per program name, so a long run of rm words stays linear: the first, whose arguments
+// include every later word. env's first and last are both followed as wrappers (the first is the
+// one that runs if the program before it runs its arguments; the last is the one most likely to
+// have nothing left to run), without this later-word scan again, which already covers their
+// words; every -S string after an env is read on its own as well.
+// The words after the program are read whole and, when find's -exec ends there (; or {} +), once
+// per section too, so a run ends where find's command does (find -exec cp x y ';' copies to y, not
+// to ;) and a harmless first -exec can't stand in for a later one. Reading the whole as well keeps
+// a ; that is only an argument (cp a ';' b) from hiding the rest. Each word is in one section.
+function laterCommands(tokens, start, budget) {
+  const words = tokens.slice(start + 1);
+  const found = sectionCommands(words, budget);
+  if (!words.some((w, i) => w === ';' || (w === '+' && words[i - 1] === '{}'))) return found;
+  let from = 0;
+  for (let i = 0; i <= words.length; i++) {
+    if (i < words.length && words[i] !== ';' && !(words[i] === '+' && words[i - 1] === '{}')) continue;
+    found.push(...sectionCommands(words.slice(from, i), budget));
+    from = i + 1;
+  }
+  return found;
+}
+
+function sectionCommands(words, budget) {
+  const runs = new Map();
+  let firstEnv = null;
+  const splits = [];
+  for (let i = 0; i < words.length; i++) {
+    if (firstEnv !== null) {
+      const split = envSplitString(words[i], words[i + 1]);
+      if (split !== null) {
+        spendSplit(budget);
+        splits.push(...wrappedCommands(envSplitWords(split), true, 0, budget));
+      }
+    }
+    const name = laterCommand(words, i);
+    if (!name) continue;
+    if (name === 'env' && firstEnv === null) firstEnv = i;
+    if (!runs.has(name) || name === 'env') runs.set(name, [words, i]);
+  }
+  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(words, false, i, budget));
+  return [...[...runs].filter(([name]) => name !== 'env').map(([, run]) => run), ...envRuns, ...splits];
+}
+
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
- * wrappers linear. Every pass uses up at least one word, so the loop ends without a cap. env -S's
- * string is a command too.
+ * wrappers linear. Every pass uses up at least one word, or swaps in env -S's words in front of the
+ * rest (as env runs them), which come from a shorter string, so the loop ends; one budget of env -S
+ * splits for the whole reading, nested readings included, bounds its cost. With
+ * laterWords, a later word naming a program in
+ * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
+ * the text readings also see prose (a here-document's body) as words.
  */
-export function wrappedCommands(tokens) {
+export function wrappedCommands(tokens, laterWords = false, from = 0, budget = { splits: MAX_ENV_SPLICES }) {
   const found = [];
-  let start = 0;
+  let start = from;
   for (;;) {
     while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
     if (start >= tokens.length) break;
     found.push([tokens, start]);
     const name = programName(tokens[start]);
     const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
-    if (!wrapper) break;
+    if (!wrapper) {
+      if (laterWords) found.push(...laterCommands(tokens, start, budget));
+      break;
+    }
+    if (name === 'env') {
+      const [words, next] = envCommand(tokens, start + 1, budget);
+      tokens = words;
+      start = next;
+      continue;
+    }
     let i = start + 1;
     while (i < tokens.length && tokens[i].startsWith('-')) {
       if (tokens[i] === '--') { i++; break; }
-      const split = name === 'env' ? envSplitString(tokens[i], tokens[i + 1]) : null;
-      if (split !== null) found.push(...wrappedCommands(tokenise(split).map(unquote)));
       i += wrapper.values.includes(tokens[i]) ? 2 : 1;
     }
     start = i + (wrapper.skip ?? 0);
@@ -361,11 +438,95 @@ export function wrappedCommands(tokens) {
   return found;
 }
 
-// The string env -S (--split-string) splits into a command, attached or separate, or null.
+// env's options as GNU getopt reads them, and the command env runs, as [words, start]. In a cluster
+// -u and -C take the rest as their value (-uS unsets S); only S splits a string. A long option may
+// be any unique prefix (--un, --s=), and an = always attaches its value, even an empty one. -S's
+// words go in front of the words after it, and option reading carries on through them, as env does
+// (env -S 'rm -f' x runs rm -f x; env -S '-i claude'). Only a split copies the words, so a long run
+// of plain env options stays positional.
+// Each split copies the words after it, so many of them in one reading (env -S env -S env ..., or
+// env -S '-S-i -S-i ...') would be quadratic; real commands use one or two, and past the cap the
+// guard fails closed.
+const MAX_ENV_SPLICES = 32;
+function spendSplit(budget) {
+  if (--budget.splits < 0) throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
+}
+const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
+  'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
+const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
+function envCommand(tokens, from, budget) {
+  let head = [], h = 0, j = from;
+  const peek = () => (h < head.length ? head[h] : tokens[j]);
+  const take = () => (h < head.length ? head[h++] : tokens[j++]);
+  for (let word = peek(); word !== undefined && word.startsWith('-') && word !== '-'; word = peek()) {
+    take();
+    if (word === '--') break;
+    let split = null;
+    if (word.startsWith('--')) {
+      const name = word.slice(2).split('=')[0];
+      const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : undefined;
+      const matches = ENV_LONG.filter(o => o.startsWith(name));
+      const option = matches.includes(name) ? name : matches.length === 1 ? matches[0] : null;
+      const given = option && ENV_LONG_VALUES.has(option) && value === undefined ? take() ?? '' : value;
+      if (option === 'split-string') split = given;
+    } else {
+      const k = word.slice(1).search(/[uCS]/) + 1;
+      if (k > 0) {
+        const value = k + 1 < word.length ? word.slice(k + 1) : take() ?? '';
+        if (word[k] === 'S') split = value;
+      }
+    }
+    if (split !== null) {
+      spendSplit(budget);
+      head = [...envSplitWords(split), ...head.slice(h)];
+      h = 0;
+    }
+  }
+  if (peek() === '-') take();
+  return h < head.length ? [[...head.slice(h), ...tokens.slice(j)], 0] : [tokens, j];
+}
+
+// env -S's string split into words as env splits it (coreutils manual, "-S/--split-string
+// syntax"): spaces, tabs and \_ separate words outside quotes; single quotes keep everything but
+// \' and \; elsewhere \f \n \r \t \v \# \$ \_ \" \' \\ are decoded; \c outside quotes, or # at
+// the start of a word, ends the string. env rejects any other escape, so reading it as its letter
+// only over-reads. ${NAME} stays as written: env expands it when it runs.
+const ENV_ESCAPES = { f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '#': '#', $: '$', '"': '"', "'": "'", '\\': '\\' };
+function envSplitWords(string) {
+  const words = [];
+  let word = null, quote = null;
+  const add = text => { word = (word ?? '') + text; };
+  const end = () => { if (word !== null) words.push(word); word = null; };
+  for (let i = 0; i < string.length; i++) {
+    const ch = string[i];
+    if (quote === "'") {
+      if (ch === "'") quote = null;
+      else if (ch === '\\' && (string[i + 1] === "'" || string[i + 1] === '\\')) add(string[++i]);
+      else add(ch);
+    } else if (ch === '\\') {
+      const escape = string[++i] ?? '';
+      if (escape === 'c' && !quote) break;
+      if (escape === '_' && !quote) end();
+      else add(escape === '_' ? ' ' : ENV_ESCAPES[escape] ?? escape);
+    } else if (quote === '"' && ch === '"') quote = null;
+    else if (!quote && (ch === '"' || ch === "'")) { quote = ch; add(''); }
+    else if (!quote && /[ \t\n\r\v\f]/.test(ch)) end();
+    else if (!quote && ch === '#' && word === null) break;
+    else add(ch);
+  }
+  end();
+  return words;
+}
+
+// A loose reading of an env -S string, for words behind a program that isn't a listed wrapper,
+// where it can only add readings: -S or a cluster with S in it (-iS), and any prefix of
+// --split-string, attached or the next word.
 function envSplitString(option, next) {
-  if (option === '-S' || option === '--split-string') return next ?? '';
-  const attached = option.match(/^(?:-S|--split-string=)(.+)$/s);
-  return attached ? attached[1] : null;
+  const short = option.match(/^-[a-zA-Z0-9]*S(.*)$/s);
+  const long = option.match(/^--([a-z-]+)(?:=(.*))?$/s);
+  const attached = short ? short[1] : long && 'split-string'.startsWith(long[1]) ? long[2] ?? '' : null;
+  if (attached === null) return null;
+  return attached || next || '';
 }
 
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
@@ -408,7 +569,7 @@ function parsedWriteTargets(command, depth = 0) {
     const redirected = c.redirects
       .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
       .map(r => r.target.value);
-    return [...redirected, ...tokenWriteTargets(words),
+    return [...redirected, ...tokenWriteTargets(words, true),
       ...nestedShellCommandLines(words).flatMap(({ line }) => parsedWriteTargets(line, depth + 1))];
   }).filter(target => !isNullDevice(target));
 }

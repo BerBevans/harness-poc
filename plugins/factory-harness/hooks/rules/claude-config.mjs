@@ -61,8 +61,9 @@ export function check(change, context) {
     if (nested) {
       return `Blocked: ${nested} would start another Claude session, which runs without these guardrails (one ` +
         'started without --plugin-dir loads no guard at all). Do the work in this session; `claude --version` ' +
-        'and `claude --help` are allowed. If `claude` is only an argument to another program (a search, say), ' +
-        `run that program without the wrapper in front of it. ${nextStep}`;
+        'and `claude --help` are allowed. If `claude` is only an argument to another program (a search or a folder), ' +
+        'write it so that it doesn\'t name the program: the search pattern `[c]laude`, or the folder with a trailing ' +
+        `slash (\`cd ~/src/claude/\`); \`command -v claude\` finds where it is. ${nextStep}`;
     }
   }
 
@@ -124,11 +125,12 @@ function laterClaude(all, first) {
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const runs = wrappedCommands(words);
+    const runs = wrappedCommands(words, true);
     // Every claude step, not just the first (env -S 'claude --version' claude -p go).
     const lookup = lookupFrom(runs);
     const run = runs.find(([all, start], index) => index < lookup && isClaudeProgram(all[start]) && !lone(all.slice(start + 1)));
-    if (run) return `\`${programName(run[0][run[1]], w => w)}\``;
+    // Always claude, even for the versions/<n> binary.
+    if (run) return '`claude`';
     const [all, first] = runs[0] ?? [];
     if (all && WRAPPER_NAMES.has(programName(all[first], w => w)) && lookup === Infinity) {
       const later = laterClaude(all, first);
