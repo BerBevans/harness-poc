@@ -171,7 +171,8 @@ export function efSettings(configText) {
  */
 export function checkToolManifest(env, repo, read = readAtCommit) {
   if (!env.FACTORY_BASE_SHA) return;
-  if (fs.existsSync(path.join(repo, 'dotnet-tools.json'))) {
+  // lstat, not exists: a link that dangles here (to /src/x) resolves in the container, where the repo is /src.
+  if (fs.lstatSync(path.join(repo, 'dotnet-tools.json'), { throwIfNoEntry: false })) {
     throw new Error('The repo root has a dotnet-tools.json, which the dotnet CLI reads besides .config/dotnet-tools.json. Delete it; tools are pinned only in .config/dotnet-tools.json.');
   }
   const worktree = fs.readFileSync(path.join(repo, TOOL_MANIFEST), 'utf8');
