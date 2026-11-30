@@ -17,6 +17,8 @@ decisionTable({
     ['a destination after --, starting with -', bash('cp /tmp/config -- -x/../.git')],
     // Under POSIXLY_CORRECT, options end at the first operand.
     ['a destination starting with - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 cp /tmp/config -x/../.git')],
+    ['rm of the config after --, starting with -', bash('rm -- -x/../.git/config')],
+    ['tee of the config under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 tee x -d/../.git/config')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],

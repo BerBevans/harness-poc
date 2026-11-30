@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createContext, evaluate } from '../guard.mjs';
-import { bashWord, parseError, parsedCommandWords, splitSegments, tokenise, unquote } from '../lib/command.mjs';
+import { bashWord, commandWriteTargets, parseError, parsedCommandWords, splitSegments, tokenise, unquote } from '../lib/command.mjs';
 import { collapseDots } from '../lib/paths.mjs';
 
 decisionTable({
@@ -151,4 +151,19 @@ test('on disk, a write through a dangling link to a guarded path is blocked', t 
   const input = { tool_name: 'Write', tool_input: { file_path: path.join(repo, 'notes.yml'), content: 'on: push' }, cwd: repo };
   assert.match(evaluate(input, context), /is a guardrail file/);
   assert.equal(evaluate({ tool_name: 'Bash', tool_input: { command: 'cat notes.yml > x' }, cwd: repo }, context), null);
+});
+
+test('on disk, a lone - is an operand, so cp into a - linked to a guarded folder is blocked', t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'guard-dash-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, '.github', 'workflows'), { recursive: true });
+  try {
+    fs.symlinkSync(path.join(repo, '.github', 'workflows'), path.join(repo, '-'));
+  } catch {
+    t.skip('symlinks need extra rights here');
+    return;
+  }
+  assert.ok(commandWriteTargets('cp evil.yml - -v').includes('-/evil.yml'));
+  const input = { tool_name: 'Bash', tool_input: { command: 'cp evil.yml - -v' }, cwd: repo };
+  assert.match(evaluate(input, createContext({})), /guardrail/);
 });
