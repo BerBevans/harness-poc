@@ -39,9 +39,10 @@ export function selectFiles(commit, git) {
   return [...files].filter(f => f.endsWith('.cs') && !isGeneratedCode(normalisePath(f))).sort();
 }
 
-// Under the hook's 300-second timeout, so the container is always removed before Claude Code could
-// kill the hook (which would skip the clean-up and leave it writing to the worktree).
-export const FORMAT_BUDGET_SECONDS = 270;
+// 60 seconds under the hook's 300-second timeout, as the Stop hook keeps, for the container's removal
+// (up to 30 seconds), the nested-repo sweep and the git calls around it: Claude Code killing the hook
+// would skip the clean-up and leave the container writing to the worktree.
+export const FORMAT_BUDGET_SECONDS = 240;
 
 export function formatFiles(root, files, env = process.env, runner = dotnetRunner) {
   const solution = findSolution(root);

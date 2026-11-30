@@ -143,7 +143,7 @@ test('in a factory run, the format hook formats in one container, within its own
   // The container must be removed before Claude Code kills the hook, so the budget sits under its timeout.
   const hooks = JSON.parse(fs.readFileSync(new URL('../hooks.json', import.meta.url), 'utf8'));
   const timeout = Object.values(hooks.hooks).flat().flatMap(entry => entry.hooks).find(hook => hook.args?.some(a => a.endsWith('format-on-commit.mjs'))).timeout;
-  assert.ok(FORMAT_BUDGET_SECONDS <= timeout - 30, `budget ${FORMAT_BUDGET_SECONDS} s, hook timeout ${timeout} s`);
+  assert.ok(FORMAT_BUDGET_SECONDS <= timeout - 60, `budget ${FORMAT_BUDGET_SECONDS} s, hook timeout ${timeout} s`);
 });
 
 test('a runner given a shorter budget stops starting steps after it', () => {
