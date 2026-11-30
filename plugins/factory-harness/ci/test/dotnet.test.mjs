@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedRepos, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { dockerArguments, dotnetArguments, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedRepos, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
 
 const SHA = 'c'.repeat(40);
 const DIGEST = `sha256:${'a'.repeat(64)}`;
@@ -24,6 +24,40 @@ test('anything that could change what runs is refused', () => {
     ['build', 'a.csproj', 'b.csproj'], ['build', '/etc/x.csproj'], ['build', '../other/x.csproj'], ['build', 'src\\..\\..\\x.csproj'], ['build', '@opts.rsp'], ['test', '@opts.rsp']]) {
     assert.throws(() => parseRequest(argv), /Usage|isn't allowed/, argv.join(' '));
   }
+});
+
+test('format takes only C# files inside the repo', () => {
+  assert.deepEqual(parseRequest(['format', 'src/A.cs', 'tests/B c/B.cs']), { command: 'format', files: ['src/A.cs', 'tests/B c/B.cs'] });
+  for (const argv of [['format'], ['format', 'a.txt'], ['format', '-v', 'a.cs'], ['format', '--include=x.cs'], ['format', '@opts.cs'],
+    ['format', '/etc/a.cs'], ['format', '../a.cs'], ['format', 'src\\..\\..\\a.cs'], ['format', 'a.cs', 'App.slnx']]) {
+    assert.throws(() => parseRequest(argv), /format takes one or more C# files/, argv.join(' '));
+  }
+});
+
+test('the format script runs whitespace then style on the solution, or whitespace on the folder without one', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, t => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'format-script-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const log = path.join(bin, 'calls');
+  // A dotnet that records its arguments and fails when its command line matches FAIL.
+  fs.writeFileSync(path.join(bin, 'dotnet'), `#!/bin/sh\nprintf '%s\\037' "$@" >> '${log}'; echo >> '${log}'\ncase "$*" in *"$FAIL"*) exit 1;; esac\n`, { mode: 0o755 });
+  const format = (solution, files, fail = 'no-such-argument') => {
+    fs.rmSync(log, { force: true });
+    const [, script, ...args] = formatArguments(solution, files);
+    const result = spawnSync('sh', ['-c', script, ...args], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAIL: fail } });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.split('\x1f').slice(0, -1)) : [];
+    return { status: result.status, calls };
+  };
+  assert.equal(formatArguments('App.slnx', ['a.cs'])[1], FORMAT_SCRIPT);
+  assert.deepEqual(format('App.slnx', ['src/A.cs', 'b c.cs']).calls, [
+    ['format', 'whitespace', './App.slnx', '--include', 'src/A.cs', 'b c.cs'],
+    ['format', 'style', './App.slnx', '--include', 'src/A.cs', 'b c.cs'],
+  ]);
+  assert.deepEqual(format(null, ['a.cs']).calls, [['format', 'whitespace', '.', '--folder', '--include', 'a.cs']]);
+  const failed = format('App.slnx', ['a.cs'], 'whitespace');
+  assert.deepEqual([failed.status, failed.calls.length], [1, 1], 'a failed step stops the script');
+  // A file named like shell code stays one argument and never runs.
+  assert.deepEqual(format('App.slnx', ['$(touch pwned).cs']).calls[0].at(-1), '$(touch pwned).cs');
+  assert.equal(fs.existsSync('pwned'), false);
 });
 
 test('the image is the build stage pinned by digest to the global.json SDK', () => {

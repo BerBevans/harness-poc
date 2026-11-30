@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatArguments } from '../../../ci/dotnet.mjs';
 
 const hooksFolder = fileURLToPath(new URL('../../', import.meta.url));
 const harnessRoot = path.resolve(hooksFolder, '../../..');
@@ -115,5 +116,20 @@ describe('sample consumer', { timeout: 600_000 }, () => {
   test('allows a commit of files that are already formatted', () => {
     git('add', calculator);
     assert.equal(commit('git commit -m "Formatted"'), null);
+  });
+
+  // The script a factory run's format hook runs in the container, run here with the host's dotnet.
+  test('the wrapper format script formats the files it names in the solution, and only those', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, () => {
+    resetToGreen();
+    const messy = name => `namespace Consumer\n{\npublic static class ${name}\n{\n  public static int Add(int left,int right)=>left+right;\n}\n}\n`;
+    writeFile(calculator, messy('Calculator'));
+    writeFile('src/Consumer/Untouched.cs', messy('Untouched'));
+    const solution = fs.readdirSync(repo).find(name => /\.slnx?$/i.test(name));
+    const [, script, ...args] = formatArguments(solution, [calculator]);
+    const result = spawnSync('sh', ['-c', script, ...args], { cwd: repo, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(readFile(calculator), /^namespace Consumer;/m, 'style (IDE0161) ran');
+    assert.match(readFile(calculator), / {4}public static int Add\(int left, int right\) => left \+ right;/, 'whitespace ran');
+    assert.equal(readFile('src/Consumer/Untouched.cs'), messy('Untouched'));
   });
 });

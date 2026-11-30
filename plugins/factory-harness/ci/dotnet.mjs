@@ -10,19 +10,26 @@
 // edit in the worktree can't change it.
 //
 // Usage: node dotnet.mjs build|test [project] [--filter <expression>]
+//        node dotnet.mjs format <file.cs>...
 // Environment: FACTORY_REPO (default: the current folder), FACTORY_BASE_SHA (required when CI is set).
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { findSolution } from '../hooks/lib/process.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
-const USAGE = 'Usage: dotnet.mjs build|test [project] [--filter <expression>]';
+const USAGE = 'Usage: dotnet.mjs build|test [project] [--filter <expression>], or dotnet.mjs format <file.cs>...';
 const HOME = '/tmp';
 
 /** The request from the command line. Anything but a command, one project and a test filter is refused. */
 export function parseRequest(argv) {
   const [command, ...rest] = argv;
+  if (command === 'format') {
+    const bad = rest.find(file => !isProjectPath(file) || !file.endsWith('.cs'));
+    if (rest.length === 0 || bad !== undefined) throw new Error(`format takes one or more C# files in the repo${bad === undefined ? '' : `, not "${bad}"`}. ${USAGE}.`);
+    return { command, files: rest };
+  }
   if (command !== 'build' && command !== 'test') throw new Error(USAGE);
   const request = { command, project: null, filter: null };
   for (let i = 0; i < rest.length; i++) {
@@ -76,6 +83,18 @@ export function readAtCommit(repo, sha, file, run = spawnSync) {
 export function dotnetArguments({ command, project, filter }) {
   return [command, ...(project ? [project] : []), ...(filter ? ['--filter', filter] : [])];
 }
+
+// `dotnet format` of some C# files, as the format hook does on the host: whitespace, then code style
+// when there is a solution (style needs one). Both run in one container, so packages restore once.
+// The script is fixed; the solution and files reach it only as positional parameters.
+export const FORMAT_SCRIPT = `set -eu
+workspace=$1; shift
+if [ "$workspace" = . ]; then exec dotnet format whitespace . --folder --include "$@"; fi
+dotnet format whitespace "./$workspace" --include "$@"
+dotnet format style "./$workspace" --include "$@"`;
+
+/** sh arguments that run FORMAT_SCRIPT on `files`, in `solution` or, with none, the repo folder. */
+export const formatArguments = (solution, files) => ['-c', FORMAT_SCRIPT, 'format', solution ?? '.', ...files];
 
 /**
  * `docker run` arguments. Nothing from the host environment is passed: only the values set here.
@@ -205,5 +224,7 @@ export function removeLeftoverContainers({ run = spawnSync, env } = {}) {
 await runIfMain(import.meta.url, env => {
   const request = parseRequest(process.argv.slice(2));
   const repo = path.resolve(env.FACTORY_REPO || '.');
-  return runInContainer({ image: resolveImage(env, repo), repo, args: dotnetArguments(request) });
+  const image = resolveImage(env, repo);
+  if (request.command === 'format') return runInContainer({ image, repo, entrypoint: 'sh', args: formatArguments(findSolution(repo), request.files) });
+  return runInContainer({ image, repo, args: dotnetArguments(request) });
 });

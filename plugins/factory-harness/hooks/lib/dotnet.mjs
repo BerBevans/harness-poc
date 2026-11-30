@@ -19,18 +19,18 @@ export const dockerEnvironment = env => Object.fromEntries(Object.entries(env).f
  * Returns `(root, args, timeoutSeconds) => { ok, output }`. In a container, every call shares one
  * deadline, and any failure to run (no Docker, no base commit, a bad image pin) is a failed check.
  */
-export function dotnetRunner(env, { now = Date.now, runContainer = runInContainer, image = resolveImage } = {}) {
+export function dotnetRunner(env, { now = Date.now, runContainer = runInContainer, image = resolveImage, budgetSeconds = CONTAINER_BUDGET_SECONDS } = {}) {
   if (!inContainer(env)) {
     return (root, args, timeoutSeconds) => {
       const result = run('dotnet', args, { cwd: root, timeoutSeconds });
       return { ok: result.ok, output: result.stdout + result.stderr };
     };
   }
-  const deadline = now() + CONTAINER_BUDGET_SECONDS * 1000;
+  const deadline = now() + budgetSeconds * 1000;
   const dockerEnv = dockerEnvironment(env);
   return (root, args, timeoutSeconds, { entrypoint } = {}) => {
     const timeout = Math.min(timeoutSeconds * 1000, deadline - now());
-    if (timeout <= 0) return { ok: false, output: 'The Stop hook ran out of time before this step.' };
+    if (timeout <= 0) return { ok: false, output: 'The hook ran out of time before this step.' };
     try {
       const result = runContainer({ image: image(env, root), repo: root, ...(entrypoint ? { entrypoint } : {}), args, capture: true, timeout, env: dockerEnv });
       // The repo is mounted at /src; paths read as the host's, so the Stop hook can make them relative.

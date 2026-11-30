@@ -8,7 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { buildArguments, CHECKS_SCRIPT, splitChecks, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
-import { formatBeforeCommit } from '../format-on-commit.mjs';
+import { FORMAT_BUDGET_SECONDS, formatFiles } from '../format-on-commit.mjs';
+import { FORMAT_SCRIPT } from '../../ci/dotnet.mjs';
 import { decideStop } from '../verify-before-stop.mjs';
 
 const ENV = { FACTORY_DOTNET: 'container', FACTORY_BASE_SHA: 'a'.repeat(40), PATH: '/bin', GITHUB_ENV: '/runner/env', GITHUB_OUTPUT: '/runner/out' };
@@ -96,7 +97,7 @@ test('every call shares one deadline under the Stop hook\'s limit, and none star
   dotnet('/repo', ['test', 'A.UnitTests.csproj'], 120);
   assert.equal(calls[0].timeout, 100000);
   clock = CONTAINER_BUDGET_SECONDS * 1000;
-  assert.deepEqual(dotnet('/repo', ['test', 'B.UnitTests.csproj'], 120), { ok: false, output: 'The Stop hook ran out of time before this step.' });
+  assert.deepEqual(dotnet('/repo', ['test', 'B.UnitTests.csproj'], 120), { ok: false, output: 'The hook ran out of time before this step.' });
   assert.equal(calls.length, 1);
   assert.ok(CONTAINER_BUDGET_SECONDS < 600);
 });
@@ -130,9 +131,29 @@ test('the Stop hook checks nothing when the worktree is the base commit', () => 
   assert.equal(built, false);
 });
 
-test('the format hook skips in a factory run, so dotnet format never runs on the host', () => {
-  const input = { tool_name: 'Bash', tool_input: { command: 'git commit -m "x"' }, cwd: '/nonexistent' };
-  assert.equal(formatBeforeCommit(input, { FACTORY_DOTNET: 'container' }), null);
+test('in a factory run, the format hook formats in one container, within its own budget', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'format-hook-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(root, 'App.slnx'), '<Solution />');
+  const runs = [];
+  const runner = (env, options) => (repo, args, timeoutSeconds, extra) => { runs.push({ env, options, repo, args, timeoutSeconds, extra }); return { ok: true, output: '' }; };
+  formatFiles(root, ['src/A.cs'], ENV, runner);
+  assert.deepEqual(runs, [{ env: ENV, options: { budgetSeconds: FORMAT_BUDGET_SECONDS }, repo: root,
+    args: ['-c', FORMAT_SCRIPT, 'format', 'App.slnx', 'src/A.cs'], timeoutSeconds: FORMAT_BUDGET_SECONDS, extra: { entrypoint: 'sh' } }]);
+  // The container must be removed before Claude Code kills the hook, so the budget sits under its timeout.
+  const hooks = JSON.parse(fs.readFileSync(new URL('../hooks.json', import.meta.url), 'utf8'));
+  const timeout = Object.values(hooks.hooks).flat().flatMap(entry => entry.hooks).find(hook => hook.args?.some(a => a.endsWith('format-on-commit.mjs'))).timeout;
+  assert.ok(FORMAT_BUDGET_SECONDS <= timeout - 30, `budget ${FORMAT_BUDGET_SECONDS} s, hook timeout ${timeout} s`);
+});
+
+test('a runner given a shorter budget stops starting steps after it', () => {
+  let clock = 0;
+  const { calls, runContainer } = fakeContainer();
+  const dotnet = dotnetRunner(ENV, { runContainer, image: () => 'img', now: () => clock, budgetSeconds: FORMAT_BUDGET_SECONDS });
+  dotnet('/repo', ['-c', 'x'], 600);
+  assert.equal(calls[0].timeout, FORMAT_BUDGET_SECONDS * 1000);
+  clock = FORMAT_BUDGET_SECONDS * 1000;
+  assert.equal(dotnet('/repo', ['-c', 'x'], 600).ok, false);
 });
 
 test('container paths under /src read as the repo\'s, so the Stop hook can make them relative', () => {

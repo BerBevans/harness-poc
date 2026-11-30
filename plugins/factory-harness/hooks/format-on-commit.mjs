@@ -5,9 +5,10 @@
 // IDE0055 and code-style rules still stop unformatted code merging.
 
 import path from 'node:path';
+import { formatArguments } from '../ci/dotnet.mjs';
 import { gitInvocations, hasShortFlag } from './lib/command.mjs';
 import { denyToolUse, isEntryPoint, parseInput, readStdin, writeOutput } from './lib/hook-io.mjs';
-import { inContainer } from './lib/dotnet.mjs';
+import { dotnetRunner, inContainer } from './lib/dotnet.mjs';
 import { isGeneratedCode, normalisePath } from './lib/paths.mjs';
 import { findSolution, gitLines, hashFile, run } from './lib/process.mjs';
 
@@ -38,8 +39,18 @@ export function selectFiles(commit, git) {
   return [...files].filter(f => f.endsWith('.cs') && !isGeneratedCode(normalisePath(f))).sort();
 }
 
-export function formatFiles(root, files) {
+// Under the hook's 300-second timeout, so the container is always removed before Claude Code could
+// kill the hook (which would skip the clean-up and leave it writing to the worktree).
+export const FORMAT_BUDGET_SECONDS = 270;
+
+export function formatFiles(root, files, env = process.env, runner = dotnetRunner) {
   const solution = findSolution(root);
+  // dotnet format runs code the agent wrote (analysers, MSBuild targets), so a factory run formats
+  // in the build container, never on the host. A failure there leaves the files as they were.
+  if (inContainer(env)) {
+    runner(env, { budgetSeconds: FORMAT_BUDGET_SECONDS })(root, formatArguments(solution, files), FORMAT_BUDGET_SECONDS, { entrypoint: 'sh' });
+    return;
+  }
   const include = ['--include', ...files];
   const workspace = solution ? [solution] : [root, '--folder'];
   run('dotnet', ['format', 'whitespace', ...workspace, ...include], { cwd: root });
@@ -47,10 +58,7 @@ export function formatFiles(root, files) {
 }
 
 /** Returns a denial reason when formatting changed files, otherwise null. */
-export function formatBeforeCommit(input, env = process.env) {
-  // dotnet format would run code the agent wrote (analysers, MSBuild targets) on the host. A factory
-  // run skips it rather than run it there; the build's IDE0055 and code-style rules are the gate.
-  if (inContainer(env)) return null;
+export function formatBeforeCommit(input, env = process.env, runner = dotnetRunner) {
   const command = input?.tool_input?.command;
   if (typeof command !== 'string') return null;
 
@@ -64,7 +72,7 @@ export function formatBeforeCommit(input, env = process.env) {
   if (files.length === 0) return null;
 
   const before = new Map(files.map(f => [f, hashFile(path.join(root, f))]));
-  formatFiles(root, files);
+  formatFiles(root, files, env, runner);
   const changed = files.filter(f => hashFile(path.join(root, f)) !== before.get(f));
   if (changed.length === 0) return null;
 
