@@ -165,19 +165,24 @@ export function efSettings(configText) {
 }
 
 /**
- * The EF tool runs from the worktree's tool manifest, which the agent can edit, so in CI it must match
- * the base commit's: a changed manifest could name another tool to run under the dotnet-ef name.
+ * dotnet ef runs the tool the worktree's manifest names, which the agent can edit, so in CI it must
+ * match the base commit's: a changed manifest could put another package under the dotnet-ef name.
+ * The CLI also reads a dotnet-tools.json at the repo root, which isn't a guardrail, so there must be none.
  */
 export function checkToolManifest(env, repo, read = readAtCommit) {
   if (!env.FACTORY_BASE_SHA) return;
+  if (fs.existsSync(path.join(repo, 'dotnet-tools.json'))) {
+    throw new Error('The repo root has a dotnet-tools.json, which the dotnet CLI reads besides .config/dotnet-tools.json. Delete it; tools are pinned only in .config/dotnet-tools.json.');
+  }
   const worktree = fs.readFileSync(path.join(repo, TOOL_MANIFEST), 'utf8');
   if (worktree !== read(repo, env.FACTORY_BASE_SHA, TOOL_MANIFEST)) {
     throw new Error(`${TOOL_MANIFEST} differs from the base commit's. It's a guardrail file: restore it with git checkout before adding a migration.`);
   }
 }
 
-// Restores the tools, scaffolds the migration, then formats the migrations folder (the new files and
-// the rewritten model snapshot; earlier migrations are already formatted) as the format verb does. The
+// Restores the tools, scaffolds the migration, then formats the migrations folder as the format verb
+// does (earlier migrations are already formatted; whether dotnet format touches the generated Designer
+// and snapshot files depends on the product's generated_code setting, to be checked on the first run). The
 // script is fixed; the paths, the name and the solution reach it only as positional parameters.
 export const EF_MIGRATION_SCRIPT = `set -eu
 project=$1 startup=$2 output=$3 name=$4 solution=$5 migrations=$6

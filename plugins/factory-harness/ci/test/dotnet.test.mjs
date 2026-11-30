@@ -98,6 +98,10 @@ test('in CI the EF settings come from the base commit, and the tool manifest mus
   assert.deepEqual(reads, [`${SHA}:.config/factory.json`, `${SHA}:.config/dotnet-tools.json`]);
   fs.writeFileSync(path.join(repo, '.config/dotnet-tools.json'), manifest.replace('dotnet-ef', 'evil'));
   assert.throws(() => efMigrationRequest(env, repo, 'AddTask', read), /dotnet-tools\.json differs from the base commit's/);
+  fs.writeFileSync(path.join(repo, '.config/dotnet-tools.json'), manifest);
+  fs.writeFileSync(path.join(repo, 'dotnet-tools.json'), manifest.replace('dotnet-ef', 'evil'));
+  assert.throws(() => efMigrationRequest(env, repo, 'AddTask', read), /repo root has a dotnet-tools\.json/);
+  fs.rmSync(path.join(repo, 'dotnet-tools.json'));
   assert.throws(() => efMigrationRequest({ CI: 'true' }, repo, 'AddTask', read), /FACTORY_BASE_SHA is empty, so \.config\/factory\.json would come from the worktree/);
   fs.rmSync(path.join(repo, 'App.slnx'));
   assert.throws(() => efMigrationRequest({}, repo, 'AddTask'), /needs a solution at the repo root/);
