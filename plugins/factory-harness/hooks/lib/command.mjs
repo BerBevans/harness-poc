@@ -597,6 +597,22 @@ function envSplitString(option, next) {
   return attached || next || '';
 }
 
+// A command's operands, read two ways, since the hook can't see whether POSIXLY_CORRECT is set (from
+// env, export or the session). getopt: every word not starting with -, and every word after the
+// first -- (rm -- -x/../.git/config removes -x/../.git/config). POSIXLY_CORRECT: every word from
+// the first operand on (rm x -d/../.git/config). A lone - is an operand in both.
+const isOperand = word => word === '-' || !isOption(word);
+function operandReadings(args) {
+  const dashes = args.indexOf('--');
+  const getopt = dashes < 0 ? args.filter(isOperand) : [...args.slice(0, dashes).filter(isOperand), ...args.slice(dashes + 1)];
+  const first = args.findIndex(isOperand);
+  return { getopt, posix: first < 0 ? [] : args.slice(first) };
+}
+const operands = args => {
+  const { getopt, posix } = operandReadings(args);
+  return [...new Set([...getopt, ...posix])];
+};
+
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
 // cp, install, mv and ln write into a folder named by -t or --target-directory (any unique prefix,
 // the value attached or the next word, or the rest of a cluster as in -vtDIR), or into the last
@@ -619,12 +635,12 @@ const MAX_TARGET_FOLDERS = 8;
 function folderWrites(args) {
   const folders = [];
   const sources = [];
-  let operands = false;
+  let afterDashes = false;
   let previousPlain = null;
   for (let i = 0; i < args.length; i++) {
     const word = args[i];
-    if (!operands && word === '--') { operands = true; continue; }
-    if (operands || !isOption(word)) {
+    if (!afterDashes && word === '--') { afterDashes = true; continue; }
+    if (afterDashes || isOperand(word)) {
       sources.push(word);
       previousPlain = word;
       continue;
@@ -636,8 +652,7 @@ function folderWrites(args) {
     const folder = long && 'target-directory'.startsWith(long[1]) ? long[2] ?? args[i + 1] : short ? short[1] || args[i + 1] : undefined;
     if (folder !== undefined) folders.push(folder);
   }
-  const firstOperand = args.findIndex(word => !isOption(word));
-  const posixOperands = firstOperand < 0 ? [] : args.slice(firstOperand);
+  const posixOperands = operandReadings(args).posix;
   if (sources.length > 1) folders.push(sources.at(-1));
   if (posixOperands.length > 1) folders.push(posixOperands.at(-1));
   sources.push(...posixOperands.filter(word => isOption(word)));
@@ -656,20 +671,22 @@ function programWriteTargets(words, start) {
   const program = programName(words[start]);
   if (!WRITING_PROGRAMS.has(program)) return targets;
   const args = words.slice(start + 1);
-  const plainArgs = args.filter(a => !isOption(a));
+  const plainArgs = operands(args);
 
   if (DELETES_OR_OVERWRITES_ALL_ARGS.has(program)) targets.push(...plainArgs);
   if (COPIES_TO_LAST_ARG.has(program)) {
     const destination = args.findIndex(a => /^-destination$/i.test(a));
     if (destination >= 0 && args[destination + 1]) targets.push(args[destination + 1]);
-    else if (plainArgs.length > 1) targets.push(plainArgs.at(-1));
+    else for (const reading of Object.values(operandReadings(args))) if (reading.length > 1) targets.push(reading.at(-1));
   }
   if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
   if (EDITS_IN_PLACE.has(program) && args.some(a => /^(-[A-Za-z]*i|--in-place)/.test(a))) targets.push(...plainArgs);
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
     const git = gitInvocation(args);
-    if (GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand)) targets.push(...git.args.filter(a => !isOption(a)));
+    // git also ends options at --end-of-options.
+    const gitArgs = git.args.map(a => (a === '--end-of-options' ? '--' : a));
+    if (GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand)) targets.push(...operands(gitArgs));
   }
 
   return targets;
