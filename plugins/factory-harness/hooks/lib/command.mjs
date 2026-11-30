@@ -684,7 +684,9 @@ function programWriteTargets(words, start) {
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
     const git = gitInvocation(args);
-    if (GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand)) targets.push(...operands(git.args));
+    // git also ends options at --end-of-options.
+    const gitArgs = git.args.map(a => (a === '--end-of-options' ? '--' : a));
+    if (GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand)) targets.push(...operands(gitArgs));
   }
 
   return targets;

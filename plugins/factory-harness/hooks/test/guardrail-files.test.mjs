@@ -107,7 +107,8 @@ decisionTable({
     ['sed -i of a file after --', bash("sed -i -- 's/a/b/' -x/../.editorconfig")],
     ['sed -i of a file under POSIXLY_CORRECT', bash("POSIXLY_CORRECT=1 sed -i 's/a/b/' -x/../.editorconfig")],
     ['git checkout of a path after --, starting with -', bash('git checkout -- -x/../.editorconfig')],
-    ['git rm of a path under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 git rm x -d/../global.json')],
+    ['git checkout of a path after --end-of-options', bash('git checkout --end-of-options -x/../.editorconfig')],
+    ['git rm of a path under POSIXLY_CORRECT',bash('POSIXLY_CORRECT=1 git rm x -d/../global.json')],
     ['install of a guarded name into - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 install /tmp/x/.editorconfig -x/../.')],
     // Deliberate: a source just before a flag may be the destination, so it reads as a write.
     ['a guarded folder just before a flag', bash('cp .github/workflows -r /tmp/bak')],
