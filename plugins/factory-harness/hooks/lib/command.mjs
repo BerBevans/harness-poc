@@ -598,6 +598,59 @@ function envSplitString(option, next) {
 }
 
 // The paths one command's words (from start on) name as written, deleted or overwritten, by program.
+// cp, install, mv and ln write into a folder named by -t or --target-directory (any unique prefix,
+// the value attached or the next word, or the rest of a cluster as in -vtDIR), or into the last
+// argument when it is a folder, each source under its own name: cp /tmp/x/.editorconfig . writes
+// ./.editorconfig. The hook can't tell whether the last argument is a folder, so it is read both
+// ways; a guarded file copied anywhere (cp global.json /tmp/x) reads as a write of its name too.
+// Other options take a value even when it starts with - (cp -S -t -t dir x sets the suffix to -t),
+// so no word is skipped as a value: every word after a -t spelling is a folder too, and so is the
+// last argument whatever -t spellings there are (cp -S -t foo /tmp/config .git writes .git/config).
+// Each source goes into every folder, since some guards need the folder and the name together
+// (.git/config); a decoy can put the real folder anywhere. getopt permutes, so the last operand
+// may sit before trailing options (cp x .git -S y copies into .git); it is then a plain word
+// directly before an option, so each such word is a folder too. After --, every word is an
+// operand, even one starting with - (cp x -- -d/../.git), and with POSIXLY_CORRECT set (from env,
+// export or the session, so not something to look for) so is every word from the first operand on
+// (cp x -d/../.git): both readings count. More than MAX_TARGET_FOLDERS folders the
+// command could write into fail closed (a real one names one or two), which keeps it linear.
+const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
+const MAX_TARGET_FOLDERS = 8;
+function folderWrites(args) {
+  const folders = [];
+  const sources = [];
+  let operands = false;
+  let previousPlain = null;
+  for (let i = 0; i < args.length; i++) {
+    const word = args[i];
+    if (!operands && word === '--') { operands = true; continue; }
+    if (operands || !isOption(word)) {
+      sources.push(word);
+      previousPlain = word;
+      continue;
+    }
+    if (previousPlain !== null) folders.push(previousPlain);
+    previousPlain = null;
+    const long = word.match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
+    const short = word.match(/^-[a-zA-Z]*?t([\s\S]*)$/);
+    const folder = long && 'target-directory'.startsWith(long[1]) ? long[2] ?? args[i + 1] : short ? short[1] || args[i + 1] : undefined;
+    if (folder !== undefined) folders.push(folder);
+  }
+  const firstOperand = args.findIndex(word => !isOption(word));
+  const posixOperands = firstOperand < 0 ? [] : args.slice(firstOperand);
+  if (sources.length > 1) folders.push(sources.at(-1));
+  if (posixOperands.length > 1) folders.push(posixOperands.at(-1));
+  sources.push(...posixOperands.filter(word => isOption(word)));
+  const distinct = [...new Set(folders)];
+  if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
+  const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
+  const names = [...new Set(sources.map(name))];
+  // One cp past the per-call cap fails here, before its pairs are built (eight folders of short
+  // names would otherwise overflow the stack when the targets are spread into a list).
+  if (distinct.length * names.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
+  return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/[/\\]+$/, '')}/${n}`))];
+}
+
 function programWriteTargets(words, start) {
   const targets = [];
   const program = programName(words[start]);
@@ -611,6 +664,7 @@ function programWriteTargets(words, start) {
     if (destination >= 0 && args[destination + 1]) targets.push(args[destination + 1]);
     else if (plainArgs.length > 1) targets.push(plainArgs.at(-1));
   }
+  if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
   if (EDITS_IN_PLACE.has(program) && args.some(a => /^(-[A-Za-z]*i|--in-place)/.test(a))) targets.push(...plainArgs);
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
@@ -642,5 +696,14 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   }).filter(target => !isNullDevice(target));
 }
 
-/** Write targets across every segment of a command, read by the text rules and by the bash parser. */
-export const commandWriteTargets = command => [...splitSegments(command).flatMap(writeTargets), ...parsedWriteTargets(command)];
+// Every rule looks each target up on disk, so past MAX_WRITE_TARGETS distinct targets (more than a
+// 32 KB rm of the shortest distinct names gives) the command fails closed rather than run long: copies
+// into several folders multiply (each name in each folder), and several such cp commands add up.
+const MAX_WRITE_TARGETS = 16384;
+
+/** Write targets across every segment of a command, read by the text rules and by the bash parser, each once. */
+export function commandWriteTargets(command) {
+  const targets = [...new Set([...splitSegments(command).flatMap(writeTargets), ...parsedWriteTargets(command)])];
+  if (targets.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
+  return targets;
+}
