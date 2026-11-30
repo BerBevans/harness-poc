@@ -21,7 +21,7 @@
             "type": "command",
             "command": "node",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/format-on-commit.mjs"],
-            "timeout": 120
+            "timeout": 300
           }
         ]
       }
