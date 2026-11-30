@@ -171,6 +171,7 @@ decisionTable({
     ['Write of after.<sln>.targets', write(inRepo('after.App.sln.targets'), '<Project />')],
     ['Write under obj, which MSBuild imports from', write(inRepo('src\\App\\obj\\App.csproj.x.props'), '<Project />')],
     ['Write of tool manifest', write(inRepo('.config\\dotnet-tools.json'), '{}')],
+    ['Write of the factory config', write(inRepo('.config\\factory.json'), '{}')],
     ['Edit of Stryker config', edit(inRepo('stryker-config.json'), '75', '50')],
     ['Write of a .runsettings file', write(inRepo('tests\\coverage.runsettings'), '<RunSettings />')],
     ['Edit of a .runsettings file, any case', edit(inRepo('Tests.RunSettings'), 'a', 'b')],

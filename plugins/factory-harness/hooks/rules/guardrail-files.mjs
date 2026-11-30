@@ -54,6 +54,8 @@ export function isGuardrailPath(normalisedPath, home, { allowArchitectureTests =
     || name.endsWith('proj.user')
     || /^(before|after)\..+\.slnx?\.targets$/.test(name)
     || normalisedPath.endsWith('.config/dotnet-tools.json')
+    // Names the projects the wrapper's ef-migration verb builds and writes into.
+    || normalisedPath.endsWith('.config/factory.json')
     || parts.some(part => GUARDRAIL_FOLDERS.has(part))
     || (!allowArchitectureTests && parts.some(part => part.endsWith('.architecturetests')));
 }

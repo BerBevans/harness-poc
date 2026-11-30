@@ -11,6 +11,7 @@
 //
 // Usage: node dotnet.mjs build|test [project] [--filter <expression>]
 //        node dotnet.mjs format <file.cs>...
+//        node dotnet.mjs ef-migration <Name>
 // Environment: FACTORY_REPO (default: the current folder), FACTORY_BASE_SHA (required when CI is set).
 
 import { spawnSync } from 'node:child_process';
@@ -19,7 +20,8 @@ import path from 'node:path';
 import { findSolution } from '../hooks/lib/process.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
-const USAGE = 'Usage: dotnet.mjs build|test [project] [--filter <expression>], or dotnet.mjs format <file.cs>...';
+const USAGE = 'Usage: dotnet.mjs build|test [project] [--filter <expression>], dotnet.mjs format <file.cs>..., or dotnet.mjs ef-migration <Name>';
+export const MIGRATION_NAME = /^[A-Z][A-Za-z0-9]{0,63}$/;
 const HOME = '/tmp';
 
 /** The request from the command line. Anything but a command, one project and a test filter is refused. */
@@ -29,6 +31,10 @@ export function parseRequest(argv) {
     const bad = rest.find(file => !isProjectPath(file) || !file.endsWith('.cs'));
     if (rest.length === 0 || bad !== undefined) throw new Error(`format takes one or more C# files in the repo${bad === undefined ? '' : `, not "${bad}"`}. ${USAGE}.`);
     return { command, files: rest };
+  }
+  if (command === 'ef-migration') {
+    if (rest.length !== 1 || !MIGRATION_NAME.test(rest[0])) throw new Error(`ef-migration takes one name: a capital letter, then up to 63 letters and digits (AddTaskDueDate). ${USAGE}.`);
+    return { command, name: rest[0] };
   }
   if (command !== 'build' && command !== 'test') throw new Error(USAGE);
   const request = { command, project: null, filter: null };
@@ -124,11 +130,73 @@ export function dockerArguments({ image, repo, uid, gid, name, entrypoint = 'dot
   ];
 }
 
+/** A guardrail file the wrapper trusts: from the base commit in CI, from the worktree locally. */
+function loadTrusted(env, repo, file, read) {
+  if (env.CI && !env.FACTORY_BASE_SHA) throw new Error(`FACTORY_BASE_SHA is empty, so ${file} would come from the worktree, which the agent can edit.`);
+  return env.FACTORY_BASE_SHA ? read(repo, env.FACTORY_BASE_SHA, file) : fs.readFileSync(path.join(repo, file), 'utf8');
+}
+
 /** The image to use: from the base commit in CI, from the worktree locally. */
 export function resolveImage(env, repo, read = readAtCommit) {
-  if (env.CI && !env.FACTORY_BASE_SHA) throw new Error('FACTORY_BASE_SHA is empty, so the SDK image would come from the worktree, which the agent can edit.');
-  const load = file => (env.FACTORY_BASE_SHA ? read(repo, env.FACTORY_BASE_SHA, file) : fs.readFileSync(path.join(repo, file), 'utf8'));
-  return sdkImage(load('Dockerfile'), load('global.json'));
+  return sdkImage(loadTrusted(env, repo, 'Dockerfile', read), loadTrusted(env, repo, 'global.json', read));
+}
+
+// The product names where its migrations live in .config/factory.json, a guardrail file read like the
+// Dockerfile, so the caller gives only the migration's name.
+export const FACTORY_CONFIG = '.config/factory.json';
+export const TOOL_MANIFEST = '.config/dotnet-tools.json';
+
+/** The EF settings from the factory config: three paths inside the repo, or an error saying what's missing. */
+export function efSettings(configText) {
+  let ef;
+  try {
+    ef = JSON.parse(configText)?.efMigrations;
+  } catch (error) {
+    throw new Error(`${FACTORY_CONFIG} isn't valid JSON (${error.message}).`);
+  }
+  for (const field of ['project', 'startupProject', 'outputDir']) {
+    const value = ef?.[field];
+    if (typeof value !== 'string' || value === '' || !isProjectPath(value)) {
+      throw new Error(`${FACTORY_CONFIG} needs efMigrations.${field}: a path inside the repo${field === 'outputDir' ? ', relative to the project' : ''}.`);
+    }
+  }
+  const projectFolder = /\.\w+proj$/i.test(ef.project) ? path.posix.dirname(ef.project) : ef.project;
+  return { project: ef.project, startupProject: ef.startupProject, outputDir: ef.outputDir, migrations: path.posix.join(projectFolder, ef.outputDir) };
+}
+
+/**
+ * The EF tool runs from the worktree's tool manifest, which the agent can edit, so in CI it must match
+ * the base commit's: a changed manifest could name another tool to run under the dotnet-ef name.
+ */
+export function checkToolManifest(env, repo, read = readAtCommit) {
+  if (!env.FACTORY_BASE_SHA) return;
+  const worktree = fs.readFileSync(path.join(repo, TOOL_MANIFEST), 'utf8');
+  if (worktree !== read(repo, env.FACTORY_BASE_SHA, TOOL_MANIFEST)) {
+    throw new Error(`${TOOL_MANIFEST} differs from the base commit's. It's a guardrail file: restore it with git checkout before adding a migration.`);
+  }
+}
+
+// Restores the tools, scaffolds the migration, then formats the migrations folder (the new files and
+// the rewritten model snapshot; earlier migrations are already formatted) as the format verb does. The
+// script is fixed; the paths, the name and the solution reach it only as positional parameters.
+export const EF_MIGRATION_SCRIPT = `set -eu
+project=$1 startup=$2 output=$3 name=$4 solution=$5 migrations=$6
+dotnet tool restore
+dotnet ef migrations add "$name" --project "./$project" --startup-project "./$startup" --output-dir "$output"
+dotnet format whitespace "./$solution" --include "$migrations"
+dotnet format style "./$solution" --include "$migrations"`;
+
+/** sh arguments that run EF_MIGRATION_SCRIPT. */
+export function efMigrationArguments(settings, name, solution) {
+  if (!solution) throw new Error('ef-migration needs a solution at the repo root, to format the new migration in.');
+  return ['-c', EF_MIGRATION_SCRIPT, 'ef-migration', settings.project, settings.startupProject, settings.outputDir, name, solution, settings.migrations];
+}
+
+/** The ef-migration container's arguments, from the trusted config and the base commit's tool manifest. */
+export function efMigrationRequest(env, repo, name, read = readAtCommit) {
+  const settings = efSettings(loadTrusted(env, repo, FACTORY_CONFIG, read));
+  checkToolManifest(env, repo, read);
+  return efMigrationArguments(settings, name, findSolution(repo));
 }
 
 const TIMEOUT_MS = 30 * 60 * 1000;
@@ -226,5 +294,6 @@ await runIfMain(import.meta.url, env => {
   const repo = path.resolve(env.FACTORY_REPO || '.');
   const image = resolveImage(env, repo);
   if (request.command === 'format') return runInContainer({ image, repo, entrypoint: 'sh', args: formatArguments(findSolution(repo), request.files) });
+  if (request.command === 'ef-migration') return runInContainer({ image, repo, entrypoint: 'sh', args: efMigrationRequest(env, repo, request.name) });
   return runInContainer({ image, repo, args: dotnetArguments(request) });
 });

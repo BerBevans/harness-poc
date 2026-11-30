@@ -5,7 +5,7 @@
 export const GUARDRAIL_EXAMPLES = [
   '.editorconfig', 'src/Tasks/.editorconfig', 'src/relaxed.globalconfig',
   'Directory.Build.props', 'src/Directory.Build.targets', 'Directory.Packages.props',
-  'NuGet.Config', 'global.json', '.config/dotnet-tools.json', 'stryker-config.json',
+  'NuGet.Config', 'global.json', '.config/dotnet-tools.json', '.config/factory.json', 'stryker-config.json',
   'tests/coverage.runsettings', '.github/workflows/ci.yml', '.github/CODEOWNERS', '.claude/settings.json',
   'tests/Tasks.ArchitectureTests/LayerTests.cs', 'Dockerfile', 'src/Web/Dockerfile', '.dockerignore',
   'deploy/compose.yaml', 'src/Directory.Build.rsp', 'MSBuild.rsp', 'Directory.Solution.props', 'Directory.Solution.targets',
