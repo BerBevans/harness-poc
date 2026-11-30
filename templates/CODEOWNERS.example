@@ -38,6 +38,7 @@ Directory.Solution.targets      @harness-owner
 before.*.targets                @harness-owner
 after.*.targets                 @harness-owner
 **/.config/dotnet-tools.json    @harness-owner
+**/.config/factory.json         @harness-owner
 stryker-config.json             @harness-owner
 stryker-config.yml              @harness-owner
 stryker-config.yaml             @harness-owner

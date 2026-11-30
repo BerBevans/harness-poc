@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedRepos, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedRepos, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
 
 const SHA = 'c'.repeat(40);
 const DIGEST = `sha256:${'a'.repeat(64)}`;
@@ -58,6 +58,79 @@ test('the format script runs whitespace then style on the solution, or whitespac
   // A file named like shell code stays one argument and never runs.
   assert.deepEqual(format('App.slnx', ['$(touch pwned).cs']).calls[0].at(-1), '$(touch pwned).cs');
   assert.equal(fs.existsSync('pwned'), false);
+});
+
+test('ef-migration takes one strict name and nothing else', () => {
+  assert.deepEqual(parseRequest(['ef-migration', 'AddTaskDueDate']), { command: 'ef-migration', name: 'AddTaskDueDate' });
+  assert.deepEqual(parseRequest(['ef-migration', `A${'b'.repeat(63)}`]).name.length, 64);
+  for (const argv of [['ef-migration'], ['ef-migration', 'A', 'B'], ['ef-migration', 'addTask'], ['ef-migration', '1Task'], ['ef-migration', 'Add-Task'],
+    ['ef-migration', 'Add_Task'], ['ef-migration', `A${'b'.repeat(64)}`], ['ef-migration', '--help'], ['ef-migration', '$(id)'], ['ef-migration', 'Add Task']]) {
+    assert.throws(() => parseRequest(argv), /ef-migration takes one name/, argv.join(' '));
+  }
+});
+
+const factoryConfig = ef => JSON.stringify({ efMigrations: ef });
+const EF = { project: 'src/App.Adapters/App.Adapters.csproj', startupProject: 'src/App.Web', outputDir: 'Persistence/Migrations' };
+
+test('the EF settings are three paths inside the repo, the migrations folder under the project', () => {
+  assert.deepEqual(efSettings(factoryConfig(EF)), { ...EF, migrations: 'src/App.Adapters/Persistence/Migrations' });
+  assert.equal(efSettings(factoryConfig({ ...EF, project: 'src/App.Adapters' })).migrations, 'src/App.Adapters/Persistence/Migrations');
+  assert.throws(() => efSettings('{'), /factory\.json isn't valid JSON/);
+  assert.throws(() => efSettings('{}'), /needs efMigrations\.project/);
+  for (const [field, value] of [['project', '../x'], ['startupProject', '/src/Web'], ['outputDir', '-o'], ['outputDir', '@x'], ['project', ''], ['outputDir', 3]]) {
+    assert.throws(() => efSettings(factoryConfig({ ...EF, [field]: value })), new RegExp(`needs efMigrations\\.${field}`), `${field}=${value}`);
+  }
+});
+
+test('in CI the EF settings come from the base commit, and the tool manifest must match it', t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-request-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, '.config'));
+  fs.writeFileSync(path.join(repo, 'App.slnx'), '<Solution />');
+  fs.writeFileSync(path.join(repo, '.config/factory.json'), factoryConfig({ ...EF, project: 'src/Evil' }));
+  const manifest = '{"tools":{"dotnet-ef":{"version":"10.0.15"}}}';
+  fs.writeFileSync(path.join(repo, '.config/dotnet-tools.json'), manifest);
+  const reads = [];
+  const read = (_, sha, file) => { reads.push(`${sha}:${file}`); return file === '.config/factory.json' ? factoryConfig(EF) : manifest; };
+  const env = { CI: 'true', FACTORY_BASE_SHA: SHA };
+  const args = efMigrationRequest(env, repo, 'AddTask', read);
+  assert.deepEqual(args, ['-c', EF_MIGRATION_SCRIPT, 'ef-migration', EF.project, EF.startupProject, EF.outputDir, 'AddTask', 'App.slnx', 'src/App.Adapters/Persistence/Migrations']);
+  assert.deepEqual(reads, [`${SHA}:.config/factory.json`, `${SHA}:.config/dotnet-tools.json`]);
+  fs.writeFileSync(path.join(repo, '.config/dotnet-tools.json'), manifest.replace('dotnet-ef', 'evil'));
+  assert.throws(() => efMigrationRequest(env, repo, 'AddTask', read), /dotnet-tools\.json differs from the base commit's/);
+  fs.writeFileSync(path.join(repo, '.config/dotnet-tools.json'), manifest);
+  fs.writeFileSync(path.join(repo, 'dotnet-tools.json'), manifest.replace('dotnet-ef', 'evil'));
+  assert.throws(() => efMigrationRequest(env, repo, 'AddTask', read), /repo root has a dotnet-tools\.json/);
+  fs.rmSync(path.join(repo, 'dotnet-tools.json'));
+  fs.symlinkSync('/src/evil.json', path.join(repo, 'dotnet-tools.json'));
+  assert.throws(() => efMigrationRequest(env, repo, 'AddTask', read), /repo root has a dotnet-tools\.json/, 'a link that dangles on the host');
+  fs.rmSync(path.join(repo, 'dotnet-tools.json'));
+  assert.throws(() => efMigrationRequest({ CI: 'true' }, repo, 'AddTask', read), /FACTORY_BASE_SHA is empty, so \.config\/factory\.json would come from the worktree/);
+  fs.rmSync(path.join(repo, 'App.slnx'));
+  assert.throws(() => efMigrationRequest({}, repo, 'AddTask'), /needs a solution at the repo root/);
+});
+
+test('the EF script restores the tools, scaffolds, then formats the migrations folder, stopping at a failure', { skip: process.platform === 'win32' && 'needs a POSIX shell' }, t => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'ef-script-'));
+  t.after(() => fs.rmSync(bin, { recursive: true, force: true }));
+  const log = path.join(bin, 'calls');
+  fs.writeFileSync(path.join(bin, 'dotnet'), `#!/bin/sh\nprintf '%s\\037' "$@" >> '${log}'; echo >> '${log}'\ncase "$*" in *"$FAIL"*) exit 1;; esac\n`, { mode: 0o755 });
+  const run = fail => {
+    fs.rmSync(log, { force: true });
+    const [, script, ...args] = ['', EF_MIGRATION_SCRIPT, 'ef-migration', EF.project, 'src/App Web', EF.outputDir, 'AddTask', 'App.slnx', 'src/App.Adapters/Persistence/Migrations'];
+    const result = spawnSync('sh', ['-c', script, ...args], { env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, FAIL: fail } });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(line => line.split('\x1f').slice(0, -1)) : [];
+    return { status: result.status, calls };
+  };
+  const migrations = 'src/App.Adapters/Persistence/Migrations';
+  assert.deepEqual(run('no-such-argument').calls, [
+    ['tool', 'restore'],
+    ['ef', 'migrations', 'add', 'AddTask', '--project', `./${EF.project}`, '--startup-project', './src/App Web', '--output-dir', EF.outputDir],
+    ['format', 'whitespace', './App.slnx', '--include', migrations],
+    ['format', 'style', './App.slnx', '--include', migrations],
+  ]);
+  const failed = run('migrations add');
+  assert.deepEqual([failed.status, failed.calls.length], [1, 2], 'nothing is formatted after a failed scaffold');
 });
 
 test('the image is the build stage pinned by digest to the global.json SDK', () => {
