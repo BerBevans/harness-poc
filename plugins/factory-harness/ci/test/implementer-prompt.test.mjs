@@ -21,7 +21,7 @@ test('the progress note is the one the Stop hook accepts', () => {
 test('the size rules match the PR size check', () => {
   assert.ok(prompt.includes(`Above ${ACCEPTABLE} lines, carry on`));
   assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`));
-  assert.ok(prompt.includes('At 280 lines, stop'));
+  assert.ok(prompt.includes('At 280 lines or more, stop'));
 });
 
 test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {
