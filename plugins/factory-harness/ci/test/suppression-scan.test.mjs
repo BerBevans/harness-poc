@@ -125,6 +125,9 @@ test('only EF Core\'s pragma and #nullable disable pass, and only in a migration
   assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.cs', [nullable])]).passed, false, 'the migration itself');
   assert.equal(scan(AGENT, [diff('src/Data/Migrations/AppModelSnapshot.cs', ['+#nullable disable warnings'])]).passed, false);
   assert.equal(scan(AGENT, [diff('src/Data/Init.Designer.cs', [nullable])]).passed, false);
+  // A line removed from an EF Core file earns no credit, so the allowance can't move a suppression elsewhere.
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', ['-#nullable disable']), diff('src/Data/A.cs', [nullable])]).passed, false);
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', ['-#pragma warning disable 612, 618']), diff('src/Data/A.cs', [ef])]).passed, false);
 });
 
 test('widening or swapping a suppression fails, pointing at the new line', () => {
