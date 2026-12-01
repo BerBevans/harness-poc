@@ -39,11 +39,14 @@ export function isGenerated(filename) {
 
 const FACTORY_BRANCH = /^factory\/issue-(\d+)$/;
 
+/** Where the implementer's copy of an issue's spec goes: docs/specs/<issue>-<slug>.md. */
+export const specCopyPath = issue => new RegExp(`^docs/specs/${issue}-[a-z0-9-]+\\.md$`);
+
 /** The issue a factory branch in this repo works on, and its spec copy's path pattern; else null. */
 export function specCopyPattern(head, repository) {
   const issue = FACTORY_BRANCH.exec(head?.ref ?? '')?.[1];
   if (!issue || head.repo?.full_name !== repository) return null;
-  return { issue, pattern: new RegExp(`^docs/specs/${issue}-[a-z0-9-]+\\.md$`) };
+  return { issue, pattern: specCopyPath(issue) };
 }
 
 // An added file's patch is one hunk holding the whole file, every line prefixed with "+".
@@ -102,6 +105,20 @@ export function countPatch(patch) {
     total + added.length + removed.length - 2 * commonLength(removed, added), 0);
 }
 
+/**
+ * The files that count, their sizes (largest first, files with no counted lines left out), the total
+ * and how many generated files were left out. A file without a patch counts 0 here.
+ */
+export function countFiles(files, specCopies = []) {
+  const counted = files.filter(file => !isGenerated(file.filename) && !specCopies.includes(file.filename));
+  const sizes = counted
+    .map(file => ({ filename: file.filename, lines: typeof file.patch === 'string' ? countPatch(file.patch) : 0 }))
+    .filter(size => size.lines > 0)
+    .sort((a, b) => b.lines - a.lines || a.filename.localeCompare(b.filename));
+  const total = sizes.reduce((sum, size) => sum + size.lines, 0);
+  return { counted, sizes, total, generatedCount: files.filter(file => isGenerated(file.filename)).length };
+}
+
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** Decides the check, before any override label. Returns { passed, lines }. */
@@ -110,8 +127,7 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds, specC
   const incomplete = incompleteListing(files, changedFileCount);
   if (incomplete) return incomplete;
 
-  const counted = files.filter(file => !isGenerated(file.filename) && !specCopies.includes(file.filename));
-  const generatedCount = files.filter(file => isGenerated(file.filename)).length;
+  const { counted, sizes, total, generatedCount } = countFiles(files, specCopies);
 
   // A binary file has no patch and no line counts. A text file without a patch is one GitHub
   // considered too large to show, so it can't be counted.
@@ -125,12 +141,6 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds, specC
       ],
     };
   }
-
-  const sizes = counted
-    .map(file => ({ filename: file.filename, lines: typeof file.patch === 'string' ? countPatch(file.patch) : 0 }))
-    .filter(size => size.lines > 0)
-    .sort((a, b) => b.lines - a.lines || a.filename.localeCompare(b.filename));
-  const total = sizes.reduce((sum, size) => sum + size.lines, 0);
 
   const leftOut = [
     ...(generatedCount > 0 ? [plural(generatedCount, 'generated file')] : []),
