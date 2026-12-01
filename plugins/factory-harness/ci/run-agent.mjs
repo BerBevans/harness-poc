@@ -23,12 +23,14 @@
 // optional AGENT_MODEL, AGENT_ROLE, AGENT_OTEL_ENDPOINT and AGENT_OTEL_HEADERS, plus
 // CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), which pass through. The run
 // sets FACTORY_DOTNET=container, so the hooks build and test only in the container.
+// AGENT_PRODUCT_CLAUDE_MD (true, the default, or false) appends the product's CLAUDE.md, read from
+// the base commit in the current folder, to the system prompt.
 
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
-import { COMMIT_SHA } from './dotnet.mjs';
+import { COMMIT_SHA, plumbingEnvironment, readAtCommit } from './dotnet.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
 export const CLAUDE_CODE_VERSION = '2.1.310';
@@ -99,6 +101,39 @@ export function parseAllowedTools(text) {
   const bare = rules.find(grantsEverything);
   if (bare) throw new Error(`"${bare}" allows the tool everywhere. Name a path, such as Read(./**), or a command.`);
   return rules;
+}
+
+/** Parses AGENT_PRODUCT_CLAUDE_MD: unset or true is on, false is off, anything else throws. */
+export function parseProductClaudeMd(text) {
+  if (text === undefined || text === 'true') return true;
+  if (text === 'false') return false;
+  throw new Error(`AGENT_PRODUCT_CLAUDE_MD must be true or false, not "${text}".`);
+}
+
+export const PRODUCT_CLAUDE_MD_LIMIT = 16 * 1024;
+
+/**
+ * The product's CLAUDE.md as committed at `sha`, or null when there is none or it's blank. It's read
+ * from the base commit, never the worktree, so nothing a run commits or plants changes what the next
+ * run is told; --setting-sources '' keeps the worktree copy out. A link, a folder or a submodule by
+ * that name, or a file over the limit, fails the run rather than being skipped.
+ */
+export function productClaudeMd(repo, sha, run = spawnSync) {
+  if (!COMMIT_SHA.test(sha ?? '')) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${sha}".`);
+  const listing = run('git', ['-C', repo, 'ls-tree', '-z', sha, '--', 'CLAUDE.md'], { encoding: 'utf8', env: plumbingEnvironment() });
+  if (listing.status !== 0) throw new Error(`Couldn't look for CLAUDE.md at ${sha}: ${(listing.stderr ?? '').trim()}`);
+  if (listing.stdout === '') return null;
+  const mode = listing.stdout.split(' ')[0];
+  if (mode !== '100644' && mode !== '100755') {
+    throw new Error(`CLAUDE.md at ${sha} isn't a regular file (mode ${mode}), so it can't be passed to the agent.`);
+  }
+  const text = readAtCommit(repo, sha, 'CLAUDE.md', run);
+  const size = Buffer.byteLength(text, 'utf8');
+  if (size > PRODUCT_CLAUDE_MD_LIMIT) {
+    throw new Error(`CLAUDE.md at ${sha} is ${size} bytes, over the ${PRODUCT_CLAUDE_MD_LIMIT}-byte limit for agent runs. Shorten it.`);
+  }
+  if (text.includes('\0')) throw new Error(`CLAUDE.md at ${sha} holds a NUL byte, so it can't be passed to the agent.`);
+  return text.trim() === '' ? null : text;
 }
 
 /** Parses the turn cap. Throws unless it's a positive whole number. */
@@ -215,11 +250,13 @@ export function telemetryEnvironment(env) {
  * Claude Code's arguments. No --bare: bare mode ignores CLAUDE_CODE_OAUTH_TOKEN. An empty
  * --setting-sources loads no user, project or local settings file, so a checked-out
  * .claude/settings.json can't add hooks (which run with this step's environment), env values that
- * get past the telemetry strip, or allow rules that get past the fence.
+ * get past the telemetry strip, or allow rules that get past the fence. It also keeps out the
+ * worktree's CLAUDE.md, so the product's instructions come only through `instructions`.
  */
-export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTools, deny }) {
+export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTools, deny, instructions }) {
   return [
     '-p', prompt,
+    ...(instructions ? ['--append-system-prompt', instructions] : []),
     '--setting-sources', '',
     '--plugin-dir', pluginDir,
     '--output-format', 'stream-json', '--verbose',
@@ -325,8 +362,13 @@ await runIfMain(import.meta.url, async env => {
     if (fs.existsSync(env.GITHUB_EVENT_PATH)) throw new Error('The event payload file could not be deleted, so the agent can\'t start.');
   }
 
+  const instructions = parseProductClaudeMd(env.AGENT_PRODUCT_CLAUDE_MD) ? productClaudeMd(process.cwd(), env.FACTORY_BASE_SHA) : null;
+  const instructionsLine = instructions
+    ? `Appended the product's CLAUDE.md from the base commit (${Buffer.byteLength(instructions, 'utf8')} bytes).`
+    : env.AGENT_PRODUCT_CLAUDE_MD === 'false' ? 'The product\'s CLAUDE.md is off for this run.' : 'The base commit has no CLAUDE.md, so nothing was appended.';
   const command = installClaudeCode(toolDir);
   const args = agentArguments({
+    instructions,
     prompt: env.AGENT_PROMPT,
     pluginDir: env.PLUGIN_DIR,
     model: env.AGENT_MODEL,
@@ -337,5 +379,5 @@ await runIfMain(import.meta.url, async env => {
   const telemetry = telemetryEnvironment(agentEnvironment(env));
   fs.mkdirSync(path.dirname(transcriptFile), { recursive: true });
   const result = await runAgent({ command, args, pluginDir: env.PLUGIN_DIR, transcriptFile, env: telemetry.env });
-  return { ...result, lines: [telemetry.summary, ...result.lines] };
+  return { ...result, lines: [telemetry.summary, instructionsLine, ...result.lines] };
 });
