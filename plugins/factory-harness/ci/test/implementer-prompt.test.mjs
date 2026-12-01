@@ -1,0 +1,34 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { parseRequest } from '../dotnet.mjs';
+import { ACCEPTABLE, LIMIT } from '../pr-size.mjs';
+import { PROGRESS_NOTE_PATH, PROGRESS_STATUSES } from '../../hooks/lib/next-step.mjs';
+
+const prompt = fs.readFileSync(new URL('../../prompts/implementer.md', import.meta.url), 'utf8');
+
+// The run files and outcomes the posting step (build order step 6) will read.
+test('the prompt names the run files and the three outcomes', () => {
+  for (const name of ['input.md', 'outcome.json', 'pr.md', 'comment.md']) assert.ok(prompt.includes(`.factory/run/${name}`), name);
+  for (const outcome of ['done', 'blocked', 'too-big']) assert.ok(prompt.includes(`\`${outcome}\``), outcome);
+});
+
+test('the progress note is the one the Stop hook accepts', () => {
+  assert.ok(prompt.includes(`\`${PROGRESS_NOTE_PATH}\``));
+  for (const status of PROGRESS_STATUSES) assert.ok(prompt.includes(`Status: ${status}`), status);
+});
+
+test('the size rules match the PR size check', () => {
+  assert.ok(prompt.includes(`Above ${ACCEPTABLE} lines, carry on`));
+  assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`));
+  assert.ok(prompt.includes('At 280 lines, stop'));
+});
+
+test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {
+  const verbs = [...new Set([...prompt.matchAll(/`factory ([a-z-]+)/g)].map(match => match[1]))].sort();
+  assert.deepEqual(verbs, ['build', 'ef-migration', 'format', 'lines', 'test']);
+  assert.doesNotThrow(() => parseRequest(['build']));
+  assert.doesNotThrow(() => parseRequest(['test']));
+  assert.doesNotThrow(() => parseRequest(['format', 'src/A.cs']));
+  assert.doesNotThrow(() => parseRequest(['ef-migration', 'AddHouses']));
+});
