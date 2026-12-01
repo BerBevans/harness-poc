@@ -113,12 +113,21 @@ test('files named like generated code are scanned; other file types are not', ()
   assert.equal(scan(AGENT, [diff('docs/suppressions.md', ['+Never write #pragma warning disable.'])]).passed, true);
 });
 
-test('only the EF Core pragma passes, and only in a migration designer file or snapshot', () => {
+test('only EF Core\'s pragma and #nullable disable pass, and only in a migration designer file or snapshot', () => {
   const ef = '+#pragma warning disable 612, 618';
   assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', [ef])]).passed, true);
   assert.equal(scan(AGENT, [diff('src/Data/Migrations/AppModelSnapshot.cs', [ef])]).passed, true);
   assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', [`${ef}, CA1822`])]).passed, false);
   assert.equal(scan(AGENT, [diff('src/Data/Init.Designer.cs', [ef])]).passed, false);
+  const nullable = '+#nullable disable';
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', [nullable])]).passed, true);
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/AppModelSnapshot.cs', [nullable])]).passed, true);
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.cs', [nullable])]).passed, false, 'the migration itself');
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/AppModelSnapshot.cs', ['+#nullable disable warnings'])]).passed, false);
+  assert.equal(scan(AGENT, [diff('src/Data/Init.Designer.cs', [nullable])]).passed, false);
+  // A line removed from an EF Core file earns no credit, so the allowance can't move a suppression elsewhere.
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', ['-#nullable disable']), diff('src/Data/A.cs', [nullable])]).passed, false);
+  assert.equal(scan(AGENT, [diff('src/Data/Migrations/1_Init.Designer.cs', ['-#pragma warning disable 612, 618']), diff('src/Data/A.cs', [ef])]).passed, false);
 });
 
 test('widening or swapping a suppression fails, pointing at the new line', () => {

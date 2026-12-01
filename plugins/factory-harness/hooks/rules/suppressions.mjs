@@ -82,10 +82,11 @@ export const RESTORE = {
   name: 'removed restore', pattern: /#\s*pragma\s+warning\s+restore\b|#\s*nullable\s+(restore|enable)\b/gi,
 };
 
-// The one suppression a generated file may hold: EF Core writes it into every migration designer
-// file and model snapshot. Only that exact line, only in those files.
+// The two suppressions a generated file may hold: EF Core writes both into every migration designer
+// file and model snapshot. Only those exact lines, only in those files. The migration's own .cs file
+// gets #nullable disable too, but the agent deletes it there (it builds once the guards are added).
 const EF_MIGRATION_FILE = /(^|\/)migrations\/.*(\.designer\.cs|modelsnapshot\.cs)$/;
-const EF_PRAGMA = '#pragma warning disable 612, 618';
+const EF_GENERATED_LINES = new Set(['#pragma warning disable 612, 618', '#nullable disable']);
 
 const COVERAGE_EXCLUSION_NAMES = new Set(COVERAGE_EXCLUSIONS.map(rule => rule.name));
 const BUILD_SETTING_NAMES = new Set(PROJECT_FILE_SUPPRESSIONS.map(rule => rule.name));
@@ -124,11 +125,11 @@ export const suppressionRulesFor = normalisedPath =>
 
 export const normaliseLine = line => line.trim().replace(/\s+/g, ' ');
 
-/** Whether a normalised line counts for `rule` in this file. The EF Core pragma doesn't, in migration files. */
+/** Whether a normalised line counts for `rule` in this file. EF Core's own lines don't, in its generated migration files. */
 export function lineMatcher(rule, normalisedPath) {
   const pattern = new RegExp(rule.pattern.source, rule.pattern.flags.replace('g', ''));
   const efFile = EF_MIGRATION_FILE.test(normalisedPath);
-  return line => pattern.test(line) && !(efFile && line === EF_PRAGMA);
+  return line => pattern.test(line) && !(efFile && EF_GENERATED_LINES.has(line));
 }
 
 const matchingLines = (text, rule, normalisedPath) =>
