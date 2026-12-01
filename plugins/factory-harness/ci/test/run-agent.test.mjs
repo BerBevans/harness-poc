@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   agentEnvironment,
-  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseMaxTurns, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
+  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseMaxTurns, parseProductClaudeMd, productClaudeMd, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
 } from '../run-agent.mjs';
 
 const pluginDir = path.resolve('/h/plugins/factory-harness');
@@ -263,4 +263,86 @@ test('the agent doesn\'t start without a full base commit SHA', () => {
     assert.throws(() => agentEnvironment({ FACTORY_BASE_SHA: sha }), /FACTORY_BASE_SHA must be the full SHA/, String(sha));
   }
   assert.equal(agentEnvironment({ FACTORY_BASE_SHA: 'b'.repeat(64) }).FACTORY_DOTNET, 'container');
+});
+
+test('the product\'s CLAUDE.md is appended to the system prompt only when there is one', () => {
+  const args = agentArguments({ prompt: 'p', pluginDir, ...fence, instructions: '# Product\nUse xUnit.' });
+  assert.deepEqual(args.slice(0, 3), ['-p', 'p', '--append-system-prompt=# Product\nUse xUnit.']);
+  assert.ok(agentArguments({ prompt: 'p', pluginDir, ...fence, instructions: '---\nfront: matter\n---' }).includes('--append-system-prompt=---\nfront: matter\n---'));
+  for (const instructions of [null, undefined, '']) {
+    assert.ok(!agentArguments({ prompt: 'p', pluginDir, ...fence, instructions }).some(arg => arg.startsWith('--append-system-prompt')));
+  }
+});
+
+test('the product CLAUDE.md switch is on unless set to false, and refuses anything else', () => {
+  assert.equal(parseProductClaudeMd(undefined), true);
+  assert.equal(parseProductClaudeMd('true'), true);
+  assert.equal(parseProductClaudeMd('false'), false);
+  for (const text of ['', 'yes', 'False', '0']) assert.throws(() => parseProductClaudeMd(text), /must be true or false/, text);
+});
+
+// A repo with one base commit made by `build`; returns the repo and the commit's SHA.
+function baseCommit(t, build) {
+  const repo = tempDir(t);
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git('init', '-q');
+  fs.writeFileSync(path.join(repo, 'README.md'), 'readme\n');
+  build(repo);
+  git('add', '-A');
+  git('commit', '-q', '-m', 'base');
+  return { repo, sha: git('rev-parse', 'HEAD') };
+}
+
+test('the product CLAUDE.md is read from the base commit, not the worktree', t => {
+  const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# Committed\n'));
+  fs.writeFileSync(path.join(repo, 'CLAUDE.md'), '# Planted in the worktree\n');
+  assert.equal(productClaudeMd(repo, sha), '# Committed\n');
+});
+
+test('no CLAUDE.md, or a blank one, at the base commit appends nothing, even if the worktree has one', t => {
+  const none = baseCommit(t, () => {});
+  fs.writeFileSync(path.join(none.repo, 'CLAUDE.md'), '# Planted\n');
+  assert.equal(productClaudeMd(none.repo, none.sha), null);
+  const blank = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), ' \n\n'));
+  assert.equal(productClaudeMd(blank.repo, blank.sha), null);
+  const nested = baseCommit(t, dir => { fs.mkdirSync(path.join(dir, 'docs')); fs.writeFileSync(path.join(dir, 'docs', 'CLAUDE.md'), '# Nested\n'); });
+  assert.equal(productClaudeMd(nested.repo, nested.sha), null, 'only the root file counts');
+});
+
+test('a CLAUDE.md that is a link or a folder fails the run rather than being skipped', t => {
+  const link = baseCommit(t, dir => { fs.writeFileSync(path.join(dir, 'other.md'), '# Other\n'); fs.symlinkSync('other.md', path.join(dir, 'CLAUDE.md')); });
+  assert.throws(() => productClaudeMd(link.repo, link.sha), /isn't a regular file \(mode 120000\)/);
+  const folder = baseCommit(t, dir => { fs.mkdirSync(path.join(dir, 'CLAUDE.md')); fs.writeFileSync(path.join(dir, 'CLAUDE.md', 'x.md'), 'x\n'); });
+  assert.throws(() => productClaudeMd(folder.repo, folder.sha), /isn't a regular file \(mode 040000\)/);
+  // A submodule entry with no folder behind it, which `git add -A` would drop, so it's committed by hand.
+  const { repo } = baseCommit(t, () => {});
+  const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).stdout.trim();
+  git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD')},CLAUDE.md`);
+  git('commit', '-q', '-m', 'submodule');
+  assert.throws(() => productClaudeMd(repo, git('rev-parse', 'HEAD')), /isn't a regular file \(mode 160000\)/);
+});
+
+test('a CLAUDE.md holding a NUL byte fails the run, since an argument can\'t hold one', t => {
+  const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'a\0b'));
+  assert.throws(() => productClaudeMd(repo, sha), /NUL byte/);
+});
+
+test('a CLAUDE.md over the limit fails the run, and one at the limit passes', t => {
+  const at = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'é'.repeat(PRODUCT_CLAUDE_MD_LIMIT / 2)));
+  assert.equal(Buffer.byteLength(productClaudeMd(at.repo, at.sha), 'utf8'), PRODUCT_CLAUDE_MD_LIMIT);
+  const over = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), `${'é'.repeat(PRODUCT_CLAUDE_MD_LIMIT / 2)}x`));
+  assert.throws(() => productClaudeMd(over.repo, over.sha), /16385 bytes, over the 16384-byte limit/);
+});
+
+test('reading the product CLAUDE.md needs a full base SHA, and an unknown commit fails', t => {
+  const { repo } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# P\n'));
+  for (const sha of [undefined, '', 'HEAD', 'main', 'abc123']) {
+    assert.throws(() => productClaudeMd(repo, sha), /must be a full commit SHA/, String(sha));
+  }
+  assert.throws(() => productClaudeMd(repo, 'f'.repeat(40)), /Couldn't look for CLAUDE.md/);
+  assert.throws(() => productClaudeMd(tempDir(t), 'f'.repeat(40)), /Couldn't look for CLAUDE.md/, 'not a repo');
 });

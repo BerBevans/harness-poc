@@ -7,8 +7,9 @@ description: >
   public repo. Deletes the event payload file before the agent starts, because it holds every
   comment on the issue: later steps must read event data from the github context instead. Loads no
   user, project or local settings file, so a checked-out .claude/settings.json can't add hooks, env
-  values or allow rules. With an OTLP endpoint, exports Claude Code's metrics and events, never
-  prompts or tool content.
+  values or allow rules; the product's CLAUDE.md is appended to the system prompt from the base
+  commit instead, never from the worktree. With an OTLP endpoint, exports Claude Code's metrics
+  and events, never prompts or tool content.
 
 inputs:
   prompt:
@@ -28,6 +29,12 @@ inputs:
       The issue the agent is working on. Set as FACTORY_ISSUE, so a hook that blocks the agent tells
       it to comment on the issue and write a progress note.
     default: ''
+  product-claude-md:
+    description: >
+      true appends the CLAUDE.md at the repo root, as committed at base-sha, to the system prompt;
+      false leaves it out. With no CLAUDE.md there, nothing is appended. A link or folder by that
+      name, or a file over 16 KiB, fails the run. Needs the repo checked out in the working folder.
+    default: "true"
   model:
     description: The model to use. Leave empty for Claude Code's default.
     default: ''
@@ -69,6 +76,7 @@ runs:
       shell: bash
       env:
         AGENT_PROMPT: ${{ inputs.prompt }}
+        AGENT_PRODUCT_CLAUDE_MD: ${{ inputs.product-claude-md }}
         AGENT_MODEL: ${{ inputs.model }}
         AGENT_MAX_TURNS: ${{ inputs.max-turns }}
         AGENT_ALLOWED_TOOLS: ${{ inputs.allowed-tools }}

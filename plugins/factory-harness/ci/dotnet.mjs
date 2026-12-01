@@ -71,16 +71,17 @@ export function sdkImage(dockerfile, globalJson) {
   return image;
 }
 
+/** The environment for git plumbing on the host: system and global config and replace refs ignored. */
+export const plumbingEnvironment = () =>
+  ({ PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' });
+
 /**
  * Reads a file as committed at `sha` with plumbing, so no filter, textconv or hook runs. System and
  * global config are ignored, and so are replace refs, which could swap in a different file.
  */
 export function readAtCommit(repo, sha, file, run = spawnSync) {
   if (!COMMIT_SHA.test(sha)) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${sha}".`);
-  const result = run('git', ['-C', repo, 'cat-file', 'blob', `${sha}:${file}`], {
-    encoding: 'utf8',
-    env: { PATH: process.env.PATH, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_NO_REPLACE_OBJECTS: '1' },
-  });
+  const result = run('git', ['-C', repo, 'cat-file', 'blob', `${sha}:${file}`], { encoding: 'utf8', env: plumbingEnvironment() });
   if (result.status !== 0) throw new Error(`Couldn't read ${file} at ${sha}: ${result.stderr.trim()}`);
   return result.stdout;
 }

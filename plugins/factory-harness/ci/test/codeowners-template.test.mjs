@@ -66,7 +66,7 @@ test('the casings .NET tools look for are owned', () => {
 });
 
 test('the product and architecture docs are owned', () => {
-  const docs = ['docs/product.md', 'ARCHITECTURE.md', 'docs/adr/0001-record-decisions.md'];
+  const docs = ['docs/product.md', 'ARCHITECTURE.md', 'CLAUDE.md', 'docs/adr/0001-record-decisions.md'];
   assert.deepEqual(docs.filter(path => ownersOf(path).length === 0), []);
 });
 

@@ -29,6 +29,8 @@ jobs:
       - uses: BerBevans/harness-poc/actions/run-agent@main
         with:
           base-sha: ${{ github.sha }}
+          # No checkout here, so there is no CLAUDE.md to read.
+          product-claude-md: false
           prompt: Reply with the single word ready, and do nothing else.
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           model: haiku
@@ -107,6 +109,8 @@ jobs:
         uses: ./actions/run-agent
         with:
           base-sha: ${{ github.sha }}
+          # The harness's own CLAUDE.md would only distract from the steps below.
+          product-claude-md: false
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           model: haiku
           max-turns: 20
@@ -233,6 +237,8 @@ jobs:
           for attempt in $(seq 50); do test -f "$RUNNER_TEMP/otlp.jsonl.ready" && exit 0; sleep 0.1; done
           echo "::error::The OTLP receiver didn't start." && exit 1
 
+      # product-claude-md is left on, so this run also proves the pinned Claude Code accepts the
+      # harness's own CLAUDE.md through --append-system-prompt (it fails if that file passes 16 KiB).
       - name: Run the agent with telemetry on
         id: agent
         uses: ./actions/run-agent
