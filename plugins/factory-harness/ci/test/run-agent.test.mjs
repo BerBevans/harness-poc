@@ -267,9 +267,10 @@ test('the agent doesn\'t start without a full base commit SHA', () => {
 
 test('the product\'s CLAUDE.md is appended to the system prompt only when there is one', () => {
   const args = agentArguments({ prompt: 'p', pluginDir, ...fence, instructions: '# Product\nUse xUnit.' });
-  assert.deepEqual(args.slice(0, 4), ['-p', 'p', '--append-system-prompt', '# Product\nUse xUnit.']);
+  assert.deepEqual(args.slice(0, 3), ['-p', 'p', '--append-system-prompt=# Product\nUse xUnit.']);
+  assert.ok(agentArguments({ prompt: 'p', pluginDir, ...fence, instructions: '---\nfront: matter\n---' }).includes('--append-system-prompt=---\nfront: matter\n---'));
   for (const instructions of [null, undefined, '']) {
-    assert.ok(!agentArguments({ prompt: 'p', pluginDir, ...fence, instructions }).includes('--append-system-prompt'));
+    assert.ok(!agentArguments({ prompt: 'p', pluginDir, ...fence, instructions }).some(arg => arg.startsWith('--append-system-prompt')));
   }
 });
 
@@ -317,6 +318,17 @@ test('a CLAUDE.md that is a link or a folder fails the run rather than being ski
   assert.throws(() => productClaudeMd(link.repo, link.sha), /isn't a regular file \(mode 120000\)/);
   const folder = baseCommit(t, dir => { fs.mkdirSync(path.join(dir, 'CLAUDE.md')); fs.writeFileSync(path.join(dir, 'CLAUDE.md', 'x.md'), 'x\n'); });
   assert.throws(() => productClaudeMd(folder.repo, folder.sha), /isn't a regular file \(mode 040000\)/);
+  // A submodule entry with no folder behind it, which `git add -A` would drop, so it's committed by hand.
+  const { repo } = baseCommit(t, () => {});
+  const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' }).stdout.trim();
+  git('update-index', '--add', '--cacheinfo', `160000,${git('rev-parse', 'HEAD')},CLAUDE.md`);
+  git('commit', '-q', '-m', 'submodule');
+  assert.throws(() => productClaudeMd(repo, git('rev-parse', 'HEAD')), /isn't a regular file \(mode 160000\)/);
+});
+
+test('a CLAUDE.md holding a NUL byte fails the run, since an argument can\'t hold one', t => {
+  const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'a\0b'));
+  assert.throws(() => productClaudeMd(repo, sha), /NUL byte/);
 });
 
 test('a CLAUDE.md over the limit fails the run, and one at the limit passes', t => {

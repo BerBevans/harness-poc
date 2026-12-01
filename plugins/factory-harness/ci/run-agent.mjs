@@ -256,7 +256,8 @@ export function telemetryEnvironment(env) {
 export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTools, deny, instructions }) {
   return [
     '-p', prompt,
-    ...(instructions ? ['--append-system-prompt', instructions] : []),
+    // One word, so a file that starts with - or --- (front matter) is never read as an option.
+    ...(instructions ? [`--append-system-prompt=${instructions}`] : []),
     '--setting-sources', '',
     '--plugin-dir', pluginDir,
     '--output-format', 'stream-json', '--verbose',
@@ -365,7 +366,7 @@ await runIfMain(import.meta.url, async env => {
   const instructions = parseProductClaudeMd(env.AGENT_PRODUCT_CLAUDE_MD) ? productClaudeMd(process.cwd(), env.FACTORY_BASE_SHA) : null;
   const instructionsLine = instructions
     ? `Appended the product's CLAUDE.md from the base commit (${Buffer.byteLength(instructions, 'utf8')} bytes).`
-    : env.AGENT_PRODUCT_CLAUDE_MD === 'false' ? 'The product\'s CLAUDE.md is off for this run.' : 'The base commit has no CLAUDE.md, so nothing was appended.';
+    : env.AGENT_PRODUCT_CLAUDE_MD === 'false' ? 'The product\'s CLAUDE.md is off for this run.' : 'The base commit has no CLAUDE.md, or a blank one, so nothing was appended.';
   const command = installClaudeCode(toolDir);
   const args = agentArguments({
     instructions,

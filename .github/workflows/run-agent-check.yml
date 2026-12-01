@@ -237,8 +237,8 @@ jobs:
           for attempt in $(seq 50); do test -f "$RUNNER_TEMP/otlp.jsonl.ready" && exit 0; sleep 0.1; done
           echo "::error::The OTLP receiver didn't start." && exit 1
 
-      # product-claude-md is left on, so this run also proves the pinned Claude Code takes the
-      # harness's own CLAUDE.md through --append-system-prompt.
+      # product-claude-md is left on, so this run also proves the pinned Claude Code accepts the
+      # harness's own CLAUDE.md through --append-system-prompt (it fails if that file passes 16 KiB).
       - name: Run the agent with telemetry on
         id: agent
         uses: ./actions/run-agent
