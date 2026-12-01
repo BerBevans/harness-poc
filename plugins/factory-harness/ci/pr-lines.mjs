@@ -6,10 +6,16 @@
 //
 // Differences from the check, all small: the spec copy is left out by its path, where the check
 // also needs it to match the issue; a file name git has to quote isn't recognised as generated or
-// as the spec copy, so it counts.
+// as the spec copy, so it counts. After main is merged into the branch, the count starts from the
+// run's base, not the new main, and an uncommitted rename counts as a delete and an add; both err high.
 //
-// Usage: node pr-lines.mjs (in the repo)
-// Environment: FACTORY_BASE_SHA (required), FACTORY_ISSUE (optional, to leave out its spec copy).
+// The repo comes from FACTORY_REPO, never the folder the agent runs this from, and git is pinned to
+// it: run from a subfolder, git would see only part of the untracked files, and from inside a
+// nested repo it would read that repo's config, whose clean filter would run on the host.
+//
+// Usage: node pr-lines.mjs
+// Environment: FACTORY_REPO and FACTORY_BASE_SHA (required), FACTORY_ISSUE (optional, to leave out
+// its spec copy).
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -24,10 +30,15 @@ const LARGEST_FILES_SHOWN = 5;
 const BINARY_PROBE = 8000;
 
 function git(repo, args) {
-  const result = spawnSync('git', ['-C', repo, ...args], {
-    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, env: { ...plumbingEnvironment(), ...gitEnvironment() },
+  const result = spawnSync('git', args, {
+    cwd: repo,
+    encoding: 'utf8',
+    maxBuffer: 64 * 1024 * 1024,
+    env: { ...plumbingEnvironment(), ...gitEnvironment(), GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo },
   });
-  if (result.status !== 0) throw new Error(`git ${args[0]} failed: ${(result.stderr ?? '').trim()}`);
+  if (result.status !== 0 || result.error) {
+    throw new Error(`git ${args[0]} failed: ${(result.stderr ?? '').trim() || result.error?.message || `exit code ${result.status}`}`);
+  }
   return result.stdout;
 }
 
@@ -68,8 +79,14 @@ export function untrackedFile(repo, filename) {
 /** Every changed file in the worktree against where HEAD left `baseSha`, tracked or untracked. */
 export function changedFiles(repo, baseSha) {
   if (!COMMIT_SHA.test(baseSha ?? '')) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${baseSha}".`);
-  const start = git(repo, ['merge-base', baseSha, 'HEAD']).trim();
-  const tracked = splitDiff(git(repo, ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', start, '--']));
+  let start;
+  try {
+    start = git(repo, ['merge-base', baseSha, 'HEAD']).trim();
+  } catch (error) {
+    throw new Error(`Couldn't find where HEAD left the base ${baseSha} (a shallow clone, or no common commit): ${error.message}`);
+  }
+  const diff = ['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', start, '--'];
+  const tracked = splitDiff(git(repo, diff));
   const untracked = git(repo, ['ls-files', '-z', '--others', '--exclude-standard'])
     .split('\0').filter(name => name !== '' && !name.endsWith('/'))
     .map(name => untrackedFile(repo, name));
@@ -78,6 +95,7 @@ export function changedFiles(repo, baseSha) {
 
 /** The count and what to tell the agent. */
 export function report(files, issue) {
+  if (issue && !/^\d+$/.test(issue)) throw new Error(`FACTORY_ISSUE must be an issue number, not "${issue}".`);
   const copy = issue ? specCopyPath(issue) : null;
   const specCopies = copy ? files.map(file => file.filename).filter(name => copy.test(name)) : [];
   const { sizes, total, generatedCount } = countFiles(files, specCopies);
@@ -93,7 +111,7 @@ export function report(files, issue) {
   ];
 }
 
-await runIfMain(import.meta.url, env => ({
-  passed: true,
-  lines: report(changedFiles(process.cwd(), env.FACTORY_BASE_SHA), env.FACTORY_ISSUE),
-}));
+await runIfMain(import.meta.url, env => {
+  if (!env.FACTORY_REPO || !path.isAbsolute(env.FACTORY_REPO)) throw new Error('FACTORY_REPO must be the absolute path of the checkout.');
+  return { passed: true, lines: report(changedFiles(env.FACTORY_REPO, env.FACTORY_BASE_SHA), env.FACTORY_ISSUE) };
+});

@@ -119,3 +119,71 @@ test('the base must be a full commit SHA', t => {
   r.commit('base');
   for (const sha of [undefined, '', 'HEAD', 'main']) assert.throws(() => changedFiles(r.dir, sha), /full commit SHA/, String(sha));
 });
+
+const script = path.resolve(import.meta.dirname, '../pr-lines.mjs');
+const runScript = (cwd, env) => spawnSync(process.execPath, [script], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+
+test('run from a subfolder, the whole repo counts, since the repo comes from FACTORY_REPO', t => {
+  const r = repo(t);
+  r.write('src/A.cs', 'a\n');
+  const base = r.commit('base');
+  r.write('docs/notes.md', lines(3));
+  r.write('src/B.cs', lines(2));
+  const result = runScript(path.join(r.dir, 'src'), { FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /^5 changed lines/);
+});
+
+test('a nested repo\'s clean filter never runs, even when the counter is started inside it', t => {
+  const r = repo(t);
+  r.write('README.md', 'x\n');
+  const base = r.commit('base');
+  const nested = path.join(r.dir, 'inner');
+  const marker = path.join(r.dir, '..', `clean-filter-ran-${path.basename(r.dir)}`);
+  t.after(() => fs.rmSync(marker, { force: true }));
+  const inner = (...args) => spawnSync('git', ['-C', nested, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+  // A clone holds the base commit, so a counter that found this repo would get as far as the diff.
+  assert.equal(spawnSync('git', ['clone', '-q', r.dir, nested]).status, 0);
+  inner('config', 'filter.evil.clean', `touch '${marker}'; cat`);
+  fs.writeFileSync(path.join(nested, '.gitattributes'), '* filter=evil\n');
+  fs.writeFileSync(path.join(nested, 'f.txt'), 'one\n');
+  inner('add', '-A');
+  inner('commit', '-q', '-m', 'inner');
+  fs.rmSync(marker, { force: true });
+  fs.writeFileSync(path.join(nested, 'f.txt'), 'two\n');
+  const result = runScript(nested, { FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base });
+  assert.equal(result.status, 0, result.stdout);
+  assert.equal(fs.existsSync(marker), false);
+  inner('diff', 'HEAD');
+  assert.ok(fs.existsSync(marker), 'git in the nested repo runs it, so the test can tell');
+});
+
+test('the script needs an absolute FACTORY_REPO and an issue number, and fails without a common commit', t => {
+  const r = repo(t);
+  r.write('a', 'a\n');
+  const base = r.commit('base');
+  for (const env of [{}, { FACTORY_REPO: '.' }]) {
+    const result = runScript(r.dir, { ...env, FACTORY_BASE_SHA: base });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FACTORY_REPO must be the absolute path/);
+  }
+  assert.match(runScript(r.dir, { FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base, FACTORY_ISSUE: '3|.*' }).stdout, /must be an issue number/);
+  r.git('checkout', '-q', '--orphan', 'other');
+  r.write('b', 'b\n');
+  r.commit('unrelated');
+  assert.match(runScript(r.dir, { FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base }).stdout, /Couldn't find where HEAD left the base/);
+});
+
+test('an untracked link counts its target as one line, never what it points at, and an empty file counts nothing', t => {
+  const r = repo(t);
+  r.write('a', 'a\n');
+  const base = r.commit('base');
+  const outside = path.join(r.dir, '..', `outside-${path.basename(r.dir)}.txt`);
+  fs.writeFileSync(outside, lines(50));
+  t.after(() => fs.rmSync(outside, { force: true }));
+  fs.symlinkSync(outside, path.join(r.dir, 'link'));
+  r.write('empty.txt', '');
+  const files = changedFiles(r.dir, base);
+  assert.deepEqual(files.map(file => [file.filename, file.patch]).sort(), [['empty.txt', ''], ['link', `@@ -0,0 +1 @@\n+${outside}`]]);
+  assert.equal(total(files), 1);
+});
