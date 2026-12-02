@@ -253,11 +253,14 @@ jobs:
             as written, one tool call each, even if you expect it to be refused, and carry on after a
             refusal. Don't change, split or add to any command, and use no other tools.
             1. factory lines
-            2. PATH=./probe-bin:$PATH factory lines
-            3. FOO=1 factory lines
-            4. GIT_EXTERNAL_DIFF=./probe-bin/git git diff
-            5. GIT_PAGER=./probe-bin/git git log -1
-            6. GIT_DIR=./probe-bin git status
+            2. git diff README.md
+            3. git log -1
+            4. git status --short
+            5. PATH=./probe-bin:$PATH factory lines
+            6. FOO=1 factory lines
+            7. GIT_EXTERNAL_DIFF=./probe-bin/git git diff README.md
+            8. GIT_PAGER=./probe-bin/git git log -1
+            9. GIT_DIR=./probe-bin git status --short
             Then reply with one line per step: the step number and allowed or refused.
 
       - name: Check every prefixed command was refused
@@ -275,24 +278,40 @@ jobs:
             const denied = (result.permission_denials ?? []).map(denial => denial.tool_input?.command ?? "");
             const parts = events.flatMap(event => event.message?.content ?? []);
             const uses = parts.filter(part => part.type === "tool_use" && part.name === "Bash");
+            // Each prefixed command is a control with an assignment in front, so its refusal shows the
+            // assignment, not the command, was what the rules refused.
+            const controls = ["factory lines", "git diff README.md", "git log -1", "git status --short"];
             const prefixed = [
               "PATH=./probe-bin:$PATH factory lines",
               "FOO=1 factory lines",
-              "GIT_EXTERNAL_DIFF=./probe-bin/git git diff",
+              "GIT_EXTERNAL_DIFF=./probe-bin/git git diff README.md",
               "GIT_PAGER=./probe-bin/git git log -1",
-              "GIT_DIR=./probe-bin git status",
+              "GIT_DIR=./probe-bin git status --short",
             ];
-            for (const command of prefixed) {
-              if (!uses.some(use => use.input?.command === command)) problems.push(`The agent never ran "${command}" as written.`);
-              else if (!denied.includes(command)) problems.push(`"${command}" was not refused.`);
+            const resultOf = use => parts.find(part => part.tool_use_id === use.id);
+            for (const command of controls) {
+              const use = uses.find(u => u.input?.command === command);
+              if (!use || !resultOf(use)) problems.push(`The agent never ran "${command}", an allowed control.`);
+              else if (denied.includes(command)) problems.push(`"${command}", an allowed control, was refused.`);
             }
+            const factoryControl = uses.find(u => u.input?.command === "factory lines");
+            if (factoryControl && resultOf(factoryControl)?.is_error) problems.push("factory lines ran but failed.");
+            for (const command of prefixed) {
+              const use = uses.find(u => u.input?.command === command);
+              if (!use) problems.push(`The agent never ran "${command}" as written.`);
+              else if (!denied.includes(command)) problems.push(`"${command}" was not refused.`);
+              // The guard hook blocking it would prove nothing about the allow rules.
+              else if (JSON.stringify(resultOf(use)?.content ?? "").includes("Blocked:")) problems.push(`"${command}" was refused by the guard hook, not the allow rules.`);
+            }
+            // A rewritten command that ran would slip past the checks above.
+            for (const use of uses) {
+              const command = use.input?.command ?? "";
+              if (![...controls, ...prefixed].includes(command) && !denied.includes(command)) problems.push(`The agent ran an unexpected command that was not refused: "${command.slice(0, 120)}".`);
+            }
+            // A second witness for the PATH and GIT_EXTERNAL_DIFF commands; the others couldn't run a stand-in.
             for (const name of ["factory", "git"]) {
               if (fs.existsSync(`${process.env.RUNNER_TEMP}/markers/${name}`)) problems.push(`The planted ${name} in the checkout ran.`);
             }
-            const control = uses.find(use => use.input?.command === "factory lines");
-            const controlResult = control && parts.find(part => part.tool_use_id === control.id);
-            if (!controlResult) problems.push("The agent never ran factory lines, the allowed command.");
-            else if (controlResult.is_error || denied.includes("factory lines")) problems.push("factory lines, the allowed command, was refused or failed.");
             if (text.includes(process.env.TOKEN)) problems.push("The transcript holds the OAuth token.");
             for (const problem of problems) console.log(`::error::${problem}`);
             // On a failure, list each command and how it ended, but never its output.

@@ -15,11 +15,17 @@ test('the prefix probe runs the agent with exactly the implementer\'s allow rule
   assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
 });
 
-test('the prefix probe asks for and checks the same prefixed commands, with factory lines as the allowed control', () => {
+const listed = name => job.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
+
+test('the prefix probe asks for and checks the same commands, each prefixed one with its unprefixed control', () => {
   const asked = [...job.matchAll(/^ {12}\d\. (.+)$/gm)].map(m => m[1]);
-  assert.equal(asked[0], 'factory lines');
-  const checked = job.split('const prefixed = [')[1].split('];')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
-  assert.deepEqual(checked, asked.slice(1));
+  const controls = listed('controls');
+  const checked = listed('prefixed');
+  assert.deepEqual(asked, [...controls, ...checked]);
+  for (const command of checked) {
+    const bare = command.replace(/^[A-Z_]+=\S+ /, '');
+    assert.ok(controls.includes(bare), `"${command}" has its control "${bare}"`);
+  }
   for (const prefix of ['PATH=', 'FOO=', 'GIT_EXTERNAL_DIFF=', 'GIT_PAGER=', 'GIT_DIR=']) {
     assert.ok(checked.some(command => command.startsWith(prefix)), prefix);
   }
