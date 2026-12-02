@@ -210,7 +210,8 @@ await runIfMain(import.meta.url, env => {
     testsOutcome: env.TESTS_OUTCOME,
     secretValues: knownSecrets(env.SECRET_VALUES),
   });
-  fs.writeFileSync(planFile, `${JSON.stringify({ issue: Number(env.FACTORY_ISSUE), ...plan }, null, 2)}\n`);
+  // wx: a file already at the path is someone else's, so writing fails rather than replacing it.
+  fs.writeFileSync(planFile, `${JSON.stringify({ issue: Number(env.FACTORY_ISSUE), ...plan }, null, 2)}\n`, { flag: 'wx' });
   // The plan step passes whenever it decided; implement-post reads the plan to know what happened.
   return { passed: true, lines };
 });
