@@ -75,8 +75,13 @@ export function launcherScript({ node, ciDir = CI_DIR, repo, baseSha, issue, hom
   ].join('\n');
 }
 
-/** Writes `factory` into `binDir`, executable and read-only. Returns its path. */
+/**
+ * Writes `factory` into `binDir`, executable, never replacing one. Returns its path. The folder must be
+ * outside the checkout: the mode doesn't stop `rm`, and the agent can write anywhere in the checkout.
+ */
 export function writeLauncher(binDir, options) {
+  const inside = path.relative(path.resolve(options.repo ?? '/'), path.resolve(binDir));
+  if (!inside.startsWith('..') && !path.isAbsolute(inside)) throw new Error(`The bin folder ${binDir} is inside the checkout, which the agent can write.`);
   const file = path.join(binDir, 'factory');
   fs.mkdirSync(binDir, { recursive: true });
   fs.writeFileSync(file, launcherScript(options), { mode: 0o555, flag: 'wx' });

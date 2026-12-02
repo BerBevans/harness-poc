@@ -1,6 +1,11 @@
 // Blocks git and gh commands that rewrite shared history, push to the protected branch,
 // throw away uncommitted work, or merge without the reviewer. Branch protection is the
 // server-side backstop; this is the fast feedback.
+//
+// It also blocks git's --output option, on every subcommand: `git log --output=<file>` writes its
+// output to any path, as an option rather than a redirect, so neither Claude Code's redirect check nor
+// the other rules see the target. A commit message written over .git/config would plant a filter that
+// the next `git add` runs on the host. git refuses abbreviations of it (git 2.43).
 
 import path from 'node:path';
 import { gitInvocations, hasShortFlag, invocationsOf } from '../lib/command.mjs';
@@ -58,6 +63,10 @@ export function check(change, context) {
       return blocked(`"${git.unknownOption}" isn't on the guard's list of git's global options, so it can't tell which git ` +
         'subcommand runs. If git accepts it, the guard\'s list needs it added. The guard checks the word git wherever it ' +
         'appears, so if this isn\'t a git call (grep -rn git --include=...), put the other program\'s options before the word git');
+    }
+    if (git.args.some(a => /^--output(=|$)/.test(a))) {
+      return blocked('git\'s --output option writes a file the guard can\'t check; read the output instead, or redirect it ' +
+        'into the repo with >');
     }
     const directory = path.resolve(change.cwd ?? '.', git.directory ?? '.');
     const reason = git.subcommand === 'push'

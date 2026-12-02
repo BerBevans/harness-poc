@@ -73,7 +73,14 @@ test('a value that would need quoting in the script is refused', () => {
   for (const change of bad) assert.throws(() => launcherScript({ ...good, ...change }), /must match/, JSON.stringify(change));
 });
 
-test('the launcher is read-only and executable, and an existing one is never replaced', t => {
+test('a bin folder inside the checkout is refused', t => {
+  const s = setUp(t);
+  for (const dir of [s.repo, path.join(s.repo, '.factory', 'bin')]) {
+    assert.throws(() => writeLauncher(dir, { node: process.execPath, repo: s.repo, baseSha: SHA, issue: '35', home: '/h' }), /inside the checkout/);
+  }
+});
+
+test('the launcher is executable and not writable, and an existing one is never replaced', t => {
   const s = setUp(t);
   assert.equal(fs.statSync(s.launcher).mode & 0o777, 0o555);
   assert.throws(() => writeLauncher(path.dirname(s.launcher), { node: process.execPath, repo: s.repo, baseSha: SHA, issue: '35', home: '/h' }), /EEXIST/);
