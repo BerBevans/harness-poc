@@ -110,12 +110,15 @@ test('a plan with nothing to push only comments, and an already removed label is
 });
 
 test('a run that pushes nothing, or has no plan, turns a ready PR back into a draft', async t => {
-  for (const [thePlan, extra] of [[plan({ push: false, head: null, pr: null, outcome: null }), {}], [plan(), { PLAN_OUTCOME: 'failure' }]]) {
+  const cases = [
+    [plan({ push: false, head: null, pr: null, outcome: null }), {}, [`GET ${PULLS}`, `POST ${API}/graphql`, `POST ${REPO}/issues/35/comments`]],
+    [plan(), { PLAN_OUTCOME: 'failure' }, [`POST ${REPO}/issues/35/comments`, `GET ${PULLS}`, `POST ${API}/graphql`]],
+  ];
+  for (const [thePlan, extra, expected] of cases) {
     const github = fakeGitHub({ openPulls: [{ number: 90, draft: false, node_id: 'PR_90' }] });
     await posting(t, thePlan, github, () => assert.fail('must not push'), extra);
-    assert.ok(github.requests.includes(`POST ${API}/graphql`));
+    assert.deepEqual(github.requests, [...expected, `DELETE ${REPO}/issues/35/labels/ready`]);
     assert.match(github.bodies[github.requests.indexOf(`POST ${API}/graphql`)].query, /convertPullRequestToDraft/);
-    assert.ok(!github.requests.includes(`POST ${REPO}/pulls`), 'never opens a PR');
   }
 });
 
