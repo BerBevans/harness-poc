@@ -139,6 +139,8 @@ test('a committed symlink, or a factory file other than the progress note, pushe
   failedWith(r.plan(), /committed 1 symlink or submodule/);
 
   r = repo(t);
+  r.write('.gitmodules', '[submodule "sub"]\n\tpath = sub\n\turl = https://example.invalid/x\n\tignore = all\n');
+  r.git('add', '.gitmodules');
   r.git('update-index', '--add', '--cacheinfo', `160000,${r.base},sub`);
   r.git('commit', '-q', '-m', 'gitlink');
   r.outputs('done');

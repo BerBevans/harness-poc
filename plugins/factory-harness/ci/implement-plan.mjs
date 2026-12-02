@@ -121,8 +121,9 @@ export function checkCommits(repo, baseSha) {
   if (merges > 0) return { problem: `it made ${plural(merges, 'merge commit')}` };
 
   // ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file, renames split. diff-tree is
-  // plumbing: porcelain diff honours diff.ignoreSubmodules=all and would leave out an added gitlink.
-  const fields = git(repo, ['diff-tree', '-r', '-z', '--raw', '--no-renames', baseSha, head]).split('\0');
+  // plumbing, so it ignores the diff.ignoreSubmodules=all that GIT_SETTINGS sets, but a committed
+  // .gitmodules with ignore = all still hides a gitlink from it; only the option overrides both.
+  const fields = git(repo, ['diff-tree', '-r', '-z', '--raw', '--no-renames', '--ignore-submodules=none', baseSha, head]).split('\0');
   const changes = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, newMode, , , status] = fields[i].slice(1).split(' ');
@@ -144,7 +145,7 @@ export function checkCommits(repo, baseSha) {
  * each commit's raw headers: the author and committer are the agent's to choose and get pushed too.
  */
 const commitPatches = (repo, baseSha, head) =>
-  git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--format=raw', `${baseSha}..${head}`]);
+  git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--format=raw', `${baseSha}..${head}`]);
 
 export const failureComment = (problem, pushed) =>
   `The implementer's run didn't finish: ${problem}. ` +
