@@ -64,6 +64,12 @@ decisionTable({
     ['chained after add', bash('git add . && git push origin main')],
     ['PowerShell push to main', powershell('git push origin main; Write-Host done')],
     ['gh pr merge', bash('gh pr merge 42 --squash')],
+    // --output writes any file, as an option the redirect checks don't see.
+    ['log --output= over the git config', bash('git log -1 --format=%B --output=.git/config')],
+    ['diff --output with a separate value', bash('git diff --output out.txt')],
+    ['show --output after a global option', bash('git -C repo show --output=/tmp/x HEAD')],
+    ['--output in bash -c', bash(`bash -c 'git log --output=x'`)],
+    ['--output in PowerShell', powershell('git log --output=x')],
   ],
   allowed: [
     ['commit after a -c value quoted mid-word', bash("git -c user.name='Jane Doe' commit -m 'Add task'")],
@@ -84,6 +90,8 @@ decisionTable({
     ['--version before a subcommand (git runs version)', bash('git --version push -f')],
     ['--help before a subcommand (git runs help)', bash('git --help reset --hard')],
     ['another program\'s options before the word git', bash('grep -rn --include=*.yml git .')],
+    ['log redirected into a file', bash('git log -1 --format=%B > notes.txt')],
+    ['an --output-indicator option', bash('git diff --output-indicator-new=+')],
   ],
 });
 
