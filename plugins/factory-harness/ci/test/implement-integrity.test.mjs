@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { gitStateHash, verify } from '../implement-integrity.mjs';
+import { gitStateHash, runningBuildContainers, verify } from '../implement-integrity.mjs';
 
 function repo(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-integrity-'));
@@ -71,12 +71,14 @@ test('a real running build container is found by name', t => {
   const started = spawnSync('docker', ['run', '--detach', '--rm', '--name', name, BUSYBOX, 'sleep', '60'], { encoding: 'utf8' });
   assert.equal(started.status, 0, started.stderr);
   t.after(() => spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' }));
-  assert.deepEqual(verify({ repo: dir, before }), ['1 build container(s) were still running']);
-  spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+  // Other test files run in parallel and start their own build containers, so look for this one by id.
+  const found = id => runningBuildContainers().some(short => id.startsWith(short));
+  assert.ok(found(started.stdout.trim()), 'the build container wasn\'t found');
+  assert.match(verify({ repo: dir, before }).join('\n'), /build container\(s\) were still running/);
   const other = spawnSync('docker', ['run', '--detach', '--rm', '--name', `not-factory-dotnet-${process.pid}`, BUSYBOX, 'sleep', '60'], { encoding: 'utf8' });
   assert.equal(other.status, 0, other.stderr);
   t.after(() => spawnSync('docker', ['rm', '--force', `not-factory-dotnet-${process.pid}`], { stdio: 'ignore' }));
-  assert.deepEqual(verify({ repo: dir, before }), [], 'a name that only contains the prefix doesn\'t count');
+  assert.ok(!found(other.stdout.trim()), 'a name that only contains the prefix doesn\'t count');
 });
 
 test('commits, the index and refs don\'t count as changes', t => {
