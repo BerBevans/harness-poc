@@ -21,6 +21,7 @@
 // Writes prepared=true and base-sha=<commit> to GITHUB_OUTPUT, or prepared=false.
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { branchName } from './implement-post.mjs';
 import { failureComment } from './implement-plan.mjs';
@@ -132,7 +133,7 @@ export function prepare({ repo, issue: { number, title, body } }) {
   git(repo, ['checkout', '--quiet', '-B', branch, existing ?? main]);
   if (resumed) {
     try {
-      git(repo, ['merge', '--quiet', '--no-edit', '-m', `Merge ${MAIN_BRANCH} into ${branch}`, main], identityEnvironment);
+      git(repo, ['merge', '--quiet', '--no-ff', '--no-edit', '-m', `Merge ${MAIN_BRANCH} into ${branch}`, main], identityEnvironment);
     } catch (error) {
       const conflicted = git(repo, ['ls-files', '--unmerged']).trim() !== '';
       if (!conflicted) throw error;
@@ -148,13 +149,24 @@ export function prepare({ repo, issue: { number, title, body } }) {
   if (copy.problem) return { problem: copy.problem };
   const { specPath } = copy;
   checkPlainPath(repo, specPath);
-  const file = path.join(repo, specPath);
-  const current = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
-  if (current !== spec) {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, spec);
-    git(repo, ['add', '--', specPath]);
+  // Compared and staged with plumbing, never through the worktree: the branch's own .gitattributes
+  // (line endings, encoding, ident) and .gitignore are the agent's to write, and would otherwise
+  // change what's committed or make an unchanged copy look changed.
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'branch-prep-'));
+  let blob;
+  try {
+    fs.writeFileSync(path.join(temp, 'spec.md'), spec);
+    blob = git(repo, ['hash-object', '-w', '--no-filters', '--', path.join(temp, 'spec.md')]).trim();
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+  const committed = git(repo, ['ls-tree', '--format=%(objectmode) %(objectname)', 'HEAD', '--', specPath]).trim();
+  if (committed !== `100644 ${blob}`) {
+    git(repo, ['update-index', '--add', '--cacheinfo', `100644,${blob},${specPath}`]);
     git(repo, ['commit', '--quiet', '-m', `Copy the spec for #${number} from the issue`], identityEnvironment);
+    // The agent reads the copy from the worktree; checkout writes it as the branch's attributes say.
+    fs.mkdirSync(path.join(repo, path.dirname(specPath)), { recursive: true });
+    git(repo, ['checkout', 'HEAD', '--', specPath]);
     lines.push(`Committed the spec to ${specPath}.`);
   } else {
     lines.push(`${specPath} already matches the issue's spec.`);

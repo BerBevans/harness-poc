@@ -39,7 +39,7 @@ export function git(repo, args, extraEnv = {}) {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...plumbingEnvironment(), ...gitEnvironment(), ...extraEnv, GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo, GIT_GRAFT_FILE: '/dev/null/no-grafts' },
+    env: { ...extraEnv, ...plumbingEnvironment(), ...gitEnvironment(), GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo, GIT_GRAFT_FILE: '/dev/null/no-grafts' },
   });
   if (result.status !== 0 || result.error) {
     throw new Error(`git ${args[0]} failed: ${(result.stderr ?? '').trim() || result.error?.message || `exit code ${result.status}`}`);

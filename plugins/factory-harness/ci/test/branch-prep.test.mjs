@@ -86,7 +86,7 @@ test('a resumed run merges main into the branch and rewrites the spec copy where
   assert.equal(result.specPath, 'docs/specs/36-members.md', 'the copy stays where the branch has it, whatever the title says');
   const merge = gitIn(repo, 'rev-parse', 'HEAD~1');
   assert.deepEqual(parents(repo, merge), [agentWork, main], 'main was merged in as a merge commit, nothing rewritten');
-  assert.equal(gitIn(repo, 'log', '-1', '--format=%s', merge), 'Merge main into factory/issue-36');
+  assert.equal(gitIn(repo, 'log', '-1', '--format=%s %an <%ae>', merge), `Merge main into factory/issue-36 ${FACTORY_IDENTITY.name} <${FACTORY_IDENTITY.email}>`);
   assert.equal(gitIn(repo, 'show', `HEAD:${result.specPath}`) + '\n', SPEC);
   assert.equal(result.baseSha, gitIn(repo, 'rev-parse', 'HEAD'));
   assert.match(input(repo), /^- Run: resumes an earlier run: `factory\/issue-36` already existed, and the workflow merged main into it$/m);
@@ -101,6 +101,35 @@ test('a resumed run whose spec copy already matches commits nothing beyond the m
   const repo = s.checkout();
   const result = prepare({ repo, issue: issue() });
   assert.equal(result.baseSha, agentWork, 'main had nothing new, so there was nothing to merge or commit');
+});
+
+test('the branch\'s own attributes and ignore rules don\'t change the spec copy or stop the run', t => {
+  for (const [name, setupBranch] of [
+    ['CRLF line endings, copy unchanged', s => { s.write('.gitattributes', '* text=auto eol=crlf\n'); s.write('docs/specs/36-members.md', SPEC); }],
+    ['CRLF line endings, copy changed', s => { s.write('.gitattributes', '* text=auto eol=crlf\n'); s.write('docs/specs/36-members.md', 'Old.\n'); }],
+    ['an ignored specs folder', s => { s.write('docs/specs/36-members.md', 'Old.\n'); s.write('.gitignore', '.factory/run/\ndocs/specs/\n'); }],
+  ]) {
+    const s = setup(t);
+    gitIn(s.seed, 'checkout', '-q', '-b', 'factory/issue-36');
+    setupBranch(s);
+    gitIn(s.seed, 'add', '-f', '-A');
+    s.commit('agent work', 'factory/issue-36');
+    const repo = s.checkout();
+    const result = prepare({ repo, issue: issue() });
+    assert.equal(result.specPath, 'docs/specs/36-members.md', name);
+    assert.equal(gitIn(repo, 'cat-file', 'blob', `${result.baseSha}:${result.specPath}`) + '\n', SPEC, name);
+    assert.equal(gitIn(repo, 'status', '--porcelain'), '', name);
+  }
+});
+
+test('a branch main has already caught up with still gets a merge commit', t => {
+  const s = setup(t);
+  gitIn(s.seed, 'push', '-q', 'origin', 'HEAD:refs/heads/factory/issue-36');
+  s.write('src/C.cs', 'class C {}\n');
+  const main = s.commit('main moved on');
+  const repo = s.checkout();
+  prepare({ repo, issue: issue() });
+  assert.deepEqual(parents(repo, 'HEAD~1'), [s.base, main]);
 });
 
 test('a conflict with main stops the run with the branch left clean, and its plan is one implement-post accepts', t => {
