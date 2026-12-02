@@ -75,6 +75,34 @@ test('a done run that left uncommitted changes becomes a draft, since the test r
   assert.equal(r.plan().plan.pr.draft, false);
 });
 
+test('the uncommitted check never goes into a staged nested repo, whose clean filter would run on the host', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done');
+  const sub = path.join(r.dir, 'sub');
+  const marker = path.join(path.dirname(r.dir), `${path.basename(r.dir)}-filter-ran`);
+  t.after(() => fs.rmSync(marker, { force: true }));
+  fs.mkdirSync(sub);
+  const nested = (...args) => assert.equal(spawnSync('git', ['-C', sub, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]).status, 0);
+  nested('init', '-q');
+  fs.writeFileSync(path.join(sub, 'f.txt'), 'f\n');
+  fs.writeFileSync(path.join(sub, '.gitattributes'), 'f.txt filter=mark\n');
+  nested('add', 'f.txt', '.gitattributes');
+  nested('commit', '-q', '-m', 'nested');
+  fs.appendFileSync(path.join(sub, '.git', 'config'), `[filter "mark"]\n\tclean = touch ${marker}; cat\n`);
+  // Same size, newer time: git can only tell whether it changed by cleaning it again.
+  fs.writeFileSync(path.join(sub, 'f.txt'), 'g\n');
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(sub, 'f.txt'), later, later);
+  r.git('add', 'sub');
+  fs.rmSync(marker, { force: true });
+
+  const { plan } = r.plan();
+  assert.equal(fs.existsSync(marker), false, 'the nested repo\'s clean filter ran');
+  assert.equal(plan.pr.draft, true, 'the staged gitlink still counts as uncommitted');
+});
+
 for (const outcome of ['blocked', 'too-big']) {
   test(`a ${outcome} run with its progress note committed pushes a draft with the agent's comment`, t => {
     const r = repo(t);

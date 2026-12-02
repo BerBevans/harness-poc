@@ -155,8 +155,20 @@ export const failureComment = (problem, pushed) =>
 export const UNCOMMITTED_NOTE = 'The agent left uncommitted changes, so the workflow\'s test run didn\'t test what was pushed, and the PR is a draft.';
 
 // Files the test run saw but the push won't carry: changes outside the run outputs that weren't committed.
-const uncommitted = repo => git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=none'])
-  .split('\0').filter(entry => entry.length > 3 && !normalisePath(entry.slice(3)).startsWith('.factory/run/')).length > 0;
+// --ignore-submodules=dirty still shows a staged or changed gitlink, but never makes git go into a
+// nested repo, where its own config (a clean filter) would run on the host; `none` would.
+function uncommitted(repo) {
+  const fields = git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']).split('\0');
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    if (fields[i].length < 4) continue;
+    paths.push(fields[i].slice(3));
+    // A rename or copy is followed by the path it came from, a field of its own. (A rename into the
+    // run outputs never gets here: readOutputs refuses any file there it doesn't expect.)
+    if (/^[RC]/.test(fields[i])) paths.push(fields[++i] ?? '');
+  }
+  return paths.some(file => !normalisePath(file).startsWith('.factory/run/'));
+}
 
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 

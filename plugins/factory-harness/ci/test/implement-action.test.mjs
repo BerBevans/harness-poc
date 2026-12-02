@@ -59,7 +59,8 @@ test('the checks between the agent and the plan stop the run, and posting runs w
   }
   for (const name of ['Run the implementer', 'Run the tests']) assert.match(step(name), /continue-on-error: true/, name);
   // Implicit success(): a failed check skips every step that runs host git on the checkout.
-  for (const name of ['Run the tests', 'Check the run and plan what to post']) {
+  // The agent's too: the token gate reads "the snapshot didn't succeed" as "the agent never ran".
+  for (const name of ['Run the implementer', 'Run the tests', 'Check the run and plan what to post']) {
     assert.equal(step(name).match(/^      if: (.+)$/m)?.[1], 'steps.prep.outputs.prepared == \'true\'', name);
   }
   // The checks run even after a cancel, whenever the snapshot was taken.
