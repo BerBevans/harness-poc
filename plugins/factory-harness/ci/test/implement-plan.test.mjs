@@ -39,10 +39,10 @@ const failedWith = (result, pattern) => assert.match(result.plan.comment, patter
 test('a done run with green tests pushes and marks the PR ready, with the agent\'s description and comment', t => {
   const r = repo(t);
   r.write('src/B.cs', 'class B {}\n');
-  r.commit('add B');
+  const head = r.commit('add B');
   r.outputs('done');
   assert.deepEqual(r.plan().plan, {
-    push: true, pr: { draft: false, body: '## Summary\n\nAdds lists.' }, comment: 'done: lists added.', outcome: 'done',
+    head, push: true, pr: { draft: false, body: '## Summary\n\nAdds lists.' }, comment: 'done: lists added.', outcome: 'done',
   });
 });
 
@@ -139,12 +139,24 @@ test('a committed symlink, or a factory file other than the progress note, pushe
   failedWith(r.plan(), /committed 1 symlink or submodule/);
 
   r = repo(t);
+  r.git('update-index', '--add', '--cacheinfo', `160000,${r.base},sub`);
+  r.git('commit', '-q', '-m', 'gitlink');
+  r.outputs('done');
+  failedWith(r.plan(), /committed 1 symlink or submodule/);
+
+  r = repo(t);
   r.write('.factory/run/input.md', 'input\n');
   r.write(NOTE, 'Status: paused: work in progress\n');
   r.git('add', '-f', '.factory/run/input.md');
   r.commit('run files');
   r.outputs('blocked');
   failedWith(r.plan(), /committed 1 factory file other than the progress note/);
+
+  r = repo(t);
+  r.write('.Factory/notes.md', 'x\n');
+  r.commit('other casing');
+  r.outputs('done');
+  failedWith(r.plan(), /committed 1 factory file/);
 });
 
 test('a secret value in any commit pushes nothing, even if a later commit removed it', t => {
@@ -158,6 +170,27 @@ test('a secret value in any commit pushes nothing, even if a later commit remove
   assert.equal(result.plan.push, false);
   failedWith(result, /commits looked like they held a secret value/);
   assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test('a secret in a commit\'s author pushes nothing', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.git('add', '-A');
+  r.git('commit', '-q', '-m', 'add B', `--author=${SECRET} <a@b>`);
+  r.outputs('done');
+  failedWith(r.plan(), /commits looked like they held a secret value/);
+});
+
+test('a planted graft file can\'t hide a commit from the checks', t => {
+  const r = repo(t);
+  r.write('src/B.cs', `// ${SECRET}\n`);
+  r.commit('add the secret');
+  r.write('src/B.cs', 'class B {}\n');
+  const head = r.commit('remove it');
+  fs.writeFileSync(path.join(r.dir, '.git/info/grafts'), `${head} ${r.base}\n`);
+  assert.equal(r.git('rev-list', '--count', `${r.base}..HEAD`), '1', 'git honours the graft by default');
+  r.outputs('done');
+  failedWith(r.plan(), /commits looked like they held a secret value/);
 });
 
 test('a secret in the PR description or comment posts only the failure comment, never the text', t => {
@@ -191,6 +224,14 @@ test('the agent\'s files are refused when symlinked, missing, extra or malformed
   r.write('.factory/run/notes.md', 'x\n');
   assert.match(problem(), /wrote 1 file in \.factory\/run it shouldn't have/);
   fs.rmSync(path.join(r.dir, '.factory/run/notes.md'));
+
+  fs.rmSync(path.join(r.dir, '.factory/run/pr.md'));
+  assert.equal(spawnSync('mkfifo', [path.join(r.dir, '.factory/run/pr.md')]).status, 0);
+  assert.match(problem(), /pr\.md isn't a plain file/, 'a FIFO is refused without hanging');
+  fs.rmSync(path.join(r.dir, '.factory/run/pr.md'));
+  r.outputs('done', { pr: 'x'.repeat(300 * 1024) });
+  assert.match(problem(), /pr\.md isn't a plain file under 256 KiB/);
+  r.outputs('done');
 
   r.write('.factory/run/outcome.json', '{ "outcome": "finished" }');
   assert.match(problem(), /outcome isn't one of done, blocked, too-big/);

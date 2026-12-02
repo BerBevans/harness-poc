@@ -4,7 +4,8 @@
 // could write any worktree path, so files are read through lstat and symlinks are refused.
 //
 // The plan, as JSON:
-//   push      whether to push HEAD to factory/issue-<issue>
+//   head      the commit checked, the one to push
+//   push      whether to push it to factory/issue-<issue>
 //   pr        null, or { draft, body }: body null keeps the PR's description (implement-post uses a
 //             fixed one when it has to create the PR)
 //   comment   the issue comment: the agent's, or a fixed failure comment
@@ -20,6 +21,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { COMMIT_SHA } from './dotnet.mjs';
+import { normalisePath } from '../hooks/lib/paths.mjs';
 import { guardrailPathsTouched } from './guardrail-paths.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 import { git } from './pr-lines.mjs';
@@ -32,6 +34,8 @@ const PROGRESS_NOTE = '.factory/progress.md';
 const RUN_FILES = ['input.md', 'outcome.json', 'pr.md', 'comment.md'];
 const MAX_PR_BODY = 60000;
 const MAX_COMMENT = 4000;
+// Larger than either limit allows, so an oversized file is refused before it is read into memory.
+const MAX_FILE_BYTES = 256 * 1024;
 const SYMLINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
 
@@ -47,9 +51,11 @@ function readUntrusted(repo, relative) {
     current = path.join(current, part);
     if (fs.lstatSync(current).isSymbolicLink()) throw new Error('symlink');
   }
-  const fd = fs.openSync(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+  // O_NONBLOCK: a FIFO planted at the path would otherwise hang the open until the job times out.
+  const fd = fs.openSync(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
   try {
-    if (!fs.fstatSync(fd).isFile()) throw new Error('not a file');
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('not a plain file');
     return fs.readFileSync(fd, 'utf8');
   } finally {
     fs.closeSync(fd);
@@ -78,7 +84,7 @@ export function readOutputs(repo) {
     try {
       files[name] = readUntrusted(repo, `${RUN_FOLDER}/${name}`);
     } catch {
-      return { problem: `${name} isn't a plain file` };
+      return { problem: `${name} isn't a plain file under ${MAX_FILE_BYTES / 1024} KiB` };
     }
   }
   let parsed;
@@ -97,23 +103,26 @@ export function readOutputs(repo) {
 
 /**
  * Checks the commits the agent added. Returns { problem } when nothing may be pushed, or
- * { commits, progressNote }. The agent may only add commits on top of the base: no rewritten
- * history, no merges, and nothing that touches a guardrail path, adds a symlink or submodule, or
- * commits a factory file other than the progress note.
+ * { head, commits, progressNote }, head being the commit checked. The agent may only add commits on
+ * top of the base: no rewritten history, no merges, and nothing that touches a guardrail path, adds a
+ * symlink or submodule, or commits a factory file other than the progress note.
  */
 export function checkCommits(repo, baseSha) {
   if (!COMMIT_SHA.test(baseSha ?? '')) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${baseSha}".`);
+  // Every check reads this one commit, so a later step pushes exactly what was checked.
+  const head = git(repo, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
   try {
-    git(repo, ['merge-base', '--is-ancestor', baseSha, 'HEAD']);
+    git(repo, ['merge-base', '--is-ancestor', baseSha, head]);
   } catch {
     return { problem: 'its commits don\'t sit on top of the commit it started from' };
   }
-  const commits = git(repo, ['rev-list', `${baseSha}..HEAD`]).split('\n').filter(Boolean).length;
-  const merges = git(repo, ['rev-list', '--merges', `${baseSha}..HEAD`]).split('\n').filter(Boolean).length;
+  const commits = git(repo, ['rev-list', `${baseSha}..${head}`]).split('\n').filter(Boolean).length;
+  const merges = git(repo, ['rev-list', '--merges', `${baseSha}..${head}`]).split('\n').filter(Boolean).length;
   if (merges > 0) return { problem: `it made ${plural(merges, 'merge commit')}` };
 
-  // --raw -z: ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file, renames split.
-  const fields = git(repo, ['diff', '--raw', '-z', '--no-renames', '--no-ext-diff', baseSha, 'HEAD']).split('\0');
+  // ":<old mode> <new mode> <old sha> <new sha> <status>\0<path>\0" per file, renames split. diff-tree is
+  // plumbing: porcelain diff honours diff.ignoreSubmodules=all and would leave out an added gitlink.
+  const fields = git(repo, ['diff-tree', '-r', '-z', '--raw', '--no-renames', baseSha, head]).split('\0');
   const changes = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [, newMode, , , status] = fields[i].slice(1).split(' ');
@@ -123,16 +132,19 @@ export function checkCommits(repo, baseSha) {
   if (guardrails.length > 0) return { problem: `it changed ${plural(guardrails.length, 'guardrail file')}`, paths: guardrails };
   const links = changes.filter(change => change.status !== 'removed' && [SYMLINK_MODE, SUBMODULE_MODE].includes(change.newMode));
   if (links.length > 0) return { problem: `it committed ${plural(links.length, 'symlink or submodule')}`, paths: links.map(change => change.filename) };
-  const factory = changes.filter(change => change.status !== 'removed' && change.filename.startsWith('.factory/') && change.filename !== PROGRESS_NOTE);
+  const factory = changes.filter(change => change.status !== 'removed' && normalisePath(change.filename).startsWith('.factory/') && change.filename !== PROGRESS_NOTE);
   if (factory.length > 0) return { problem: `it committed ${plural(factory.length, 'factory file')} other than the progress note`, paths: factory.map(change => change.filename) };
 
-  const progressNote = git(repo, ['ls-tree', '--name-only', 'HEAD', '--', PROGRESS_NOTE]).trim() === PROGRESS_NOTE;
-  return { commits, progressNote };
+  const progressNote = git(repo, ['ls-tree', '--name-only', head, '--', PROGRESS_NOTE]).trim() === PROGRESS_NOTE;
+  return { head, commits, progressNote };
 }
 
-/** Every patch the agent's commits hold, so a secret committed and later removed is still found. */
-const commitPatches = (repo, baseSha) =>
-  git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--format=%B', `${baseSha}..HEAD`]);
+/**
+ * Every patch the agent's commits hold, so a secret committed and later removed is still found, with
+ * each commit's raw headers: the author and committer are the agent's to choose and get pushed too.
+ */
+const commitPatches = (repo, baseSha, head) =>
+  git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--format=raw', `${baseSha}..${head}`]);
 
 export const failureComment = (problem, pushed) =>
   `The implementer's run didn't finish: ${problem}. ` +
@@ -143,18 +155,21 @@ export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass afte
 
 /** Decides the plan. Returns { plan, lines }, the lines for the job log. */
 export function decide({ repo, baseSha, agentOutcome, testsOutcome, secretValues }) {
+  let commits = {};
   const fail = (problem, push, extraLines = []) => ({
-    plan: { push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push), outcome: null },
+    plan: { head: commits.head ?? null, push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push), outcome: null },
     lines: [`::error::${problem}.`, ...extraLines],
   });
 
-  const commits = checkCommits(repo, baseSha);
+  commits = checkCommits(repo, baseSha);
   if (commits.problem) {
     const paths = commits.paths ?? [];
+    // The JSON quotes, not the indent, keep a path from starting a workflow command: the runner strips
+    // leading whitespace.
     const shown = findSecrets(paths.join('\n'), secretValues).length === 0 ? paths.map(name => `  ${JSON.stringify(name)}`) : ['  (paths not shown: they looked like they held a secret)'];
     return fail(commits.problem, false, shown);
   }
-  const secrets = findSecrets(commitPatches(repo, baseSha), secretValues);
+  const secrets = findSecrets(commitPatches(repo, baseSha, commits.head), secretValues);
   if (secrets.length > 0) return fail(`its commits looked like they held ${[...new Set(secrets)].join(' and ')}`, false);
 
   const pushable = commits.commits > 0;
@@ -172,6 +187,7 @@ export function decide({ repo, baseSha, agentOutcome, testsOutcome, secretValues
   const testsFailed = done && testsOutcome !== 'success';
   return {
     plan: {
+      head: commits.head,
       push: true,
       pr: { draft: !done || testsFailed, body: outputs.prBody },
       comment: testsFailed ? `${outputs.comment}\n\n${FAILED_TESTS_NOTE}` : outputs.comment,
