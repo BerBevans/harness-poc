@@ -29,12 +29,17 @@ const LARGEST_FILES_SHOWN = 5;
 // git reads a file as binary if its first 8,000 bytes hold a NUL; GitHub gives such a file no patch.
 const BINARY_PROBE = 8000;
 
-function git(repo, args) {
-  const result = spawnSync('git', args, {
+/**
+ * Runs git pinned to the repo, without system or global config and with the risky settings overridden.
+ * Grafts and the commit graph are ignored too: a planted .git/info/grafts can hide commits from a
+ * range. Throws on failure.
+ */
+export function git(repo, args) {
+  const result = spawnSync('git', ['-c', 'core.commitGraph=false', ...args], {
     cwd: repo,
     encoding: 'utf8',
     maxBuffer: 64 * 1024 * 1024,
-    env: { ...plumbingEnvironment(), ...gitEnvironment(), GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo },
+    env: { ...plumbingEnvironment(), ...gitEnvironment(), GIT_DIR: path.join(repo, '.git'), GIT_WORK_TREE: repo, GIT_GRAFT_FILE: '/dev/null/no-grafts' },
   });
   if (result.status !== 0 || result.error) {
     throw new Error(`git ${args[0]} failed: ${(result.stderr ?? '').trim() || result.error?.message || `exit code ${result.status}`}`);
