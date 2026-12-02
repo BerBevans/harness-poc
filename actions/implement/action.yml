@@ -1,0 +1,209 @@
+name: Implementer
+description: >
+  Runs one implementer run on an issue the owner labelled `ready`. Call it from a workflow triggered
+  by issues (labeled), with a concurrency group per issue and permissions of contents read and issues
+  read; don't check the repo out first, because this action does, with full history and no
+  credentials. The workflow prepares factory/issue-<issue> (resuming it and merging main in, or
+  starting it from main) and commits the spec copy; the agent works with no GitHub token and builds
+  only through `factory`; then the workflow checks that `.git` is untouched, runs the tests, checks
+  the agent's commits and outputs, and only then creates the implementer App's token to push, open or
+  update the PR, comment and remove `ready`.
+
+inputs:
+  owner-user-ids:
+    description: Numeric GitHub user IDs who can start a run, comma-separated. Usually just the repo owner.
+    required: true
+  factory-app-slugs:
+    description: Every factory App's slug, comma-separated, such as berbevans-factory-spec.
+    required: true
+  app-client-id:
+    description: The implementer App's Client ID. It needs Contents, Pull requests and Issues read and write on this repo.
+    required: true
+  app-private-key:
+    description: The implementer App's private key.
+    required: true
+  claude-code-oauth-token:
+    description: Token from claude setup-token, so usage stays within the subscription.
+    required: true
+  model:
+    description: The model for the run. Leave empty for Claude Code's default.
+    default: ''
+  max-turns:
+    description: The most turns the run may take. A run that reaches it posts a failure comment and keeps its commits on a draft PR.
+    required: true
+  otel-endpoint:
+    description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
+    default: ''
+  otel-headers:
+    description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - name: Decide whether to start a run
+      id: trigger
+      shell: bash
+      env:
+        OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+        FACTORY_APP_SLUGS: ${{ inputs.factory-app-slugs }}
+        GITHUB_TOKEN: ${{ github.token }}
+      # The implementer reads its spec from the repo, so the trigger's input file is only a by-product.
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/factory-trigger.mjs" implement "$RUNNER_TEMP/implement/trigger-input.md"
+
+    - name: Prepare the branch
+      id: prep
+      if: steps.trigger.outputs.run == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/branch-prep.mjs" "$RUNNER_TEMP/implement/prep-plan.json"
+
+    # The only way the agent builds, tests, formats, scaffolds a migration or counts lines. Its folder
+    # is outside the checkout and first on the agent's PATH.
+    - name: Write the factory command
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_BASE_SHA: ${{ steps.prep.outputs.main-sha }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/factory-launcher.mjs" "$RUNNER_TEMP/factory-bin"
+
+    - name: Pull the SDK image
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_BASE_SHA: ${{ steps.prep.outputs.main-sha }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/pull-sdk-image.mjs"
+
+    - name: Record the checkout's git state
+      id: state
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-integrity.mjs" snapshot
+
+    - name: Run the implementer
+      id: agent
+      if: steps.prep.outputs.prepared == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_MODEL: ${{ inputs.model }}
+        AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+        AGENT_ROLE: implement
+        AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        # IMPLEMENTER_ALLOWED_TOOLS in ci/factory-launcher.mjs; a test keeps the two the same.
+        AGENT_ALLOWED_TOOLS: |
+          Read(./**)
+          Edit(./**)
+          Bash(factory *)
+          Bash(rm *)
+          Bash(git status *)
+          Bash(git diff *)
+          Bash(git log *)
+          Bash(git show *)
+          Bash(git add *)
+          Bash(git rm *)
+          Bash(git commit *)
+          Bash(git checkout * -- *)
+        # FACTORY_IDENTITY in ci/branch-prep.mjs; a test keeps them the same.
+        GIT_AUTHOR_NAME: factory-implementer
+        GIT_AUTHOR_EMAIL: factory-implementer@factory.invalid
+        GIT_COMMITTER_NAME: factory-implementer
+        GIT_COMMITTER_EMAIL: factory-implementer@factory.invalid
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        # The trusted commit: the hooks, the image pin and the product's CLAUDE.md come from main, never
+        # from the resumed branch's own commits.
+        FACTORY_BASE_SHA: ${{ steps.prep.outputs.main-sha }}
+      run: |
+        plugin="$(cd "$GITHUB_ACTION_PATH/../../plugins/factory-harness" && pwd)"
+        AGENT_PROMPT="$(cat "$plugin/prompts/implementer.md")" PLUGIN_DIR="$plugin" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
+          node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    # Fails the run, so nothing is pushed, if .git changed or a build container outlived the agent:
+    # every later step that runs host git would act on what it left.
+    - name: Check what the agent left
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        GIT_STATE_BEFORE: ${{ steps.state.outputs.git-state }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-integrity.mjs" verify
+
+    - name: Run the tests
+      id: tests
+      if: steps.prep.outputs.prepared == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        CI: 'true'
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_BASE_SHA: ${{ steps.prep.outputs.main-sha }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/dotnet.mjs" test
+
+    - name: Check what the test run left
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        GIT_STATE_BEFORE: ${{ steps.state.outputs.git-state }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-integrity.mjs" verify
+
+    # A fresh folder made now, after everything the agent started has finished, holds the plan.
+    - name: Check the run and plan what to post
+      id: plan
+      if: steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        # The commit the agent started from: its commits must sit on top of it.
+        FACTORY_BASE_SHA: ${{ steps.prep.outputs.base-sha }}
+        AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        TESTS_OUTCOME: ${{ steps.tests.outcome }}
+        SECRET_VALUES: |
+          ${{ inputs.claude-code-oauth-token }}
+          ${{ inputs.otel-headers }}
+      run: |
+        folder="$(mktemp -d)"
+        echo "file=$folder/plan.json" >> "$GITHUB_OUTPUT"
+        node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-plan.mjs" "$folder/plan.json"
+
+    # Created only now, after the agent and the test run have finished.
+    - name: Create the implementer App's token
+      id: token
+      if: always() && steps.trigger.outputs.run == 'true'
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-contents: write
+        permission-pull-requests: write
+        permission-issues: write
+
+    # When the preparation stopped the run, its plan and outcome stand in for the plan step's.
+    - name: Post the run
+      if: always() && steps.trigger.outputs.run == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        PLAN_OUTCOME: ${{ steps.prep.outputs.prepared == 'false' && steps.prep.outcome || steps.plan.outcome }}
+        PLAN_FILE: ${{ steps.prep.outputs.prepared == 'false' && 'prep' || steps.plan.outputs.file || 'none' }}
+        GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+      run: |
+        if [ "$PLAN_FILE" = prep ]; then PLAN_FILE="$RUNNER_TEMP/implement/prep-plan.json"; fi
+        node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-post.mjs" "$PLAN_FILE"

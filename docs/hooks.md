@@ -290,3 +290,47 @@ jobs:
 - **Its instructions are `prompts/spec-agent.md`,** sent as the prompt, because the deny list keeps the agent out of the plugin folder. It may write only under `.factory/run/`.
 - **`ci/spec-post.mjs` checks the files before posting:** exactly the expected files, a valid outcome, size limits, and no secret value or credential shape. The secret values are the Claude token and the OTLP headers, each header value with and without its scheme, and a Base64 `user:password` credential decoded, whole and as the password alone. A `complete` outcome estimated above 250 changed lines is refused, because the prompt says such a change must be split. Then it replaces the body with the spec and keeps the original request below it in a collapsed section, carried between rounds by the script. A failed run, a run that reaches its turn cap or a failed check leaves the body alone and posts a failure comment.
 - **The spec App needs Issues read and write.** The action asks its token for issues write only.
+
+## The implementer
+
+The `implement` action runs one implementer run on an issue: the trigger check, branch preparation, the agent, the checks, then the posting, with the implementer App's token created only after the agent and the test run have finished.
+
+```yaml
+name: Implement
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: implement-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: <owner>/harness-poc/actions/implement@v0.15.21
+        with:
+          owner-user-ids: <your numeric user ID>
+          factory-app-slugs: <every factory App's slug, comma-separated>
+          app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          max-turns: 150
+          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+```
+
+- **Only the owner starts a run,** by applying `ready` to an issue the owner opened.
+- **`ci/branch-prep.mjs` prepares the branch.** It resumes `factory/issue-<issue>` and merges main in as a merge commit, or starts the branch from main. It commits the spec copy when it changed and writes `.factory/run/input.md`. A conflict, an issue with no spec or two spec copies stops the run before the agent with a fixed comment. The product must ignore `.factory/run/`.
+- **Two commits matter.** The main commit merged in is the trusted one: the hooks, the SDK image pin, the line count and the product's CLAUDE.md come from it. The commit after preparation is where the agent starts, and its commits must sit on top of it.
+- **The agent builds only through `factory`,** a fixed script that `ci/factory-launcher.mjs` writes outside the checkout, first on the agent's PATH. Its allow rules are `IMPLEMENTER_ALLOWED_TOOLS` in that file, and a test keeps the action's list the same.
+- **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the run before any later step runs host git, so nothing is pushed.
+- **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
+- **The implementer App needs Contents, Pull requests and Issues read and write.** The action asks its token for exactly those.

@@ -50,6 +50,7 @@ test('a first run branches from main, commits the spec copy on top and writes th
   const result = prepare({ repo, issue: issue() });
 
   assert.equal(result.resumed, false);
+  assert.equal(result.mainSha, s.base);
   assert.equal(result.specPath, 'docs/specs/36-members-of-the-house-seeded-from-configuration.md');
   assert.equal(gitIn(repo, 'symbolic-ref', '--short', 'HEAD'), 'factory/issue-36');
   assert.equal(result.baseSha, gitIn(repo, 'rev-parse', 'HEAD'));
