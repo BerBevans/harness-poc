@@ -1,0 +1,220 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { FAILED_TESTS_NOTE, decide } from '../implement-plan.mjs';
+
+const SECRET = 'oauth-token-value-for-the-test';
+const NOTE = '.factory/progress.md';
+
+function repo(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-plan-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); };
+  const commit = message => { git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
+  const outputs = (outcome, { pr = '## Summary\n\nAdds lists.', comment = `${outcome}: lists added.` } = {}) => {
+    write('.factory/run/outcome.json', JSON.stringify({ outcome }));
+    write('.factory/run/pr.md', pr);
+    write('.factory/run/comment.md', comment);
+  };
+  git('init', '-q');
+  write('src/A.cs', 'class A {}\n');
+  // As in the product: the run outputs are ignored, so committing them takes a deliberate add -f.
+  write('.gitignore', '.factory/run/\n');
+  const base = commit('base');
+  const plan = (options = {}) => decide({ repo: dir, baseSha: base, agentOutcome: 'success', testsOutcome: 'success', secretValues: [SECRET], ...options });
+  return { dir, git, write, commit, outputs, base, plan };
+}
+
+const failedWith = (result, pattern) => assert.match(result.plan.comment, pattern);
+
+test('a done run with green tests pushes and marks the PR ready, with the agent\'s description and comment', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done');
+  assert.deepEqual(r.plan().plan, {
+    push: true, pr: { draft: false, body: '## Summary\n\nAdds lists.' }, comment: 'done: lists added.', outcome: 'done',
+  });
+});
+
+test('a done run whose workflow test run failed becomes a draft, and the comment says why', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done');
+  const { plan } = r.plan({ testsOutcome: 'failure' });
+  assert.equal(plan.pr.draft, true);
+  assert.ok(plan.comment.endsWith(FAILED_TESTS_NOTE));
+});
+
+for (const outcome of ['blocked', 'too-big']) {
+  test(`a ${outcome} run with its progress note committed pushes a draft with the agent's comment`, t => {
+    const r = repo(t);
+    r.write(NOTE, 'Status: blocked: awaiting answer\n');
+    r.commit('progress');
+    r.outputs(outcome);
+    const { plan } = r.plan();
+    assert.deepEqual([plan.push, plan.pr.draft, plan.comment, plan.outcome], [true, true, `${outcome}: lists added.`, outcome]);
+  });
+}
+
+test('a progress note that doesn\'t match the outcome is a failure, pushed as a draft keeping the description', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('blocked');
+  let result = r.plan();
+  assert.deepEqual([result.plan.push, result.plan.pr, result.plan.outcome], [true, { draft: true, body: null }, null]);
+  failedWith(result, /ended blocked without committing the progress note.*on the draft PR/);
+
+  r.write(NOTE, 'Status: paused: work in progress\n');
+  r.commit('progress');
+  r.outputs('done');
+  result = r.plan();
+  failedWith(result, /ended done but left the progress note committed/);
+});
+
+test('a failed agent run pushes its commits as a draft, and with no commits pushes nothing', t => {
+  const r = repo(t);
+  let { plan } = r.plan({ agentOutcome: 'failure' });
+  assert.deepEqual([plan.push, plan.pr], [false, null]);
+  assert.match(plan.comment, /failed or reached its turn cap\. Nothing was pushed/);
+
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  ({ plan } = r.plan({ agentOutcome: 'failure' }));
+  assert.deepEqual([plan.push, plan.pr], [true, { draft: true, body: null }]);
+});
+
+test('rewritten history and merge commits push nothing', t => {
+  const r = repo(t);
+  r.git('checkout', '-q', '--orphan', 'other');
+  r.write('src/C.cs', 'class C {}\n');
+  r.commit('unrelated');
+  r.outputs('done');
+  failedWith(r.plan(), /don't sit on top of the commit it started from\. Nothing was pushed/);
+
+  r.git('checkout', '-q', '-f', r.base);
+  r.git('merge', '-q', '--allow-unrelated-histories', '--no-edit', 'other');
+  const result = r.plan();
+  assert.equal(result.plan.push, false);
+  failedWith(result, /made 1 merge commit\b/);
+});
+
+test('changing, adding or deleting a guardrail file pushes nothing, and the paths go to the log only', t => {
+  const r = repo(t);
+  r.write('global.json', '{}\n');
+  const base = r.commit('base with a guardrail');
+  r.git('rm', '-q', 'global.json');
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('delete it');
+  r.outputs('done');
+  const result = r.plan({ baseSha: base });
+  assert.equal(result.plan.push, false);
+  failedWith(result, /changed 1 guardrail file\./);
+  assert.ok(result.lines.includes('  "global.json"'));
+  assert.doesNotMatch(result.plan.comment, /global\.json/);
+
+  const named = repo(t);
+  named.write(`src/${SECRET}/global.json`, '{}\n');
+  named.commit('guardrail under a secret name');
+  named.outputs('done');
+  assert.doesNotMatch(JSON.stringify(named.plan()), new RegExp(SECRET));
+});
+
+test('a committed symlink, or a factory file other than the progress note, pushes nothing', t => {
+  let r = repo(t);
+  fs.symlinkSync('/etc/passwd', path.join(r.dir, 'src/link'));
+  r.commit('link');
+  r.outputs('done');
+  failedWith(r.plan(), /committed 1 symlink or submodule/);
+
+  r = repo(t);
+  r.write('.factory/run/input.md', 'input\n');
+  r.write(NOTE, 'Status: paused: work in progress\n');
+  r.git('add', '-f', '.factory/run/input.md');
+  r.commit('run files');
+  r.outputs('blocked');
+  failedWith(r.plan(), /committed 1 factory file other than the progress note/);
+});
+
+test('a secret value in any commit pushes nothing, even if a later commit removed it', t => {
+  const r = repo(t);
+  r.write('src/B.cs', `// ${SECRET}\n`);
+  r.commit('add B');
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('tidy B');
+  r.outputs('done');
+  const result = r.plan();
+  assert.equal(result.plan.push, false);
+  failedWith(result, /commits looked like they held a secret value/);
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test('a secret in the PR description or comment posts only the failure comment, never the text', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done', { comment: `done: the token is ${SECRET}` });
+  const result = r.plan();
+  assert.deepEqual(result.plan.pr, { draft: true, body: null });
+  failedWith(result, /description or comment looked like it held a secret value/);
+  assert.doesNotMatch(JSON.stringify(result), new RegExp(SECRET));
+});
+
+test('the agent\'s files are refused when symlinked, missing, extra or malformed', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  const problem = () => r.plan().plan.comment;
+
+  r.outputs('done');
+  fs.rmSync(path.join(r.dir, '.factory/run/comment.md'));
+  fs.symlinkSync(path.join(r.dir, 'src/B.cs'), path.join(r.dir, '.factory/run/comment.md'));
+  assert.match(problem(), /comment\.md isn't a plain file/);
+
+  fs.renameSync(path.join(r.dir, '.factory/run'), path.join(r.dir, 'elsewhere'));
+  fs.symlinkSync(path.join(r.dir, 'elsewhere'), path.join(r.dir, '.factory/run'));
+  assert.match(problem(), /\.factory\/run isn't a folder/);
+  fs.rmSync(path.join(r.dir, '.factory/run'));
+
+  r.outputs('done');
+  r.write('.factory/run/notes.md', 'x\n');
+  assert.match(problem(), /wrote 1 file in \.factory\/run it shouldn't have/);
+  fs.rmSync(path.join(r.dir, '.factory/run/notes.md'));
+
+  r.write('.factory/run/outcome.json', '{ "outcome": "finished" }');
+  assert.match(problem(), /outcome isn't one of done, blocked, too-big/);
+  r.outputs('done', { pr: '   ' });
+  assert.match(problem(), /PR description is empty/);
+  fs.rmSync(path.join(r.dir, '.factory/run/pr.md'));
+  assert.match(problem(), /didn't write pr\.md/);
+});
+
+test('the script writes the plan with the issue number, and fails closed without a full base SHA', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done');
+  const script = fileURLToPath(new URL('../implement-plan.mjs', import.meta.url));
+  const planFile = path.join(r.dir, '..', `${path.basename(r.dir)}.plan.json`);
+  t.after(() => fs.rmSync(planFile, { force: true }));
+  const run = base => spawnSync(process.execPath, [script, planFile], {
+    encoding: 'utf8',
+    env: { PATH: process.env.PATH, FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base, FACTORY_ISSUE: '35', AGENT_OUTCOME: 'success', TESTS_OUTCOME: 'success', SECRET_VALUES: SECRET },
+  });
+  const ok = run(r.base);
+  assert.equal(ok.status, 0, ok.stdout);
+  const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
+  assert.deepEqual([plan.issue, plan.push, plan.pr.draft], [35, true, false]);
+  assert.equal(run('HEAD').status, 1);
+});

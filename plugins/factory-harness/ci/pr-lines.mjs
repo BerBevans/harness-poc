@@ -29,7 +29,8 @@ const LARGEST_FILES_SHOWN = 5;
 // git reads a file as binary if its first 8,000 bytes hold a NUL; GitHub gives such a file no patch.
 const BINARY_PROBE = 8000;
 
-function git(repo, args) {
+/** Runs git pinned to the repo, without system or global config and with the risky settings overridden. Throws on failure. */
+export function git(repo, args) {
   const result = spawnSync('git', args, {
     cwd: repo,
     encoding: 'utf8',
