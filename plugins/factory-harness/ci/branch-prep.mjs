@@ -18,7 +18,10 @@
 // Usage: node branch-prep.mjs <plan file>
 // Environment: FACTORY_REPO (absolute; a full-history checkout with no credentials), FACTORY_ISSUE,
 // GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (issues read), GITHUB_OUTPUT.
-// Writes prepared=true and base-sha=<commit> to GITHUB_OUTPUT, or prepared=false.
+// Writes prepared=true, base-sha=<the commit the agent starts from> and main-sha=<the main commit merged
+// in> to GITHUB_OUTPUT, or prepared=false. The agent's commits must sit on top of base-sha. main-sha is
+// the trusted commit: the hooks, the build image pin, the line count and the product's CLAUDE.md come
+// from it, since a resumed branch's own commits are the agent's.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -114,7 +117,7 @@ function specCopyFor(repo, issue, title) {
 
 /**
  * Checks out the branch, merges main into a resumed one, commits the spec copy if it changed, and
- * writes the input. Returns { baseSha, resumed, specPath, lines }, or { problem } to stop the run.
+ * writes the input. Returns { baseSha, mainSha, resumed, specPath, lines }, or { problem } to stop the run.
  */
 export function prepare({ repo, issue: { number, title, body } }) {
   if (fs.existsSync(path.join(repo, '.git', 'shallow'))) {
@@ -179,7 +182,7 @@ export function prepare({ repo, issue: { number, title, body } }) {
   if (dependsOn === null) lines.push(`::warning::The original request has no "Depends on" line; ${INPUT_FILE} says so.`);
 
   const baseSha = git(repo, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
-  return { baseSha, resumed, specPath, lines };
+  return { baseSha, mainSha: main, resumed, specPath, lines };
 }
 
 /** The plan for implement-post.mjs when preparation stops the run: nothing pushed, a fixed comment. */
@@ -197,10 +200,11 @@ await runIfMain(import.meta.url, async env => {
 
   const result = prepare({ repo: env.FACTORY_REPO, issue });
   if (result.problem) {
+    fs.mkdirSync(path.dirname(planFile), { recursive: true });
     fs.writeFileSync(planFile, `${JSON.stringify(stoppedPlan(number, result.problem), null, 2)}\n`, { flag: 'wx' });
     fs.appendFileSync(env.GITHUB_OUTPUT, 'prepared=false\n');
     return { passed: true, lines: [`::error::Stopped before the agent: ${result.problem}.`] };
   }
-  fs.appendFileSync(env.GITHUB_OUTPUT, `prepared=true\nbase-sha=${result.baseSha}\n`);
+  fs.appendFileSync(env.GITHUB_OUTPUT, `prepared=true\nbase-sha=${result.baseSha}\nmain-sha=${result.mainSha}\n`);
   return { passed: true, lines: result.lines };
 });

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAILED_TESTS_NOTE, decide } from '../implement-plan.mjs';
+import { FAILED_TESTS_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
 
 const SECRET = 'oauth-token-value-for-the-test';
 const NOTE = '.factory/progress.md';
@@ -54,6 +54,53 @@ test('a done run whose workflow test run failed becomes a draft, and the comment
   const { plan } = r.plan({ testsOutcome: 'failure' });
   assert.equal(plan.pr.draft, true);
   assert.ok(plan.comment.endsWith(FAILED_TESTS_NOTE));
+});
+
+test('a done run that left uncommitted changes becomes a draft, since the test run saw files the push won\'t carry', t => {
+  for (const leave of [r => r.write('src/A.cs', 'class A { int Fixed; }\n'), r => r.write('src/C.cs', 'class C {}\n')]) {
+    const r = repo(t);
+    r.write('src/B.cs', 'class B {}\n');
+    r.commit('add B');
+    r.outputs('done');
+    leave(r);
+    const { plan } = r.plan();
+    assert.equal(plan.pr.draft, true);
+    assert.ok(plan.comment.endsWith(UNCOMMITTED_NOTE));
+  }
+  // The run outputs are never committed, so they don't count, even where nothing ignores them.
+  const r = repo(t);
+  r.write('.gitignore', '');
+  r.commit('stop ignoring the run outputs');
+  r.outputs('done');
+  assert.equal(r.plan().plan.pr.draft, false);
+});
+
+test('the uncommitted check never goes into a staged nested repo, whose clean filter would run on the host', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.outputs('done');
+  const sub = path.join(r.dir, 'sub');
+  const marker = path.join(path.dirname(r.dir), `${path.basename(r.dir)}-filter-ran`);
+  t.after(() => fs.rmSync(marker, { force: true }));
+  fs.mkdirSync(sub);
+  const nested = (...args) => assert.equal(spawnSync('git', ['-C', sub, '-c', 'user.name=t', '-c', 'user.email=t@t', ...args]).status, 0);
+  nested('init', '-q');
+  fs.writeFileSync(path.join(sub, 'f.txt'), 'f\n');
+  fs.writeFileSync(path.join(sub, '.gitattributes'), 'f.txt filter=mark\n');
+  nested('add', 'f.txt', '.gitattributes');
+  nested('commit', '-q', '-m', 'nested');
+  fs.appendFileSync(path.join(sub, '.git', 'config'), `[filter "mark"]\n\tclean = touch ${marker}; cat\n`);
+  // Same size, newer time: git can only tell whether it changed by cleaning it again.
+  fs.writeFileSync(path.join(sub, 'f.txt'), 'g\n');
+  const later = new Date(Date.now() + 5000);
+  fs.utimesSync(path.join(sub, 'f.txt'), later, later);
+  r.git('add', 'sub');
+  fs.rmSync(marker, { force: true });
+
+  const { plan } = r.plan();
+  assert.equal(fs.existsSync(marker), false, 'the nested repo\'s clean filter ran');
+  assert.equal(plan.pr.draft, true, 'the staged gitlink still counts as uncommitted');
 });
 
 for (const outcome of ['blocked', 'too-big']) {

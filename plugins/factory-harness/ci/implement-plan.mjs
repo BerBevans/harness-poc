@@ -152,6 +152,24 @@ export const failureComment = (problem, pushed) =>
   (pushed ? 'Its commits are on the draft PR. ' : 'Nothing was pushed. ') +
   'Re-apply `ready` to run it again, or check the workflow run.';
 
+export const UNCOMMITTED_NOTE = 'The agent left uncommitted changes, so the workflow\'s test run didn\'t test what was pushed, and the PR is a draft.';
+
+// Files the test run saw but the push won't carry: changes outside the run outputs that weren't committed.
+// --ignore-submodules=dirty still shows a staged or changed gitlink, but never makes git go into a
+// nested repo, where its own config (a clean filter) would run on the host; `none` would.
+function uncommitted(repo) {
+  const fields = git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']).split('\0');
+  const paths = [];
+  for (let i = 0; i < fields.length; i++) {
+    if (fields[i].length < 4) continue;
+    paths.push(fields[i].slice(3));
+    // A rename or copy is followed by the path it came from, a field of its own. (A rename into the
+    // run outputs never gets here: readOutputs refuses any file there it doesn't expect.)
+    if (/^[RC]/.test(fields[i])) paths.push(fields[++i] ?? '');
+  }
+  return paths.some(file => !normalisePath(file).startsWith('.factory/run/'));
+}
+
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 
 /** Decides the plan. Returns { plan, lines }, the lines for the job log. */
@@ -185,13 +203,14 @@ export function decide({ repo, baseSha, agentOutcome, testsOutcome, secretValues
   if (!done && !commits.progressNote) return fail(`it ended ${outputs.outcome} without committing the progress note`, pushable);
   if (!pushable) return fail(`it ended ${outputs.outcome} with no commits`, false);
 
-  const testsFailed = done && testsOutcome !== 'success';
+  const dirty = done && uncommitted(repo);
+  const testsFailed = done && (testsOutcome !== 'success' || dirty);
   return {
     plan: {
       head: commits.head,
       push: true,
       pr: { draft: !done || testsFailed, body: outputs.prBody },
-      comment: testsFailed ? `${outputs.comment}\n\n${FAILED_TESTS_NOTE}` : outputs.comment,
+      comment: testsFailed ? `${outputs.comment}\n\n${dirty ? UNCOMMITTED_NOTE : FAILED_TESTS_NOTE}` : outputs.comment,
       outcome: outputs.outcome,
     },
     lines: [`Planned: ${outputs.outcome}, ${plural(commits.commits, 'commit')}${testsFailed ? ', tests failed, so a draft' : ''}.`],
