@@ -322,7 +322,6 @@ jobs:
           app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          max-turns: 150
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
 ```
@@ -331,6 +330,7 @@ jobs:
 - **`ci/branch-prep.mjs` prepares the branch.** It resumes `factory/issue-<issue>` and merges main in as a merge commit, or starts the branch from main. It commits the spec copy when it changed and writes `.factory/run/input.md`. A conflict, an issue with no spec or two spec copies stops the run before the agent with a fixed comment. The product must ignore `.factory/run/`.
 - **Two commits matter.** The main commit merged in is the trusted one: the hooks, the SDK image pin, the line count and the product's CLAUDE.md come from it. The commit after preparation is where the agent starts, and its commits must sit on top of it.
 - **The agent builds only through `factory`,** a fixed script that `ci/factory-launcher.mjs` writes outside the checkout, first on the agent's PATH. Its allow rules are `IMPLEMENTER_ALLOWED_TOOLS` in that file, and a test keeps the action's list the same.
-- **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the run before any later step runs host git, so nothing is pushed.
+- **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the run before any later step runs host git. The App token isn't created either, because a changed hook may already have run on the host. Such a run ends loudly in Actions with `ready` left on, and posts nothing.
+- **The model and turn cap default to Sonnet and 60,** as the design says. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
 - **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
 - **The implementer App needs Contents, Pull requests and Issues read and write.** The action asks its token for exactly those.

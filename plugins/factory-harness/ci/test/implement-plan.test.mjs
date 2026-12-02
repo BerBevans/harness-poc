@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAILED_TESTS_NOTE, decide } from '../implement-plan.mjs';
+import { FAILED_TESTS_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
 
 const SECRET = 'oauth-token-value-for-the-test';
 const NOTE = '.factory/progress.md';
@@ -54,6 +54,25 @@ test('a done run whose workflow test run failed becomes a draft, and the comment
   const { plan } = r.plan({ testsOutcome: 'failure' });
   assert.equal(plan.pr.draft, true);
   assert.ok(plan.comment.endsWith(FAILED_TESTS_NOTE));
+});
+
+test('a done run that left uncommitted changes becomes a draft, since the test run saw files the push won\'t carry', t => {
+  for (const leave of [r => r.write('src/A.cs', 'class A { int Fixed; }\n'), r => r.write('src/C.cs', 'class C {}\n')]) {
+    const r = repo(t);
+    r.write('src/B.cs', 'class B {}\n');
+    r.commit('add B');
+    r.outputs('done');
+    leave(r);
+    const { plan } = r.plan();
+    assert.equal(plan.pr.draft, true);
+    assert.ok(plan.comment.endsWith(UNCOMMITTED_NOTE));
+  }
+  // The run outputs are never committed, so they don't count, even where nothing ignores them.
+  const r = repo(t);
+  r.write('.gitignore', '');
+  r.commit('stop ignoring the run outputs');
+  r.outputs('done');
+  assert.equal(r.plan().plan.pr.draft, false);
 });
 
 for (const outcome of ['blocked', 'too-big']) {

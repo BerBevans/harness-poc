@@ -58,15 +58,33 @@ test('the checks between the agent and the plan stop the run, and posting runs w
     assert.doesNotMatch(step(name), /continue-on-error/, `${name} must fail the run`);
   }
   for (const name of ['Run the implementer', 'Run the tests']) assert.match(step(name), /continue-on-error: true/, name);
-  for (const name of ['Create the implementer App\'s token', 'Post the run']) {
-    assert.match(step(name), /if: always\(\) && steps\.trigger\.outputs\.run == 'true'/, name);
+  // Implicit success(): a failed check skips every step that runs host git on the checkout.
+  for (const name of ['Run the tests', 'Check the run and plan what to post']) {
+    assert.equal(step(name).match(/^      if: (.+)$/m)?.[1], 'steps.prep.outputs.prepared == \'true\'', name);
   }
+  // The checks run even after a cancel, whenever the snapshot was taken.
+  for (const name of ['Check what the agent left', 'Check what the test run left']) {
+    assert.equal(step(name).match(/^      if: (.+)$/m)?.[1], 'always() && steps.state.outcome == \'success\'', name);
+  }
+  // The token only when the agent never ran, or both checks passed; posting only with the token.
+  assert.equal(step('Create the implementer App\'s token').match(/^      if: (.+)$/m)?.[1],
+    'always() && steps.trigger.outputs.run == \'true\' && (steps.state.outcome != \'success\' || ' +
+    '(steps.verify-agent.outcome == \'success\' && steps.verify-tests.outcome == \'success\'))');
+  assert.match(step('Check what the agent left'), /^      id: verify-agent$/m);
+  assert.match(step('Check what the test run left'), /^      id: verify-tests$/m);
+  assert.match(step('Record the checkout\'s git state'), /^      id: state$/m);
+  assert.equal(step('Post the run').match(/^      if: (.+)$/m)?.[1], 'always() && steps.token.outcome == \'success\'');
   const post = step('Post the run');
   // A stopped preparation's plan is the only one that skips the plan step; without this, a skipped
   // plan step's outcome would hide the conflict or no-spec comment behind the generic one.
   assert.equal(envValue(post, 'PLAN_OUTCOME'), '${{ steps.prep.outputs.prepared == \'false\' && steps.prep.outcome || steps.plan.outcome }}');
   assert.match(step('Prepare the branch'), /branch-prep\.mjs" "\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
   assert.match(post, /PLAN_FILE="\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
+});
+
+test('the model and turn cap default to the design\'s Sonnet and 60', () => {
+  assert.match(ACTION, /  model:\n    description: .+\n    default: sonnet\n/);
+  assert.match(ACTION, /  max-turns:\n    description: .+\n    default: '60'\n/);
 });
 
 test('every script the action runs exists', () => {

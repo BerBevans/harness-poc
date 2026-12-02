@@ -50,7 +50,8 @@ function describe(gitDir, relative, lines) {
 
 /** The hash of every watched part of the repo's `.git`. */
 export function gitStateHash(repo) {
-  const lines = [];
+  // .git itself first: a symlinked .git would otherwise be hashed through the link.
+  const lines = [`.git ${fs.lstatSync(path.join(repo, '.git')).isSymbolicLink() ? 'link' : 'folder'}`];
   for (const relative of WATCHED) describe(path.join(repo, '.git'), relative, lines);
   return createHash('sha256').update(lines.join('\n')).digest('hex');
 }

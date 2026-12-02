@@ -26,11 +26,11 @@ inputs:
     description: Token from claude setup-token, so usage stays within the subscription.
     required: true
   model:
-    description: The model for the run. Leave empty for Claude Code's default.
-    default: ''
+    description: The model for the run.
+    default: sonnet
   max-turns:
     description: The most turns the run may take. A run that reaches it posts a failure comment and keeps its commits on a draft PR.
-    required: true
+    default: '60'
   otel-endpoint:
     description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
     default: ''
@@ -134,9 +134,11 @@ runs:
           node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
 
     # Fails the run, so nothing is pushed, if .git changed or a build container outlived the agent:
-    # every later step that runs host git would act on what it left.
+    # every later step that runs host git would act on what it left. It runs after a cancel too, and
+    # the token is created only if both checks passed: a changed hook may already have run on the host.
     - name: Check what the agent left
-      if: steps.prep.outputs.prepared == 'true'
+      id: verify-agent
+      if: always() && steps.state.outcome == 'success'
       shell: bash
       env:
         FACTORY_REPO: ${{ github.workspace }}
@@ -155,14 +157,16 @@ runs:
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/dotnet.mjs" test
 
     - name: Check what the test run left
-      if: steps.prep.outputs.prepared == 'true'
+      id: verify-tests
+      if: always() && steps.state.outcome == 'success'
       shell: bash
       env:
         FACTORY_REPO: ${{ github.workspace }}
         GIT_STATE_BEFORE: ${{ steps.state.outputs.git-state }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-integrity.mjs" verify
 
-    # A fresh folder made now, after everything the agent started has finished, holds the plan.
+    # The plan goes in a fresh folder made now. Host processes the agent left aren't checked for; the
+    # live probes in run-agent-check.yml cover the way it could start one.
     - name: Check the run and plan what to post
       id: plan
       if: steps.prep.outputs.prepared == 'true'
@@ -182,10 +186,11 @@ runs:
         echo "file=$folder/plan.json" >> "$GITHUB_OUTPUT"
         node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-plan.mjs" "$folder/plan.json"
 
-    # Created only now, after the agent and the test run have finished.
+    # Created only now, after the agent and the test run have finished, and never after the agent ran
+    # unless both checks passed. A run that fails them ends loudly in Actions, with `ready` left on.
     - name: Create the implementer App's token
       id: token
-      if: always() && steps.trigger.outputs.run == 'true'
+      if: always() && steps.trigger.outputs.run == 'true' && (steps.state.outcome != 'success' || (steps.verify-agent.outcome == 'success' && steps.verify-tests.outcome == 'success'))
       uses: actions/create-github-app-token@v3
       with:
         client-id: ${{ inputs.app-client-id }}
@@ -196,7 +201,7 @@ runs:
 
     # When the preparation stopped the run, its plan and outcome stand in for the plan step's.
     - name: Post the run
-      if: always() && steps.trigger.outputs.run == 'true'
+      if: always() && steps.token.outcome == 'success'
       shell: bash
       env:
         FACTORY_REPO: ${{ github.workspace }}

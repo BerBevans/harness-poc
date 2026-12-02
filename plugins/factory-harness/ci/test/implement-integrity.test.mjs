@@ -50,6 +50,35 @@ test('pointing a symlinked hooks folder somewhere else changes the hash', t => {
   assert.notEqual(gitStateHash(dir), before);
 });
 
+test('a .git replaced by a symlink to an identical copy changes the hash', t => {
+  const dir = repo(t);
+  const before = gitStateHash(dir);
+  fs.renameSync(path.join(dir, '.git'), path.join(dir, 'real-git'));
+  fs.symlinkSync(path.join(dir, 'real-git'), path.join(dir, '.git'));
+  assert.notEqual(gitStateHash(dir), before);
+});
+
+// In CI a missing Docker must fail this test, never skip it, as for the isolation test.
+const BUSYBOX = 'busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec';
+
+test('a real running build container is found by name', t => {
+  const available = spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0;
+  if (!available && process.env.CI) assert.fail('Docker is required in CI: the container check must be proved.');
+  if (!available) return t.skip('Docker isn\'t running.');
+  const dir = repo(t);
+  const before = gitStateHash(dir);
+  const name = `factory-dotnet-integrity-test-${process.pid}`;
+  const started = spawnSync('docker', ['run', '--detach', '--rm', '--name', name, BUSYBOX, 'sleep', '60'], { encoding: 'utf8' });
+  assert.equal(started.status, 0, started.stderr);
+  t.after(() => spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' }));
+  assert.deepEqual(verify({ repo: dir, before }), ['1 build container(s) were still running']);
+  spawnSync('docker', ['rm', '--force', name], { stdio: 'ignore' });
+  const other = spawnSync('docker', ['run', '--detach', '--rm', '--name', `not-factory-dotnet-${process.pid}`, BUSYBOX, 'sleep', '60'], { encoding: 'utf8' });
+  assert.equal(other.status, 0, other.stderr);
+  t.after(() => spawnSync('docker', ['rm', '--force', `not-factory-dotnet-${process.pid}`], { stdio: 'ignore' }));
+  assert.deepEqual(verify({ repo: dir, before }), [], 'a name that only contains the prefix doesn\'t count');
+});
+
 test('commits, the index and refs don\'t count as changes', t => {
   const dir = repo(t);
   const before = gitStateHash(dir);
