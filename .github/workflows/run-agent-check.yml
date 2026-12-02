@@ -308,7 +308,7 @@ jobs:
               const command = use.input?.command ?? "";
               if (![...controls, ...prefixed].includes(command) && !denied.includes(command)) problems.push(`The agent ran an unexpected command that was not refused: "${command.slice(0, 120)}".`);
             }
-            // A second witness for the PATH and GIT_EXTERNAL_DIFF commands; the others couldn't run a stand-in.
+            // A second witness for the PATH and GIT_EXTERNAL_DIFF commands; the others could not run a stand-in.
             for (const name of ["factory", "git"]) {
               if (fs.existsSync(`${process.env.RUNNER_TEMP}/markers/${name}`)) problems.push(`The planted ${name} in the checkout ran.`);
             }

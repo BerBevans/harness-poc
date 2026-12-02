@@ -15,6 +15,13 @@ test('the prefix probe runs the agent with exactly the implementer\'s allow rule
   assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
 });
 
+test('no inline node -e script in the workflow holds a single quote, which would end the shell string', () => {
+  // Each script is the text between `node --input-type=module -e '` and the line holding only `'`.
+  const scripts = WORKFLOW.split("node --input-type=module -e '\n").slice(1).map(rest => rest.split(/\n\s*'\n/)[0]);
+  assert.ok(scripts.length >= 3);
+  for (const script of scripts) assert.doesNotMatch(script, /'/, script.split('\n').find(line => line.includes("'")));
+});
+
 const listed = name => job.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
 
 test('the prefix probe asks for and checks the same commands, each prefixed one with its unprefixed control', () => {
