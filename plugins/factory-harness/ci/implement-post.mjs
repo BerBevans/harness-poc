@@ -12,7 +12,7 @@
 // removed whatever happens.
 //
 // Usage: node implement-post.mjs <plan file>
-// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, GITHUB_API_URL, GITHUB_GRAPHQL_URL,
+// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, PLAN_OUTCOME (the plan step's outcome), GITHUB_API_URL, GITHUB_GRAPHQL_URL,
 // GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the implementer App's: contents, pull requests
 // and issues write).
 
@@ -77,7 +77,10 @@ export function pushBranch({ repo, head, branch, url, token, run = spawnSync }) 
     };
     const git = args => {
       const result = run('git', args, { encoding: 'utf8', env, cwd: temp });
-      if (result.status !== 0 || result.error) throw new Error(`git ${args[0]} failed (exit code ${result.status}).`);
+      // stderr can't hold the token: it travels in a header, and no trace setting is passed.
+      if (result.status !== 0 || result.error) {
+        throw new Error(`git ${args[0]} failed (exit code ${result.status}): ${(result.stderr ?? '').trim().slice(0, 500) || result.error?.message}`);
+      }
     };
     git(['init', '--quiet', '--bare']);
     fs.writeFileSync(path.join(temp, 'objects', 'info', 'alternates'), `${path.join(repo, '.git', 'objects')}\n`);
@@ -132,40 +135,67 @@ export async function upsertPull(client, { issue, branch, pr }) {
   return `Updated PR #${existing.number}${existing.draft !== pr.draft ? `, now ${pr.draft ? 'a draft' : 'ready for review'}` : ''}.`;
 }
 
-/** Carries out the plan. Resolves to { passed, lines }. */
+/** Turns the open PR, if any and ready, into a draft: a run that pushed nothing still says the work isn't ready. */
+export async function draftOpenPull(client, branch) {
+  const [existing] = await client.openPulls(branch);
+  if (!existing || existing.draft) return null;
+  await client.setDraft(existing.node_id, true);
+  return `PR #${existing.number} is now a draft.`;
+}
+
+async function post({ planFile, env, client, issue, push }) {
+  if (!env.FACTORY_REPO || !path.isAbsolute(env.FACTORY_REPO)) throw new Error('FACTORY_REPO must be the absolute path of the checkout.');
+  const branch = branchName(issue);
+  let plan;
+  try {
+    // Only a plan the plan step wrote in this run counts: if it threw, a file at the path isn't its.
+    if (env.PLAN_OUTCOME !== 'success') throw new Error('The plan step didn\'t succeed.');
+    plan = readPlan(planFile, issue);
+  } catch {
+    await client.comment(issue, failureComment('the step that checks its work failed, so there was nothing safe to post', false));
+    const drafted = await draftOpenPull(client, branch);
+    return { passed: false, lines: ['::error::No valid plan, so only a failure comment was posted.', ...(drafted ? [drafted] : [])] };
+  }
+  const lines = [];
+  try {
+    if (plan.push) {
+      push({ repo: env.FACTORY_REPO, head: plan.head, branch, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`, token: env.GITHUB_TOKEN });
+      lines.push(`Pushed ${plan.head} to ${branch}.`);
+    }
+    const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : await draftOpenPull(client, branch);
+    if (updated) lines.push(updated);
+  } catch (error) {
+    await client.comment(issue, POSTING_FAILED);
+    throw error;
+  }
+  await client.comment(issue, plan.comment);
+  lines.push('Commented on the issue.');
+  return { passed: plan.outcome !== null, lines };
+}
+
+/** Carries out the plan, then removes `ready` whatever happened. Resolves to { passed, lines }. */
 export async function run({ planFile, env, fetchImpl = fetch, push = pushBranch }) {
   if (!/^\d+$/.test(env.FACTORY_ISSUE ?? '')) throw new Error(`FACTORY_ISSUE must be an issue number, not "${env.FACTORY_ISSUE}".`);
-  if (!env.FACTORY_REPO || !path.isAbsolute(env.FACTORY_REPO)) throw new Error('FACTORY_REPO must be the absolute path of the checkout.');
   const issue = Number(env.FACTORY_ISSUE);
   const client = githubClient({
     apiUrl: env.GITHUB_API_URL, graphqlUrl: env.GITHUB_GRAPHQL_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl,
   });
-  const lines = [];
+  let result;
+  let failure;
   try {
-    let plan;
-    try {
-      plan = readPlan(planFile, issue);
-    } catch {
-      await client.comment(issue, failureComment('the step that checks its work failed, so there was nothing safe to post', false));
-      return { passed: false, lines: ['::error::No valid plan, so only a failure comment was posted.'] };
-    }
-    const branch = branchName(issue);
-    try {
-      if (plan.push) {
-        push({ repo: env.FACTORY_REPO, head: plan.head, branch, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`, token: env.GITHUB_TOKEN });
-        lines.push(`Pushed ${plan.head} to ${branch}.`);
-      }
-      if (plan.pr) lines.push(await upsertPull(client, { issue, branch, pr: plan.pr }));
-    } catch (error) {
-      await client.comment(issue, POSTING_FAILED);
-      throw error;
-    }
-    await client.comment(issue, plan.comment);
-    lines.push('Commented on the issue.');
-    return { passed: plan.outcome !== null, lines };
-  } finally {
-    await client.removeReady(issue);
+    result = await post({ planFile, env, client, issue, push });
+  } catch (error) {
+    failure = error;
   }
+  try {
+    await client.removeReady(issue);
+  } catch (error) {
+    // Keep the first error: it says what went wrong with the run.
+    if (!failure) throw error;
+    failure = new Error(`${failure.message} Removing the ${READY_LABEL} label failed too: ${error.message}`);
+  }
+  if (failure) throw failure;
+  return result;
 }
 
 await runIfMain(import.meta.url, env => {

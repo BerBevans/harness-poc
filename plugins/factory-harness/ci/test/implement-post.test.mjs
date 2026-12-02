@@ -50,10 +50,11 @@ function fakeGitHub({ openPulls = [], status = {} } = {}) {
 const env = {
   FACTORY_ISSUE: '35', FACTORY_REPO: '/work/product', GITHUB_API_URL: API, GITHUB_GRAPHQL_URL: `${API}/graphql`,
   GITHUB_SERVER_URL: 'https://github.example.test', GITHUB_REPOSITORY: 'owner/product', GITHUB_TOKEN: 'app-token',
+  PLAN_OUTCOME: 'success',
 };
 
-const posting = async (t, thePlan, github, push = () => {}) =>
-  run({ planFile: planFile(t, thePlan), env, fetchImpl: github.fetchImpl, push });
+const posting = async (t, thePlan, github, push = () => {}, envOverrides = {}) =>
+  run({ planFile: planFile(t, thePlan), env: { ...env, ...envOverrides }, fetchImpl: github.fetchImpl, push });
 
 test('a done run with no PR yet pushes, opens a ready PR titled as the issue, comments and removes ready', async t => {
   const github = fakeGitHub();
@@ -93,6 +94,9 @@ test('a failed run turns a ready PR back into a draft and keeps its description'
 test('a failed run opening its first PR uses the fixed description', async t => {
   const github = fakeGitHub();
   await posting(t, plan({ pr: { draft: true, body: null }, outcome: null }), github);
+  assert.deepEqual(github.requests, [
+    `GET ${PULLS}`, `GET ${REPO}`, `GET ${REPO}/issues/35`, `POST ${REPO}/pulls`, `POST ${REPO}/issues/35/comments`, `DELETE ${REPO}/issues/35/labels/ready`,
+  ]);
   assert.equal(github.bodies[3].body, fixedPrBody(35));
   assert.equal(github.bodies[3].draft, true);
 });
@@ -102,14 +106,25 @@ test('a plan with nothing to push only comments, and an already removed label is
   let pushed = false;
   await posting(t, plan({ push: false, head: null, pr: null, comment: 'Nothing was pushed.', outcome: null }), github, () => { pushed = true; });
   assert.equal(pushed, false);
-  assert.deepEqual(github.requests, [`POST ${REPO}/issues/35/comments`, `DELETE ${REPO}/issues/35/labels/ready`]);
+  assert.deepEqual(github.requests, [`GET ${PULLS}`, `POST ${REPO}/issues/35/comments`, `DELETE ${REPO}/issues/35/labels/ready`]);
 });
 
-test('a missing or malformed plan posts only a fixed failure comment', async t => {
-  for (const bad of [undefined, 'not json', JSON.stringify({ ...plan(), extra: 'x' })]) {
+test('a run that pushes nothing, or has no plan, turns a ready PR back into a draft', async t => {
+  for (const [thePlan, extra] of [[plan({ push: false, head: null, pr: null, outcome: null }), {}], [plan(), { PLAN_OUTCOME: 'failure' }]]) {
+    const github = fakeGitHub({ openPulls: [{ number: 90, draft: false, node_id: 'PR_90' }] });
+    await posting(t, thePlan, github, () => assert.fail('must not push'), extra);
+    assert.ok(github.requests.includes(`POST ${API}/graphql`));
+    assert.match(github.bodies[github.requests.indexOf(`POST ${API}/graphql`)].query, /convertPullRequestToDraft/);
+    assert.ok(!github.requests.includes(`POST ${REPO}/pulls`), 'never opens a PR');
+  }
+});
+
+test('a missing or malformed plan, or one the plan step didn\'t finish, posts only a fixed failure comment', async t => {
+  const cases = [[undefined], ['not json'], [JSON.stringify({ ...plan(), extra: 'x' })], [plan(), { PLAN_OUTCOME: 'failure' }]];
+  for (const [bad, extra] of cases) {
     const github = fakeGitHub();
-    const result = await posting(t, bad, github, () => assert.fail('must not push'));
-    assert.deepEqual(github.requests, [`POST ${REPO}/issues/35/comments`, `DELETE ${REPO}/issues/35/labels/ready`]);
+    const result = await posting(t, bad, github, () => assert.fail('must not push'), extra);
+    assert.deepEqual(github.requests, [`POST ${REPO}/issues/35/comments`, `GET ${PULLS}`, `DELETE ${REPO}/issues/35/labels/ready`]);
     assert.match(github.bodies[0].body, /the step that checks its work failed.*Nothing was pushed/);
     assert.equal(result.passed, false);
   }
@@ -125,7 +140,15 @@ test('a failed push posts the fixed comment instead of the agent\'s, still remov
 test('a 403 says to check the App\'s permissions, and ready is still removed', async t => {
   const github = fakeGitHub({ status: { [`POST ${REPO}/issues/35/comments`]: 403 } });
   await assert.rejects(posting(t, plan({ push: false, head: null, pr: null, outcome: null }), github), /403.*implementer App has the permission/);
-  assert.equal(github.requests.at(-1), `DELETE ${REPO}/issues/35/labels/ready`);
+  assert.deepEqual(github.requests, [`GET ${PULLS}`, `POST ${REPO}/issues/35/comments`, `DELETE ${REPO}/issues/35/labels/ready`]);
+});
+
+test('a failed label removal keeps the first error, and a bad checkout path still removes ready', async t => {
+  const github = fakeGitHub({ status: { [`POST ${REPO}/issues/35/comments`]: 500, [`DELETE ${REPO}/issues/35/labels/ready`]: 500 } });
+  await assert.rejects(posting(t, plan({ push: false, head: null, pr: null, outcome: null }), github), /returned 500 for POST.*Removing the ready label failed too/);
+  const other = fakeGitHub();
+  await assert.rejects(posting(t, plan(), other, () => {}, { FACTORY_REPO: 'relative' }), /FACTORY_REPO/);
+  assert.deepEqual(other.requests, [`DELETE ${REPO}/issues/35/labels/ready`]);
 });
 
 test('the plan must have exactly the shape implement-plan writes', t => {
@@ -170,6 +193,6 @@ test('the push sends the planned commit without reading the checkout\'s config o
   fs.writeFileSync(path.join(work, 'a.txt'), 'c\n');
   gitIn(work, 'commit', '-q', '-am', 'rewritten');
   const rewritten = gitIn(work, 'rev-parse', 'HEAD');
-  assert.throws(() => pushBranch({ repo: work, head: rewritten, branch: 'factory/issue-35', url: remote, token: 'app-token' }), /git push failed/);
+  assert.throws(() => pushBranch({ repo: work, head: rewritten, branch: 'factory/issue-35', url: remote, token: 'app-token' }), /git push failed \(exit code 1\): .*rejected/s);
   assert.equal(gitIn(remote, 'rev-parse', 'refs/heads/factory/issue-35'), head);
 });

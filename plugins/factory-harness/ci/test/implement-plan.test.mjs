@@ -243,7 +243,7 @@ test('the agent\'s files are refused when symlinked, missing, extra or malformed
   assert.match(problem(), /didn't write pr\.md/);
 });
 
-test('the script writes the plan with the issue number, and fails closed without a full base SHA', t => {
+test('the script writes the plan with the issue number once, and fails closed without a full base SHA', t => {
   const r = repo(t);
   r.write('src/B.cs', 'class B {}\n');
   r.commit('add B');
@@ -259,5 +259,7 @@ test('the script writes the plan with the issue number, and fails closed without
   assert.equal(ok.status, 0, ok.stdout);
   const plan = JSON.parse(fs.readFileSync(planFile, 'utf8'));
   assert.deepEqual([plan.issue, plan.push, plan.pr.draft], [35, true, false]);
+  assert.equal(run(r.base).status, 1, 'a plan file already there is refused, not replaced');
+  fs.rmSync(planFile);
   assert.equal(run('HEAD').status, 1);
 });
