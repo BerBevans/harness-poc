@@ -64,6 +64,8 @@ export function readPlan(planFile, issue) {
  * The token goes in an HTTP header through the environment, never on the command line.
  */
 export function pushBranch({ repo, head, branch, url, token, run = spawnSync }) {
+  // The temp repo borrows the objects but not the shallow list, so a shallow checkout may fail to push.
+  if (fs.existsSync(path.join(repo, '.git', 'shallow'))) throw new Error('The checkout is shallow, so its branch can\'t be pushed reliably; check out with fetch-depth: 0.');
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-push-'));
   try {
     const settings = [
