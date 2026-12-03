@@ -75,6 +75,21 @@ export const PROJECT_FILE_SUPPRESSIONS = [
   // SDK projects compile every .cs file already. An explicit Compile item can add a file that isn't
   // .cs (so the scan never reads it as code) or remove code from the build.
   { name: 'Compile item', pattern: /<\s*Compile\b/gi },
+  // Packages come only from Directory.Packages.props, a guardrail file, and SDKs only from the dotnet
+  // SDK or global.json. A version on a reference, a VersionOverride, a PackageDownload or a versioned
+  // SDK each restores something that file doesn't list, as does turning central management off or
+  // pointing restore at another feed. Checked with SDK 10.0.404: a project file can set either central
+  // switch back, and MSBuild rejects namespace-prefixed elements, so <\s*Name rules can't be dodged.
+  { name: 'package or SDK version', pattern: /\b(?:Version|MinimumVersion|VersionOverride)\s*=/gi },
+  { name: 'PackageDownload', pattern: /<\s*PackageDownload\b/gi },
+  { name: 'Sdk element', pattern: /<\s*Sdk\b/gi },
+  { name: 'versioned Sdk attribute', pattern: /\bSdk\s*=\s*(?:"[^"]*\/|'[^']*\/)/gi },
+  // As an element, or as a named property (AdditionalProperties, an MSBuild task's Properties).
+  // NuGetAudit has its own rule above.
+  {
+    name: 'package management or restore setting',
+    pattern: /<\s*(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\b|\b(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\s*=/gi,
+  },
 ];
 
 // Removing a restore widens a suppression to the end of the file, so a restore that disappears counts.
