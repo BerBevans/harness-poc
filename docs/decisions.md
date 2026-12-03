@@ -95,7 +95,7 @@ New packages are gated by policy and objective checks, not by the judgement of t
 - **Package source mapping** in `nuget.config` restricts packages to nuget.org, closing off dependency confusion. `nuget.config` is a guardrail too.
 - **Lock files with locked-mode restores in CI** stop transitive dependencies changing unnoticed.
 - **NuGet Audit** runs at restore and includes transitive packages; with warnings as errors, a known-vulnerable version fails the build.
-- **New packages need me; version bumps don't.** A CI check compares the file: a new package ID needs the `package-approved` label, applied by me, while a version change passes if the audit is clean.
+- **New packages need me; version bumps don't.** A new package ID is a line in `Directory.Packages.props`, a guardrail file, so only my PRs and Dependabot's can add one, and Dependabot only bumps versions. Version overrides are off in the product's `Directory.Build.props`, and the suppression scan fails the known routes from other project files: a version on a reference, a `PackageVersion` or `PackageDownload` item, a versioned SDK, central management or restore settings, each also through a task's output in a target, a project reference or solution entry that isn't a `.csproj`, and the XML and MSBuild tricks found so far that would hide these from a line scan. A line scan can't follow everything MSBuild can compute, so a committed DLL with a `HintPath` reference, or a target that fetches a package itself (an `Exec` or `DownloadFile` task), is not caught; my review of every agent PR is the backstop there. A `package-approved` label was planned instead, but the guardrail already does the job, so it was never built.
 
 The approval flow:
 
