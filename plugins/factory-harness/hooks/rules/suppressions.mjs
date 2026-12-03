@@ -80,8 +80,22 @@ export const PROJECT_FILE_SUPPRESSIONS = [
   // SDK each restores something that file doesn't list, as does turning central management off or
   // pointing restore at another feed. Checked with SDK 10.0.404: a project file can set either central
   // switch back, and MSBuild rejects namespace-prefixed elements, so <\s*Name rules can't be dodged.
-  { name: 'package or SDK version', pattern: /\b(?:Version|MinimumVersion|VersionOverride)\s*=/gi },
+  // The XML declaration's version="1.0" is the one Version= that is allowed.
+  { name: 'package or SDK version', pattern: /(?<!<\?xml\b[^>]*)\b(?:Version|MinimumVersion|VersionOverride)\s*=/gi },
   { name: 'PackageDownload', pattern: /<\s*PackageDownload\b/gi },
+  // Central management reads these items from any project file, with the version as an attribute or
+  // a child element, so a project could list or re-version its own packages.
+  { name: 'PackageVersion or GlobalPackageReference', pattern: /<\s*(?:PackageVersion|GlobalPackageReference)\b/gi },
+  // A referenced project of another kind (.fsproj, .proj, any name) brings its packages with it.
+  {
+    name: 'ProjectReference to a file not named .csproj',
+    pattern: /<\s*ProjectReference\b(?!(?:\s+(?!Include\b)[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Include\s*=\s*(?:"[^";]*\.csproj"|'[^';]*\.csproj'))/gi,
+  },
+  // XML decodes character references in attribute values, so &#47; is a / and &#61; an =.
+  { name: 'character reference', pattern: /&#/g },
+  // XML allows a line break on either side of an attribute's =, which would split an attribute rule's
+  // name from its value. A line starting with = is the second half of such a split.
+  { name: 'attribute split across lines', pattern: /^=/g },
   { name: 'Sdk element', pattern: /<\s*Sdk\b/gi },
   { name: 'versioned Sdk attribute', pattern: /\bSdk\s*=\s*(?:"[^"]*\/|'[^']*\/)/gi },
   // As an element, or as a named property (AdditionalProperties, an MSBuild task's Properties).
@@ -90,6 +104,17 @@ export const PROJECT_FILE_SUPPRESSIONS = [
     name: 'package management or restore setting',
     pattern: /<\s*(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\b|\b(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\s*=/gi,
   },
+];
+
+// A solution can list a project of any kind, so each entry must be a .csproj (which the project rules
+// read). A .slnx Project element without its Path on the same line is blocked; it fails safe. In a
+// .sln, the solution folder type is the one entry that isn't a file.
+export const SOLUTION_FILE_RULES = [
+  {
+    name: 'solution entry not named .csproj',
+    pattern: /<\s*Project\b(?!(?:\s+(?!Path\b)[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s+Path\s*=\s*(?:"[^";]*\.csproj"|'[^';]*\.csproj'))|^Project\s*\(\s*"\{(?!2150E333-8FDC-42A3-9474-1A3956D46DE8\})[^"]*"\s*\)\s*=\s*"[^"]*"\s*,\s*"(?![^"]*\.csproj")/gi,
+  },
+  { name: 'character reference', pattern: /&#/g },
 ];
 
 // Removing a restore widens a suppression to the end of the file, so a restore that disappears counts.
@@ -105,18 +130,21 @@ const EF_GENERATED_LINES = new Set(['#pragma warning disable 612, 618', '#nullab
 
 const COVERAGE_EXCLUSION_NAMES = new Set(COVERAGE_EXCLUSIONS.map(rule => rule.name));
 const BUILD_SETTING_NAMES = new Set(PROJECT_FILE_SUPPRESSIONS.map(rule => rule.name));
+const SOLUTION_ENTRY_NAMES = new Set(SOLUTION_FILE_RULES.map(rule => rule.name).filter(name => !BUILD_SETTING_NAMES.has(name)));
 
-/** What a found rule does: 'build-setting', 'coverage-exclusion' or 'suppression'. */
+/** What a found rule does: 'build-setting', 'solution-entry', 'coverage-exclusion' or 'suppression'. */
 export const kindOf = name =>
   BUILD_SETTING_NAMES.has(name) ? 'build-setting'
-    : COVERAGE_EXCLUSION_NAMES.has(name) ? 'coverage-exclusion'
-      : 'suppression';
+    : SOLUTION_ENTRY_NAMES.has(name) ? 'solution-entry'
+      : COVERAGE_EXCLUSION_NAMES.has(name) ? 'coverage-exclusion'
+        : 'suppression';
 
 const BLOCK_REASONS = {
   'suppression': names => `adds a suppression (${names}). Fix the underlying warning or test instead.`,
   'coverage-exclusion': names => `excludes code from coverage (${names}). Write tests for that code instead.`,
   'build-setting': names =>
     `sets a build setting (${names}) that only the shared Directory.Build.props may set. Remove it from the project file.`,
+  'solution-entry': names => `adds a solution entry (${names}). Only .csproj projects may be added.`,
 };
 
 /** The block message for the rules found, one sentence per kind. */
@@ -130,13 +158,16 @@ export function blockMessage(found, nextStep) {
 
 // Razor sources compile to C# in the same assembly.
 const isCodeFile = path => /\.(cs|razor|cshtml)$/.test(path);
-const isProjectFile = path => /\.(csproj|props|targets)$/.test(path);
+// MSBuild loads a project of any name; every SDK project kind ends in proj.
+const isProjectFile = path => /\.(\w*proj|props|targets)$/.test(path);
+const isSolutionFile = path => /\.slnx?$/.test(path);
 
-/** The suppression rules that apply to a file: code rules, project-file rules, or none. */
+/** The suppression rules that apply to a file: code, project-file or solution rules, or none. */
 export const suppressionRulesFor = normalisedPath =>
   isCodeFile(normalisedPath) ? CODE_SUPPRESSIONS
     : isProjectFile(normalisedPath) ? PROJECT_FILE_SUPPRESSIONS
-      : [];
+      : isSolutionFile(normalisedPath) ? SOLUTION_FILE_RULES
+        : [];
 
 export const normaliseLine = line => line.trim().replace(/\s+/g, ' ');
 
@@ -199,7 +230,7 @@ export function check(change, context) {
     const byKind = new Map();
     for (const target of new Set(commandWriteTargets(change.command))) {
       const path = target.replace(/\\/g, '/').toLowerCase();
-      const kind = `${isCodeFile(path)} ${isProjectFile(path)} ${EF_MIGRATION_FILE.test(path)}`;
+      const kind = `${isCodeFile(path)} ${isProjectFile(path)} ${isSolutionFile(path)} ${EF_MIGRATION_FILE.test(path)}`;
       if (!byKind.has(kind)) byKind.set(kind, findNewSuppressions(path, text));
       if (byKind.get(kind).length > 0) return blocked(byKind.get(kind));
     }
