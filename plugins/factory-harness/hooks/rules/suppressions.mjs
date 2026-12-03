@@ -114,11 +114,12 @@ export const PROJECT_FILE_SUPPRESSIONS = [
     name: 'task output to a package item or restore setting',
     pattern: /\b(?:ItemName|PropertyName)\s*=\s*(?:$|["']\s*(?:$|[^"']*[$%@]|_*(?:Package\w*|GlobalPackageReference|ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet\w*)\b))/gi,
   },
-  // The same expansion applies to a property name in a named-property list, so one with $ or % in
-  // it fails. Its value may use them. AdditionalProperties as an element (item metadata) fails too.
+  // The same expansion applies to a property list, so $, % or @ anywhere before a segment's = fails,
+  // a list that is only an expansion included. Values may use them. AdditionalProperties as an
+  // element (item metadata) fails too.
   {
     name: 'expanded name in a property list',
-    pattern: /\b(?:AdditionalProperties|GlobalProperties|Properties)\s*=\s*(?:$|"(?:[^"]*;)?[^";=]*[$%][^";=]*=|'(?:[^']*;)?[^';=]*[$%][^';=]*=|["'][^"']*$)|<\s*AdditionalProperties\b/gi,
+    pattern: /\b(?:AdditionalProperties|GlobalProperties|Properties|SetConfiguration|SetPlatform|SetTargetFramework)\s*=\s*(?:$|"(?:[^"]*;)?[^";=]*[$%@]|'(?:[^']*;)?[^';=]*[$%@]|["'][^"']*$)|<\s*AdditionalProperties\b/gi,
   },
 ];
 
