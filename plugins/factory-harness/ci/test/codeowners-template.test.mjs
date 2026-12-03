@@ -30,8 +30,10 @@ function toRegex(pattern) {
   return new RegExp(`^${anchored ? '' : '(?:.*/)?'}${glob}${folder ? '/.+' : '(?:/.*)?'}$`);
 }
 
-// The owners of a path: the last matching rule wins, as on GitHub.
-const ownersOf = path => rules.findLast(rule => toRegex(rule.pattern).test(path))?.owners ?? [];
+// The owners of a path from the specific rules: the last matching rule wins, as on GitHub. The
+// catch-all is left out, or every path would count as owned and these tests would prove nothing.
+const specific = rules.filter(rule => rule.pattern !== "*");
+const ownersOf = path => specific.findLast(rule => toRegex(rule.pattern).test(path))?.owners ?? [];
 
 test('the matcher follows GitHub\'s anchoring and folder rules', () => {
   assert.ok(toRegex('.editorconfig').test('src/A/.editorconfig'));
@@ -70,6 +72,11 @@ test('the product and architecture docs are owned', () => {
   assert.deepEqual(docs.filter(path => ownersOf(path).length === 0), []);
 });
 
-test('ordinary code, tests and docs are not owned', () => {
+test('the catch-all comes first, so every other rule wins over it', () => {
+  assert.equal(rules[0].pattern, '*');
+  assert.equal(rules.filter(rule => rule.pattern === '*').length, 1);
+});
+
+test('ordinary code, tests and docs are owned only by the catch-all', () => {
   assert.deepEqual(ORDINARY_EXAMPLES.filter(path => ownersOf(path).length > 0), []);
 });
