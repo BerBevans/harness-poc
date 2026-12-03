@@ -97,12 +97,20 @@ export const PROJECT_FILE_SUPPRESSIONS = [
   // name from its value. A line starting with = is the second half of such a split.
   { name: 'attribute split across lines', pattern: /^=/g },
   { name: 'Sdk element', pattern: /<\s*Sdk\b/gi },
-  { name: 'versioned Sdk attribute', pattern: /\bSdk\s*=\s*(?:"[^"]*\/|'[^']*\/)/gi },
-  // As an element, or as a named property (AdditionalProperties, an MSBuild task's Properties).
-  // NuGetAudit has its own rule above.
+  // A value not closed on its line (a break after the =, or inside the quotes) fails safe.
+  { name: 'versioned Sdk attribute', pattern: /\bSdk\s*=\s*(?:$|"[^"]*(?:\/|$)|'[^']*(?:\/|$))/gi },
+  // As an element, or as a named property (AdditionalProperties, an MSBuild task's Properties),
+  // NuGet's own underscore-prefixed names included. NuGetAudit has its own rule above.
   {
     name: 'package management or restore setting',
-    pattern: /<\s*(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\b|\b(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\s*=/gi,
+    pattern: /<\s*_*(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\b|\b_*(?:ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet(?!Audit)\w*)\s*=/gi,
+  },
+  // A task in a target can create the package items or set those properties through its Output,
+  // without writing their names as elements (checked: a CreateItem output named PackageVersion
+  // restores an unlisted package). A value not closed on its line fails safe.
+  {
+    name: 'task output to a package item or restore setting',
+    pattern: /\b(?:ItemName|PropertyName)\s*=\s*(?:$|["']\s*(?:$|_*(?:Package\w*|GlobalPackageReference|ManagePackageVersionsCentrally|CentralPackage\w*|Restore\w*|NuGet\w*)\b))/gi,
   },
 ];
 

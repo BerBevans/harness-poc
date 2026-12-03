@@ -156,6 +156,15 @@ test('a Compile item in a project file and a pragma in Razor fail', () => {
   assert.equal(scan(AGENT, [diff('src/Web/Index.razor', ['+@{ #pragma warning disable CS8602 }'])]).passed, false);
 });
 
+test('a solution entry for a project that is not a .csproj fails, with its own description', () => {
+  const slnx = scan(AGENT, [diff('App.slnx', ['+    <Project Path="src/Lib/Lib.fsproj" />'])]);
+  assert.equal(slnx.passed, false);
+  assert.match(slnx.lines[0], /line=1::Adds a solution entry not named \.csproj; only \.csproj projects may be added\./);
+  const sln = scan(AGENT, [diff('App.sln', ['+Project("{F2A71F9B-5D33-465A-A702-920D77279786}") = "Lib", "src\\Lib\\Lib.fsproj", "{11111111-1111-1111-1111-111111111111}"'])]);
+  assert.equal(sln.passed, false);
+  assert.equal(scan(AGENT, [diff('App.slnx', ['+    <Project Path="src/Lib/Lib.csproj" />'])]).passed, true);
+});
+
 test('the owner and Dependabot are exempt', () => {
   const files = [diff('src/A.cs', ['+#pragma warning disable'])];
   assert.deepEqual(scan(OWNER, files).lines, ['owner is exempt from the suppression scan.']);

@@ -25,6 +25,7 @@ const FIX =
 // A project-file match may switch a setting on, not off, so it isn't called a suppression.
 const DESCRIPTIONS = {
   'build-setting': name => `Sets ${name}, a build setting only the shared Directory.Build.props may set.`,
+  'solution-entry': name => `Adds a ${name}; only .csproj projects may be added.`,
   'coverage-exclusion': name => `Excludes code from coverage: ${name}.`,
   'suppression': name => `Adds a suppression: ${name}.`,
 };
