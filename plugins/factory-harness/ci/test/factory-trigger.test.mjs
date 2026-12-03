@@ -31,6 +31,8 @@ test('the owner applying the role\'s label starts the run', () => {
 test('anyone else applying the label, or another label, does not', () => {
   assert.equal(decide('issues', labeled('needs-spec', STRANGER)).run, false);
   assert.equal(decide('issues', labeled('needs-spec', SPEC_APP)).run, false);
+  assert.equal(decide('issues', labeled('ready', IMPLEMENTER_APP), 'implement').run, false);
+  assert.equal(decide('issues', labeled('ready', STRANGER), 'implement').run, false);
   assert.equal(decide('issues', labeled('bug')).run, false);
   assert.equal(decide('issues', labeled('needs-spec'), 'implement').run, false);
 });

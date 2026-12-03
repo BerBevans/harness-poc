@@ -3,8 +3,8 @@
 # To use it in a product repo:
 #   1. Copy it to .github/CODEOWNERS.
 #   2. Replace every @harness-owner with the reviewing user, or with a team (@org/team) at work.
-#   3. Add a ruleset on the default branch that requires review from code owners, with the owner
-#      as a bypass actor for pull requests. docs/hooks.md has the settings.
+#   3. Add a ruleset on the default branch that requires one approval and review from code owners,
+#      with the owner as a bypass actor for pull requests. docs/hooks.md has the settings.
 #
 # Agents can't change guardrail files: the guardrail path check fails their PRs. Owning the
 # guardrails here means Dependabot's PRs and the owner's own PRs need a code owner too. Agents may
@@ -15,6 +15,10 @@
 #
 # Keep this file in step with isGuardrailPath in plugins/factory-harness/hooks/rules/guardrail-files.mjs.
 # The CI tests fail if a guardrail path isn't owned here.
+
+# Everything else, first so the rules below win. With one required approval, this makes it the
+# owner's approval: an App with pull request write (the spec App has it) could otherwise give it.
+*                               @harness-owner
 
 # Guardrail files, at any depth.
 .editorconfig                   @harness-owner
