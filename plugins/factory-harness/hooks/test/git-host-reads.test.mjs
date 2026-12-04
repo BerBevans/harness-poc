@@ -32,6 +32,10 @@ decisionTable({
     ['an abbreviation of --stdin on show', bash('git show --std < /etc/passwd')],
     ['a reading option bash reads past a backslash', bash('git com\\mit -F x')],
     ['-F after a message value', bash('git commit -m "Add" -F x')],
+    ['-F after a -- an abbreviated --trailer took', bash('git commit --trail -- -F x')],
+    ['-F after a -- an abbreviated --message took', bash('git commit --mess -- -F x')],
+    ['--pathspec-from-file after a -- a checkout cluster took', bash('git checkout -qb -- --pathspec-from-file=x')],
+    ['a path after -- that looks like a reading option, on add', bash('git add -- --file')],
   ],
   allowed: [
     ['commit -m', bash('git commit -m "Add the house"')],
@@ -40,7 +44,6 @@ decisionTable({
     ['commit -am', bash('git commit -am "Add the house"')],
     ['a cluster whose value holds F', bash('git commit -amFix')],
     ['commit --fixup, not a prefix of --file', bash('git commit --fixup=HEAD')],
-    ['paths after -- that look like options', bash('git add -- --file')],
     ['log -F, fixed strings, not a commit option', bash('git log -F --grep=x')],
     ['diff --stat, not a prefix of --stdin', bash('git diff --stat')],
     ['a bulleted body in a second -m', bash('git commit -m "Add the house" -m "- Add the template"')],
@@ -50,6 +53,7 @@ decisionTable({
     ['log stops reading options at the first --', bash('git log --grep -- --stdin')],
     ['restoring a file from a commit', bash('git checkout abc123 -- src/Migrations/AppModelSnapshot.cs')],
     ['removing the progress note', bash('git rm .factory/progress.md')],
+    ['committing named paths after --', bash('git commit -m "Add" -- src/x.cs')],
   ],
 });
 

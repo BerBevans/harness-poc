@@ -18,8 +18,10 @@ const readsLongOption = arg => {
 };
 
 // Subcommands whose options git reads anywhere on the line, with the options whose value can be the
-// next word. A value is skipped, so a message such as "- Add the template" isn't read as options, and
-// a `--` given as a value (`--trailer --`) doesn't end the options. -S and -u take only attached values.
+// next word. A value is skipped, so a message such as "- Add the template" isn't read as options. For
+// these the scan doesn't stop at `--`: an option the table misses (an abbreviation such as `--trail`, a
+// cluster such as checkout's `-qb`) can take `--` as its value, so a word after it may still be an
+// option. A path after `--` that looks like a reading option is blocked too. -S and -u take only attached values.
 const VALUE_OPTIONS = {
   commit: ['-m', '-F', '-C', '-c', '-t', '--message', '--file', '--author', '--date', '--reuse-message',
     '--reedit-message', '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file'],
@@ -42,15 +44,18 @@ function commitCluster(arg) {
 }
 
 /**
- * The first reading option a git invocation uses, or null. After `--` come paths: the first one for
- * log, diff and the like (git cuts the line there before reading options), and the first one not
- * taken as a value for the subcommands that read options anywhere.
+ * The first reading option a git invocation uses, or null. For log, diff and the like, the first `--`
+ * ends the options (git cuts the line there before reading them); for the subcommands in VALUE_OPTIONS
+ * every word is checked.
  */
 export function readingOption({ subcommand, args }) {
   const values = VALUE_OPTIONS[subcommand];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === '--') return null;
+    if (arg === '--') {
+      if (!values) return null;
+      continue;
+    }
     if (arg.startsWith('--')) {
       if (readsLongOption(arg)) return arg;
       if (values?.includes(arg)) i++;
