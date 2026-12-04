@@ -309,11 +309,22 @@ export function runInContainer({ image, repo, entrypoint, args, run = spawnSync,
   return lines.length === outcome.lines.length ? outcome : { passed: false, lines, output };
 }
 
-/** Removes any `factory-dotnet-` container an earlier, killed run left behind. */
-export function removeLeftoverContainers({ run = spawnSync, env } = {}) {
-  const options = { encoding: 'utf8', timeout: 30000, ...(env ? { env } : {}) };
-  const ids = (run('docker', ['ps', '--all', '--quiet', '--filter', 'name=^factory-dotnet-'], options).stdout ?? '').split('\n').filter(Boolean);
-  if (ids.length > 0) run('docker', ['rm', '--force', ...ids], options);
+// What a failed docker call said: its error, its stderr, or its exit status.
+const why = result => result.error?.message ?? ((result.stderr || '').trim() || `exit ${result.status}`);
+
+/**
+ * Removes any `factory-dotnet-` container an earlier, killed run left behind. Returns the ids it
+ * removed, and a problem when docker couldn't list or remove them, for callers that fail closed.
+ */
+export function removeLeftoverContainers({ run = spawnSync, env, timeout = 30000 } = {}) {
+  const options = { encoding: 'utf8', timeout, ...(env ? { env } : {}) };
+  const listed = run('docker', ['ps', '--all', '--quiet', '--filter', 'name=^factory-dotnet-'], options);
+  if (listed.error || listed.status !== 0) return { removed: [], problem: `docker couldn't list containers (${why(listed)})` };
+  const ids = (listed.stdout ?? '').split('\n').filter(Boolean);
+  if (ids.length === 0) return { removed: [], problem: null };
+  const removed = run('docker', ['rm', '--force', ...ids], options);
+  if (removed.error || removed.status !== 0) return { removed: [], problem: `docker couldn't remove containers ${ids.join(', ')} (${why(removed)})` };
+  return { removed: ids, problem: null };
 }
 
 await runIfMain(import.meta.url, env => {

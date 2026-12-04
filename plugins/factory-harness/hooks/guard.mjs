@@ -19,6 +19,8 @@ import * as gitConfig from './rules/git-config.mjs';
 import * as gitHostReads from './rules/git-host-reads.mjs';
 import * as windowsPrograms from './rules/windows-programs.mjs';
 import * as factoryBackground from './rules/factory-background.mjs';
+import { sweepBeforeCall } from './lib/container-sweep.mjs';
+import { findCommit } from './format-on-commit.mjs';
 
 const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, destructiveGit, gitHostReads, factoryBackground];
 
@@ -113,6 +115,18 @@ export function createContext(env = process.env) {
   };
 }
 
+// A commit the format hook formats in a build container while the guard runs. A command the parser
+// can't read counts as none, so containers are removed and the format, which fails open, may be cut short.
+function formatsAlongside(input) {
+  const command = input.tool_input?.command;
+  if (!['Bash', 'PowerShell'].includes(input.tool_name) || typeof command !== 'string') return false;
+  try {
+    return findCommit(command, input.cwd) !== null;
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   const context = createContext();
   const input = parseInput(await readStdin());
@@ -122,7 +136,8 @@ async function main() {
   }
 
   try {
-    const reason = evaluate(input, context);
+    // First, so no rule reads the worktree while a build container could still be writing to it.
+    const reason = sweepBeforeCall(context.env, { formatsAlongside: formatsAlongside(input) }) ?? evaluate(input, context);
     if (reason) writeOutput(denyToolUse(reason));
   } catch (error) {
     writeOutput(denyToolUse(`Blocked: the guard hook hit an error (${error.message}), so it failed closed. ${nextStepAfterBlock(context.env)}`));
