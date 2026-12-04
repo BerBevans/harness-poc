@@ -36,6 +36,8 @@ decisionTable({
     ['-F after a -- an abbreviated --message took', bash('git commit --mess -- -F x')],
     ['--pathspec-from-file after a -- a checkout cluster took', bash('git checkout -qb -- --pathspec-from-file=x')],
     ['a path after -- that looks like a reading option, on add', bash('git add -- --file')],
+    ['--pathspec-from-file after a -- stash -m took', bash('git stash push -m -- --pathspec-from-file=x')],
+    ['--file after a -- tag -m took', bash('git tag -a v1 -m -- --file=x')],
   ],
   allowed: [
     ['commit -m', bash('git commit -m "Add the house"')],

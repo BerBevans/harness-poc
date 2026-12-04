@@ -30,6 +30,10 @@ const VALUE_OPTIONS = {
   checkout: ['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file'],
 };
 
+// Subcommands that cut the line at the first `--` before reading options (setup_revisions), so what follows
+// is paths. Every other subcommand is checked word by word, `--` or not.
+const CUT_AT_DOUBLE_DASH = new Set(['log', 'show', 'diff', 'rev-list', 'shortlog', 'whatchanged']);
+
 // git commit's short options that take a value: the rest of a cluster, or the next word at its end.
 const COMMIT_VALUE_LETTERS = new Set(['m', 'F', 't', 'C', 'c', 'S', 'u']);
 const NEXT_WORD_LETTERS = new Set(['m', 'F', 't', 'C', 'c']);
@@ -45,15 +49,15 @@ function commitCluster(arg) {
 
 /**
  * The first reading option a git invocation uses, or null. For log, diff and the like, the first `--`
- * ends the options (git cuts the line there before reading them); for the subcommands in VALUE_OPTIONS
- * every word is checked.
+ * ends the options (git cuts the line there before reading them); for every other subcommand every word
+ * is checked, since an option can take `--` as its value (`stash push -m --`).
  */
 export function readingOption({ subcommand, args }) {
   const values = VALUE_OPTIONS[subcommand];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--') {
-      if (!values) return null;
+      if (CUT_AT_DOUBLE_DASH.has(subcommand)) return null;
       continue;
     }
     if (arg.startsWith('--')) {
