@@ -38,7 +38,7 @@ test('in a factory run the Stop hook runs dotnet only through docker', { skip: p
 
   const env = {
     ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, CI: 'true',
-    FACTORY_DOTNET: 'container', FACTORY_BASE_SHA: base, CLAUDE_PLUGIN_DATA: path.join(work, 'data'),
+    FACTORY_DOTNET: 'container', FACTORY_BASE_SHA: base, CLAUDE_PLUGIN_DATA: path.join(work, 'data'), CLAUDE_PROJECT_DIR: repo,
   };
   const result = spawnSync(process.execPath, [stopHook], { input: JSON.stringify({ cwd: repo }), env, encoding: 'utf8' });
 
@@ -49,7 +49,7 @@ test('in a factory run the Stop hook runs dotnet only through docker', { skip: p
   // The build and the tests run in one container, so the tests can use the packages the build restored.
   assert.match(calls, /^run .* --entrypoint sh .* -c exec 2>&1$/m);
   assert.match(calls, /^done checks App\.slnx$/m);
-  assert.match(calls, /^ps --all --quiet --filter name=\^factory-dotnet-$/m, 'leftover containers are removed first');
+  assert.match(calls.split('\n')[0], /^ps --all --filter name=\^factory-dotnet- --format \{\{\.Names\}\}$/, 'leftover containers are removed before anything else');
   assert.match(calls, /^rm --force factory-dotnet-/m);
   assert.match(calls, new RegExp(`sdk:10\\.0\\.404-noble@sha256:${'0'.repeat(64)}`), 'the image comes from the base commit');
 });

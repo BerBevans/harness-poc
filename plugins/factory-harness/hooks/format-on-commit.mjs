@@ -9,6 +9,7 @@ import { formatArguments } from '../ci/dotnet.mjs';
 import { gitInvocations, hasShortFlag } from './lib/command.mjs';
 import { denyToolUse, isEntryPoint, parseInput, readStdin, writeOutput } from './lib/hook-io.mjs';
 import { dotnetRunner, inContainer } from './lib/dotnet.mjs';
+import { FORMAT_HOOK_CONTAINER } from '../ci/dotnet.mjs';
 import { isGeneratedCode, normalisePath } from './lib/paths.mjs';
 import { findSolution, gitLines, hashFile, run } from './lib/process.mjs';
 
@@ -49,7 +50,7 @@ export function formatFiles(root, files, env = process.env, runner = dotnetRunne
   // dotnet format runs code the agent wrote (analysers, MSBuild targets), so a factory run formats
   // in the build container, never on the host. A failure there leaves the files as they were.
   if (inContainer(env)) {
-    runner(env, { budgetSeconds: FORMAT_BUDGET_SECONDS })(root, formatArguments(solution, files), FORMAT_BUDGET_SECONDS, { entrypoint: 'sh' });
+    runner(env, { budgetSeconds: FORMAT_BUDGET_SECONDS, namePrefix: FORMAT_HOOK_CONTAINER })(root, formatArguments(solution, files), FORMAT_BUDGET_SECONDS, { entrypoint: 'sh' });
     return;
   }
   const include = ['--include', ...files];

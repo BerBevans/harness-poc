@@ -8,6 +8,7 @@ import path from 'node:path';
 import { PROGRESS_NOTE_PATH } from './next-step.mjs';
 import { removeLeftoverContainers } from '../../ci/dotnet.mjs';
 import { dockerEnvironment, dotnetRunner, inContainer } from './dotnet.mjs';
+import { sweepBeforeCall } from './container-sweep.mjs';
 import { findSolution, gitLines, hashFile, run } from './process.mjs';
 
 const FAST_TEST_PROJECT = /\.(UnitTests|ArchitectureTests)\.csproj$/i;
@@ -116,6 +117,7 @@ export function createStopDependencies(env) {
   const dotnet = dotnetRunner(env);
   return {
     env,
+    sweep: () => sweepBeforeCall(env),
     unchangedFromBase: root => unchangedFromBase(root, env.FACTORY_BASE_SHA),
     repoRoot: directory => (directory ? gitLines(directory, ['rev-parse', '--show-toplevel'])[0] ?? null : null),
     findSolution,

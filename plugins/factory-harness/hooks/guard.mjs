@@ -117,7 +117,7 @@ export function createContext(env = process.env) {
 
 // A commit the format hook formats in a build container while the guard runs. A command the parser
 // can't read counts as none, so containers are removed and the format, which fails open, may be cut short.
-function formatsAlongside(input) {
+export function formatsAlongside(input) {
   const command = input.tool_input?.command;
   if (!['Bash', 'PowerShell'].includes(input.tool_name) || typeof command !== 'string') return false;
   try {

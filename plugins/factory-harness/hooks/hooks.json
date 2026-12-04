@@ -9,7 +9,7 @@
             "type": "command",
             "command": "node",
             "args": ["${CLAUDE_PLUGIN_ROOT}/hooks/guard.mjs"],
-            "timeout": 10,
+            "timeout": 20,
             "onFailure": "block"
           }
         ]

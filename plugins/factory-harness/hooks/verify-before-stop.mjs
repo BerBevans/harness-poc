@@ -36,7 +36,10 @@ function runChecks(root, solution, deps) {
 
 /** Returns the hook output, or null to allow the stop silently. */
 export function decideStop(input, deps) {
+  // First, before any host git call: a build container left running, or what it left, ends the run here.
+  const swept = deps.sweep();
   if (input.stop_hook_active) return null;
+  if (swept) return blockStop(swept);
 
   const root = deps.repoRoot(deps.env.CLAUDE_PROJECT_DIR || input.cwd);
   if (!root) return null;

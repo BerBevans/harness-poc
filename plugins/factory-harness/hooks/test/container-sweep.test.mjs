@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sweepBeforeCall } from '../lib/container-sweep.mjs';
+import fs from 'node:fs';
+import { DOCKER_TIMEOUT_MS, sweepBeforeCall } from '../lib/container-sweep.mjs';
+import { FORMAT_HOOK_CONTAINER } from '../../ci/dotnet.mjs';
+import { formatsAlongside } from '../guard.mjs';
 
 const factory = { FACTORY_DOTNET: 'container', CLAUDE_PROJECT_DIR: '/work/repo' };
 const clean = { removed: [], links: [], unchecked: [] };
@@ -48,8 +51,27 @@ test('a docker that can\'t answer, or no CLAUDE_PROJECT_DIR, blocks the call bef
   assert.deepEqual(unnamed.calls, []);
 });
 
-test('on a commit the format hook formats, containers are left to it but the repo is still swept', () => {
+test('on a commit the format hook formats, only its own containers are kept', () => {
   const deps = fakes();
   assert.equal(sweepBeforeCall(factory, { ...deps, formatsAlongside: true }), null);
-  assert.deepEqual(deps.calls.map(([what]) => what), ['repo']);
+  assert.deepEqual(deps.calls.map(([what]) => what), ['containers', 'repo']);
+  assert.equal(deps.calls[0][1].except, FORMAT_HOOK_CONTAINER);
+  const other = fakes();
+  sweepBeforeCall(factory, other);
+  assert.equal(other.calls[0][1].except, null);
+});
+
+test('two docker calls, the guard\'s 5-second git call and room for the walk fit in the guard hook\'s timeout', () => {
+  const hooks = JSON.parse(fs.readFileSync(new URL('../hooks.json', import.meta.url), 'utf8'));
+  const guard = hooks.hooks.PreToolUse.flatMap(entry => entry.hooks).find(hook => hook.args.some(arg => arg.endsWith('/guard.mjs')));
+  assert.ok(2 * DOCKER_TIMEOUT_MS + 5000 + 2000 < guard.timeout * 1000, `${guard.timeout} s`);
+});
+
+test('the guard counts a call as formatted alongside only when it commits', () => {
+  const bash = command => ({ tool_name: 'Bash', tool_input: { command }, cwd: '/work/repo' });
+  assert.equal(formatsAlongside(bash('git add . && git commit -m x')), true);
+  assert.equal(formatsAlongside(bash('git commit -m x; cat README.md')), true);
+  assert.equal(formatsAlongside(bash('git status')), false);
+  assert.equal(formatsAlongside(bash('echo "unclosed')), false);
+  assert.equal(formatsAlongside({ tool_name: 'Read', tool_input: { file_path: '/work/repo/x' } }), false);
 });

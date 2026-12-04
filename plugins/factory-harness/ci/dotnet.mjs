@@ -282,11 +282,14 @@ export function removeNestedReposAndLinks(repo) {
  * process skips the clean-up: the workflow must check that no `factory-dotnet-` container is running
  * before it creates a token.)
  */
-export function runInContainer({ image, repo, entrypoint, args, run = spawnSync, timeout = TIMEOUT_MS, capture = false, env }) {
+// The format hook's containers, which the guard leaves alone on the commit the hook formats beside it.
+export const FORMAT_HOOK_CONTAINER = 'factory-dotnet-format-hook-';
+
+export function runInContainer({ image, repo, entrypoint, args, run = spawnSync, timeout = TIMEOUT_MS, capture = false, env, namePrefix = 'factory-dotnet-' }) {
   if (!fs.statSync(path.join(repo, '.git'), { throwIfNoEntry: false })?.isDirectory()) {
     throw new Error(`${repo} has no .git folder to mount read-only.`);
   }
-  const name = `factory-dotnet-${process.pid}-${Date.now()}`;
+  const name = `${namePrefix}${process.pid}-${Date.now()}`;
   let result;
   let nested;
   try {
@@ -313,14 +316,15 @@ export function runInContainer({ image, repo, entrypoint, args, run = spawnSync,
 const why = result => result.error?.message ?? ((result.stderr || '').trim() || `exit ${result.status}`);
 
 /**
- * Removes any `factory-dotnet-` container an earlier, killed run left behind. Returns the ids it
- * removed, and a problem when docker couldn't list or remove them, for callers that fail closed.
+ * Removes any `factory-dotnet-` container an earlier, killed run left behind, but those whose name starts
+ * with except. Returns the names it removed, and a problem when docker couldn't list or remove them, for
+ * callers that fail closed.
  */
-export function removeLeftoverContainers({ run = spawnSync, env, timeout = 30000 } = {}) {
+export function removeLeftoverContainers({ run = spawnSync, env, timeout = 30000, except = null } = {}) {
   const options = { encoding: 'utf8', timeout, ...(env ? { env } : {}) };
-  const listed = run('docker', ['ps', '--all', '--quiet', '--filter', 'name=^factory-dotnet-'], options);
+  const listed = run('docker', ['ps', '--all', '--filter', 'name=^factory-dotnet-', '--format', '{{.Names}}'], options);
   if (listed.error || listed.status !== 0) return { removed: [], problem: `docker couldn't list containers (${why(listed)})` };
-  const ids = (listed.stdout ?? '').split('\n').filter(Boolean);
+  const ids = (listed.stdout ?? '').split('\n').map(name => name.trim()).filter(name => name && !(except && name.startsWith(except)));
   if (ids.length === 0) return { removed: [], problem: null };
   const removed = run('docker', ['rm', '--force', ...ids], options);
   if (removed.error || removed.status !== 0) return { removed: [], problem: `docker couldn't remove containers ${ids.join(', ')} (${why(removed)})` };

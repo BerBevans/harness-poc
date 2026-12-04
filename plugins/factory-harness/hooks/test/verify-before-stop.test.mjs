@@ -10,6 +10,7 @@ function fakeDependencies(overrides = {}) {
   const calls = { builds: 0, savedGreen: null };
   const deps = {
     env: {},
+    sweep: () => { calls.swept = (calls.swept ?? 0) + 1; return null; },
     repoRoot: () => '/repo',
     unchangedFromBase: () => false,
     findSolution: () => 'App.slnx',
@@ -171,4 +172,15 @@ test('skips the build, records the state and tells the user when the solution ha
   assert.equal(calls.builds, 0);
   assert.equal(calls.savedGreen, 'state-2');
   assert.match(output.systemMessage, /no projects yet/);
+});
+
+test('a build container or link left behind blocks the stop before any host git call, and is swept even on a repeat stop', () => {
+  const gitCalls = [];
+  const { deps } = fakeDependencies({ sweep: () => 'Blocked: before this call, a build container was still running.', repoRoot: () => { gitCalls.push('repoRoot'); return '/repo'; } });
+  assert.match(decideStop({ cwd: '/repo' }, deps).reason, /a build container was still running/);
+  assert.deepEqual(gitCalls, []);
+  let swept = 0;
+  const repeat = fakeDependencies({ sweep: () => { swept += 1; return 'Blocked: x'; } });
+  assert.equal(decideStop({ cwd: '/repo', stop_hook_active: true }, repeat.deps), null);
+  assert.equal(swept, 1);
 });

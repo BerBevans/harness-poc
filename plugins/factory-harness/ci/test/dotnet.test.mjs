@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
 import { sweepBeforeCall } from '../../hooks/lib/container-sweep.mjs';
 
 const SHA = 'c'.repeat(40);
@@ -401,10 +401,30 @@ test('leftover factory containers are removed, and nothing is run when there are
   const calls = [];
   const run = ps => (program, args) => { calls.push(args); return { status: 0, stdout: args[0] === 'ps' ? ps : '' }; };
   assert.deepEqual(removeLeftoverContainers({ run: run('abc\ndef\n') }), { removed: ['abc', 'def'], problem: null });
-  assert.deepEqual(calls, [['ps', '--all', '--quiet', '--filter', 'name=^factory-dotnet-'], ['rm', '--force', 'abc', 'def']]);
+  assert.deepEqual(calls, [['ps', '--all', '--filter', 'name=^factory-dotnet-', '--format', '{{.Names}}'], ['rm', '--force', 'abc', 'def']]);
   calls.length = 0;
   assert.deepEqual(removeLeftoverContainers({ run: run('') }), { removed: [], problem: null });
   assert.equal(calls.length, 1);
+});
+
+test('containers whose name starts with the exception are kept, and every other is removed', () => {
+  const calls = [];
+  const run = (program, args) => { calls.push(args); return { status: 0, stdout: args[0] === 'ps' ? 'factory-dotnet-format-hook-7-1\nfactory-dotnet-8-2\n' : '' }; };
+  assert.deepEqual(removeLeftoverContainers({ run, except: FORMAT_HOOK_CONTAINER }).removed, ['factory-dotnet-8-2']);
+  assert.deepEqual(calls.at(-1), ['rm', '--force', 'factory-dotnet-8-2']);
+  assert.deepEqual(removeLeftoverContainers({ run }).removed, ['factory-dotnet-format-hook-7-1', 'factory-dotnet-8-2']);
+});
+
+test('a container is named with the prefix it is given, the plain one by default', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'named-'));
+  fs.mkdirSync(path.join(repo, '.git'));
+  const names = [];
+  const run = (program, args) => { if (args[0] === 'run') names.push(args[args.indexOf('--name') + 1]); return { status: 0, stdout: '', stderr: '' }; };
+  runInContainer({ image: 'img', repo, args: ['build'], run, capture: true });
+  runInContainer({ image: 'img', repo, args: ['build'], run, capture: true, namePrefix: FORMAT_HOOK_CONTAINER });
+  fs.rmSync(repo, { recursive: true, force: true });
+  assert.match(names[0], /^factory-dotnet-\d+-\d+$/);
+  assert.match(names[1], /^factory-dotnet-format-hook-\d+-\d+$/);
 });
 
 test('a docker that can\'t list or remove containers is reported, not taken as none', () => {
