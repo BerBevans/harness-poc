@@ -1,10 +1,11 @@
 // CI backstop for the guardrail-files hook rule. Fails a PR that changes a guardrail file,
 // unless its author is exempt: the people named in EXEMPT_USER_IDS, and Dependabot. It also fails
 // any PR, from anyone, that commits a Claude Code local settings file or a factory working file.
+// A PR from anyone not exempt also fails if it adds a symlink or a submodule, whatever the path.
 
 import { isGuardrailPath } from '../hooks/rules/guardrail-files.mjs';
 import { normalisePath } from '../hooks/lib/paths.mjs';
-import { annotation, exemptResult, incompleteListing, isExempt, runIfMain, runOnPullRequest } from './lib/pull-request.mjs';
+import { annotation, exemptResult, getJson, incompleteListing, isExempt, runIfMain, runOnPullRequest } from './lib/pull-request.mjs';
 
 const CHECK_NAME = 'guardrail path check';
 
@@ -56,8 +57,32 @@ export function factoryFilesCommitted(files) {
   return [...new Set(paths)].filter(path => normalisePath(path).startsWith(FACTORY_FOLDER));
 }
 
+// A symlink's target is a path the PR chooses, inside the checkout or out of it, so a link at an
+// ordinary path can stand in for a guardrail file or read one; a submodule brings in a repo nobody
+// reviewed. The files API doesn't give modes, so they come from the head commit's tree.
+const SYMLINK_MODE = '120000';
+const SUBMODULE_MODE = '160000';
+
+const LINK_FIX =
+  'Symlinks and submodules change what the build reads without changing a file the checks can see. ' +
+  'Commit the file itself, or ask the owner to add the link.';
+
+/**
+ * Every symlink or submodule a PR adds or leaves at a changed path, read from `tree`, the head
+ * commit's recursive tree from the API. Returns { problem } when the tree can't settle it: a truncated
+ * tree, or a changed path it doesn't hold (the PR moved on between the event and the listing).
+ */
+export function linksCommitted(files, tree) {
+  if (tree.truncated) return { problem: 'The head commit\'s tree is too large for the API to list, so the PR can\'t be checked for symlinks.' };
+  const modes = new Map(tree.tree.map(entry => [entry.path, entry.mode]));
+  const paths = [...new Set(files.filter(file => file.status !== 'removed').map(file => file.filename))];
+  const missing = paths.filter(path => !modes.has(path));
+  if (missing.length > 0) return { problem: `${missing[0]} is in the PR's file list but not in its head commit, so the PR changed while it was checked. The next push's run checks the new commit, or re-run this check.` };
+  return { links: paths.filter(path => [SYMLINK_MODE, SUBMODULE_MODE].includes(modes.get(path))) };
+}
+
 /** Decides the check from data already fetched. Returns { passed, lines }. */
-export function evaluate({ author, files, changedFileCount, exemptUserIds }) {
+export function evaluate({ author, files, changedFileCount, exemptUserIds, tree }) {
   // Checked before the exemption, so an unlisted file can't hide a local settings file from anyone.
   const incomplete = incompleteListing(files, changedFileCount);
   if (incomplete) return incomplete;
@@ -75,13 +100,53 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds }) {
   if (isExempt(author, exemptUserIds)) return exemptResult(author, CHECK_NAME);
 
   const touched = guardrailPathsTouched(files);
-  if (touched.length === 0) return { passed: true, lines: ['No guardrail files changed.'] };
-  return {
-    passed: false,
-    lines: [...touched.map(path => annotation(path, `${path} is a guardrail file.`)), FIX],
-  };
+  if (touched.length > 0) {
+    return { passed: false, lines: [...touched.map(path => annotation(path, `${path} is a guardrail file.`)), FIX] };
+  }
+  const { problem, links } = linksCommitted(files, tree);
+  if (problem) return { passed: false, lines: [`::error::${problem}`] };
+  if (links.length > 0) {
+    return { passed: false, lines: [...links.map(path => annotation(path, `${path} is a symlink or submodule.`)), LINK_FIX] };
+  }
+  return { passed: true, lines: ['No guardrail files, symlinks or submodules changed.'] };
 }
 
-export const run = options => runOnPullRequest({ checkName: CHECK_NAME, evaluate, ...options });
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
+
+/** The head commit's recursive tree, read from the API. Needs contents read. */
+export async function fetchTree({ env, sha, fetchImpl }) {
+  if (!COMMIT_SHA.test(sha ?? '')) throw new Error(`The PR's head must be a full commit SHA, not "${sha}".`);
+  try {
+    return await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/git/trees/${sha}?recursive=1`, env.GITHUB_TOKEN, fetchImpl);
+  } catch (error) {
+    throw new Error(`${error.message} Reading the head commit's tree needs contents: read in the workflow's permissions.`);
+  }
+}
+
+/**
+ * Fails closed unless the PR's head is still the event's after the file list and the tree were read.
+ * The list is the PR as it is now and the tree is the event's commit, so a push in between could turn
+ * a listed file into a symlink that this run reads as a regular file.
+ */
+export async function checkHeadUnchanged({ env, number, sha, fetchImpl }) {
+  const pr = await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, env.GITHUB_TOKEN, fetchImpl);
+  if (pr.head?.sha !== sha) {
+    throw new Error(`The PR moved from ${sha} to ${pr.head?.sha} while it was checked. The next push's run checks the new commit, or re-run this check.`);
+  }
+}
+
+export const run = ({ env, fetchImpl, ...options }) => runOnPullRequest({
+  checkName: CHECK_NAME,
+  env,
+  fetchImpl,
+  ...options,
+  // The tree is read only for authors the links rule applies to, after the file list.
+  evaluate: async input => {
+    if (isExempt(input.author, input.exemptUserIds)) return evaluate({ ...input, tree: null });
+    const tree = await fetchTree({ env, sha: input.head?.sha, fetchImpl });
+    await checkHeadUnchanged({ env, number: input.number, sha: input.head.sha, fetchImpl });
+    return evaluate({ ...input, tree });
+  },
+});
 
 await runIfMain(import.meta.url, env => run({ env }));
