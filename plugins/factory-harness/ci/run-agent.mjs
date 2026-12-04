@@ -60,6 +60,11 @@ export const gitEnvironment = () => Object.fromEntries([
   ...GIT_SETTINGS.flatMap(([key, value], i) => [[`GIT_CONFIG_KEY_${i}`, key], [`GIT_CONFIG_VALUE_${i}`, value]]),
 ]);
 
+// The Bash tool's default and longest timeouts, past the build wrapper's 30 minutes, so a long build or
+// test run isn't cut off at the tool's default 2 minutes. A shorter one the agent asks for is still
+// allowed; the guard's sweep removes the container a killed wrapper leaves.
+export const BASH_TIMEOUTS = { BASH_DEFAULT_TIMEOUT_MS: String(35 * 60 * 1000), BASH_MAX_TIMEOUT_MS: String(35 * 60 * 1000) };
+
 /**
  * The environment the agent (and so its hooks) runs with: without the runner's file commands or the
  * caller's GIT_CONFIG_* settings, and with FACTORY_DOTNET=container, background tasks off and
@@ -72,7 +77,7 @@ export function agentEnvironment(env) {
     throw new Error('FACTORY_BASE_SHA must be the full SHA of the trusted commit the run starts from, so the hooks can pin the build image.');
   }
   const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG')));
-  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...gitEnvironment() });
+  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...BASH_TIMEOUTS, ...gitEnvironment() });
 }
 
 /** Installs the pinned Claude Code into `toolDir`, unless it's there already. Returns the command to run. */

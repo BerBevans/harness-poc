@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { sweepBeforeCall } from '../../hooks/lib/container-sweep.mjs';
 
 const SHA = 'c'.repeat(40);
 const DIGEST = `sha256:${'a'.repeat(64)}`;
@@ -203,6 +204,25 @@ test('the isolation test fails without Docker in CI and skips only locally', () 
 // Multi-arch index, so it runs on arm64 locally and x86_64 in CI.
 const BUSYBOX = 'busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec';
 
+test('the guard\'s sweep removes a build container that ignores SIGTERM and the links it left', t => {
+  const verdict = dockerVerdict({ ci: process.env.CI, available: spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0 });
+  if (verdict === 'fail') assert.fail('Docker is required in CI: the sweep test must run.');
+  if (verdict === 'skip') return t.skip('Docker isn\'t running. Start Docker Desktop to run the sweep test.');
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'sweep-'));
+  const name = `factory-dotnet-1-${Date.now()}`;
+  t.after(() => { spawnSync('docker', ['rm', '--force', name]); fs.rmSync(repo, { recursive: true, force: true }); });
+  fs.mkdirSync(path.join(repo, '.git'));
+  // What a wrapper killed by a Bash timeout leaves: its container running, ignoring SIGTERM, still writing.
+  const started = spawnSync('docker', ['run', '--detach', '--rm', '--name', name, '--user', `${process.getuid()}:${process.getgid()}`,
+    '--volume', `${repo}:/src`, BUSYBOX, 'sh', '-c', "trap '' TERM; ln -s /etc /src/etc; sleep 300"], { encoding: 'utf8' });
+  assert.equal(started.status, 0, started.stderr);
+  for (let i = 0; i < 50 && !fs.lstatSync(path.join(repo, 'etc'), { throwIfNoEntry: false }); i++) spawnSync('sleep', ['0.1']);
+  const reason = sweepBeforeCall({ FACTORY_DOTNET: 'container', CLAUDE_PROJECT_DIR: repo, PATH: process.env.PATH, HOME: process.env.HOME });
+  assert.match(reason, /a build container was still running .*symbolic links in the repo \(etc\)/);
+  assert.equal(spawnSync('docker', ['ps', '--all', '--quiet', '--filter', `name=^${name}$`], { encoding: 'utf8' }).stdout.trim(), '');
+  assert.equal(fs.lstatSync(path.join(repo, 'etc'), { throwIfNoEntry: false }), undefined);
+});
+
 test('code in the container can\'t see the host environment or write to .git', t => {
   const verdict = dockerVerdict({ ci: process.env.CI, available: spawnSync('docker', ['info'], { stdio: 'ignore' }).status === 0 });
   if (verdict === 'fail') assert.fail('Docker is required in CI: the isolation test must run.');
@@ -379,10 +399,37 @@ test('a run that ends in an error, such as output past the capture limit, still 
 
 test('leftover factory containers are removed, and nothing is run when there are none', () => {
   const calls = [];
-  const run = ps => (program, args) => { calls.push(args); return { stdout: args[0] === 'ps' ? ps : '' }; };
-  removeLeftoverContainers({ run: run('abc\ndef\n') });
-  assert.deepEqual(calls, [['ps', '--all', '--quiet', '--filter', 'name=^factory-dotnet-'], ['rm', '--force', 'abc', 'def']]);
+  const run = ps => (program, args) => { calls.push(args); return { status: 0, stdout: args[0] === 'ps' ? ps : '' }; };
+  assert.deepEqual(removeLeftoverContainers({ run: run('abc\ndef\n') }), { removed: ['abc', 'def'], problem: null });
+  assert.deepEqual(calls, [['ps', '--all', '--filter', 'name=^factory-dotnet-', '--format', '{{.Names}}'], ['rm', '--force', 'abc', 'def']]);
   calls.length = 0;
-  removeLeftoverContainers({ run: run('') });
+  assert.deepEqual(removeLeftoverContainers({ run: run('') }), { removed: [], problem: null });
   assert.equal(calls.length, 1);
+});
+
+test('containers whose name starts with the exception are kept, and every other is removed', () => {
+  const calls = [];
+  const run = (program, args) => { calls.push(args); return { status: 0, stdout: args[0] === 'ps' ? 'factory-dotnet-format-hook-7-1\nfactory-dotnet-8-2\n' : '' }; };
+  assert.deepEqual(removeLeftoverContainers({ run, except: FORMAT_HOOK_CONTAINER }).removed, ['factory-dotnet-8-2']);
+  assert.deepEqual(calls.at(-1), ['rm', '--force', 'factory-dotnet-8-2']);
+  assert.deepEqual(removeLeftoverContainers({ run }).removed, ['factory-dotnet-format-hook-7-1', 'factory-dotnet-8-2']);
+});
+
+test('a container is named with the prefix it is given, the plain one by default', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'named-'));
+  fs.mkdirSync(path.join(repo, '.git'));
+  const names = [];
+  const run = (program, args) => { if (args[0] === 'run') names.push(args[args.indexOf('--name') + 1]); return { status: 0, stdout: '', stderr: '' }; };
+  runInContainer({ image: 'img', repo, args: ['build'], run, capture: true });
+  runInContainer({ image: 'img', repo, args: ['build'], run, capture: true, namePrefix: FORMAT_HOOK_CONTAINER });
+  fs.rmSync(repo, { recursive: true, force: true });
+  assert.match(names[0], /^factory-dotnet-\d+-\d+$/);
+  assert.match(names[1], /^factory-dotnet-format-hook-\d+-\d+$/);
+});
+
+test('a docker that can\'t list or remove containers is reported, not taken as none', () => {
+  const failing = step => (program, args) => args[0] === step ? { status: 1, stderr: 'permission denied\n' } : { status: 0, stdout: 'abc\n' };
+  assert.match(removeLeftoverContainers({ run: failing('ps') }).problem, /docker couldn't list containers \(permission denied\)/);
+  assert.match(removeLeftoverContainers({ run: failing('rm') }).problem, /docker couldn't remove containers abc \(permission denied\)/);
+  assert.match(removeLeftoverContainers({ run: () => ({ error: new Error('spawnSync docker ENOENT') }) }).problem, /ENOENT/);
 });

@@ -231,6 +231,7 @@ test('the agent always gets FACTORY_DOTNET=container and background tasks off, w
   const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), FACTORY_DOTNET: 'host', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0', GITHUB_ENV: '/runner/env', PATH: '/bin' });
   assert.equal(env.FACTORY_DOTNET, 'container');
   assert.equal(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
+  assert.ok(Number(env.BASH_DEFAULT_TIMEOUT_MS) > 30 * 60 * 1000 && Number(env.BASH_MAX_TIMEOUT_MS) >= Number(env.BASH_DEFAULT_TIMEOUT_MS), 'the Bash tool outlasts the wrapper');
   assert.equal(env.GITHUB_ENV, undefined);
   assert.equal(env.PATH, '/bin');
 });

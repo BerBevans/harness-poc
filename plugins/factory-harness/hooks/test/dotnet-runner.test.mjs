@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { buildArguments, CHECKS_SCRIPT, splitChecks, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
 import { FORMAT_BUDGET_SECONDS, formatFiles } from '../format-on-commit.mjs';
-import { FORMAT_SCRIPT } from '../../ci/dotnet.mjs';
+import { FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT } from '../../ci/dotnet.mjs';
 import { decideStop } from '../verify-before-stop.mjs';
 
 const ENV = { FACTORY_DOTNET: 'container', FACTORY_BASE_SHA: 'a'.repeat(40), PATH: '/bin', GITHUB_ENV: '/runner/env', GITHUB_OUTPUT: '/runner/out' };
@@ -126,7 +126,7 @@ test('the worktree is unchanged from the base only at the base commit, with noth
 
 test('the Stop hook checks nothing when the worktree is the base commit', () => {
   let built = false;
-  const deps = { env: {}, repoRoot: () => '/repo', unchangedFromBase: () => true, findSolution: () => { built = true; return 'App.slnx'; } };
+  const deps = { env: {}, sweep: () => null, repoRoot: () => '/repo', unchangedFromBase: () => true, findSolution: () => { built = true; return 'App.slnx'; } };
   assert.equal(decideStop({}, deps), null);
   assert.equal(built, false);
 });
@@ -138,7 +138,7 @@ test('in a factory run, the format hook formats in one container, within its own
   const runs = [];
   const runner = (env, options) => (repo, args, timeoutSeconds, extra) => { runs.push({ env, options, repo, args, timeoutSeconds, extra }); return { ok: true, output: '' }; };
   formatFiles(root, ['src/A.cs'], ENV, runner);
-  assert.deepEqual(runs, [{ env: ENV, options: { budgetSeconds: FORMAT_BUDGET_SECONDS }, repo: root,
+  assert.deepEqual(runs, [{ env: ENV, options: { budgetSeconds: FORMAT_BUDGET_SECONDS, namePrefix: FORMAT_HOOK_CONTAINER }, repo: root,
     args: ['-c', FORMAT_SCRIPT, 'format', 'App.slnx', 'src/A.cs'], timeoutSeconds: FORMAT_BUDGET_SECONDS, extra: { entrypoint: 'sh' } }]);
   // The container must be removed before Claude Code kills the hook, so the budget sits under its timeout.
   const hooks = JSON.parse(fs.readFileSync(new URL('../hooks.json', import.meta.url), 'utf8'));
