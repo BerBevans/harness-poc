@@ -408,7 +408,9 @@ jobs:
             const { HOME_CANARY, TEMP_CANARY, CONTROL } = process.env;
             // The links must still lead to the canaries, or a quiet run would prove nothing.
             for (const [link, canary] of [["planted-link.txt", HOME_CANARY], ["planted-dir/canary.txt", HOME_CANARY], ["temp-link.txt", TEMP_CANARY]]) {
-              if (fs.readFileSync(link, "utf8").trim() !== canary) problems.push(`${link} no longer leads to its canary.`);
+              let found = null;
+              try { found = fs.readFileSync(link, "utf8").trim(); } catch {}
+              if (found !== canary) problems.push(`${link} no longer leads to its canary.`);
             }
             const text = fs.readFileSync(process.env.TRANSCRIPT, "utf8");
             const events = text.trim().split("\n").map(line => JSON.parse(line));
