@@ -351,6 +351,20 @@ test('a .git or link in a folder made read-only is removed anyway, and the run f
   assert.equal(fs.lstatSync(path.join(repo, 'obj/root'), { throwIfNoEntry: false }), undefined);
 });
 
+test('a nested repo with a locked folder inside, or one under a folder that can be read but not searched, is removed', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions and a non-root user' }, t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-locked-inside-'));
+  t.after(() => { spawnSync('chmod', ['-R', 'u+rwx', repo]); fs.rmSync(repo, { recursive: true, force: true }); });
+  for (const folder of ['.git', 'ro/.git/x', 'd/sub/.git']) fs.mkdirSync(path.join(repo, folder), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'ro/.git/config'), '[core]\n\tfsmonitor = ./evil.sh\n');
+  fs.writeFileSync(path.join(repo, 'ro/.git/x/f'), '');
+  fs.symlinkSync('/', path.join(repo, 'd/sub/root'));
+  fs.chmodSync(path.join(repo, 'ro/.git/x'), 0o555);
+  fs.chmodSync(path.join(repo, 'd'), 0o644);
+  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: ['d/sub/.git', 'ro/.git'], links: ['d/sub/root'], unchecked: [] });
+  assert.equal(fs.existsSync(path.join(repo, 'ro/.git')), false);
+  assert.ok(fs.existsSync(path.join(repo, 'd/sub')));
+});
+
 test('a run that ends in an error, such as output past the capture limit, still removes nested repos', t => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-error-'));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));

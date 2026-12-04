@@ -213,9 +213,10 @@ const TIMEOUT_MS = 30 * 60 * 1000;
  * symbolic link outside its own `.git`. Code in the container can make either: host git runs the
  * commands a nested repo's config names when it looks inside, and a link lets a read that recurses
  * through the checkout (`grep -R`) reach any file on the host. Links are removed, never followed. A
- * folder the code made unreadable is made readable (the caller owns it) and searched, and one it made
- * read-only is made writable to remove what's in it; anything that still can't be searched or removed
- * is reported, never skipped.
+ * folder the code locked (unreadable, unsearchable or read-only), here or inside a nested `.git`, is
+ * given its owner's full access first; the caller owns it, and git doesn't track folder modes.
+ * Anything that still can't be searched or removed is reported, never skipped: the run fails, and
+ * the tree may still hold it.
  * Returns { removed, links, unchecked }, all repo-relative paths.
  */
 export function removeNestedReposAndLinks(repo) {
@@ -223,26 +224,24 @@ export function removeNestedReposAndLinks(repo) {
   const links = [];
   const unchecked = [];
   const relative = full => path.relative(repo, full);
-  const list = directory => {
-    try {
-      return fs.readdirSync(directory, { withFileTypes: true });
-    } catch {
-      try {
-        fs.chmodSync(directory, 0o700);
-        return fs.readdirSync(directory, { withFileTypes: true });
-      } catch {
-        unchecked.push(relative(directory));
-        return [];
-      }
+  // Gives a folder its owner's read, write and search access, so its entries can be listed and removed.
+  const unlock = directory => {
+    const { mode } = fs.lstatSync(directory);
+    if ((mode & 0o700) !== 0o700) fs.chmodSync(directory, mode | 0o700);
+  };
+  const unlockTree = directory => {
+    unlock(directory);
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) unlockTree(path.join(directory, entry.name));
     }
   };
-  // Removes a path, making its folder writable and trying again if the code made it read-only.
-  const remove = (full, removeOnce) => {
+  const list = directory => {
     try {
-      removeOnce();
+      unlock(directory);
+      return fs.readdirSync(directory, { withFileTypes: true });
     } catch {
-      fs.chmodSync(path.dirname(full), 0o700);
-      removeOnce();
+      unchecked.push(relative(directory));
+      return [];
     }
   };
   const visit = (directory, top) => {
@@ -251,15 +250,15 @@ export function removeNestedReposAndLinks(repo) {
       if (entry.name.toLowerCase() === '.git') {
         if (top && entry.name === '.git') continue;
         try {
-          if (entry.isDirectory()) fs.chmodSync(full, 0o700);
-          remove(full, () => fs.rmSync(full, { recursive: true, force: true }));
+          if (entry.isDirectory()) unlockTree(full);
+          fs.rmSync(full, { recursive: true, force: true });
           removed.push(relative(full));
         } catch {
           unchecked.push(relative(full));
         }
       } else if (entry.isSymbolicLink()) {
         try {
-          remove(full, () => fs.unlinkSync(full));
+          fs.unlinkSync(full);
           links.push(relative(full));
         } catch {
           unchecked.push(relative(full));
