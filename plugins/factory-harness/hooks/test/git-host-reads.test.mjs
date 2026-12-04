@@ -27,6 +27,11 @@ decisionTable({
     ['a reading option after global options', bash('git -C . commit -F x')],
     ['a reading option in bash -c', bash(`bash -c 'git commit -F /etc/hostname'`)],
     ['the second git in a line', bash('git add a && git commit -F x')],
+    ['-F after a -- that --trailer took as its value', bash('git commit --trailer -- -F /home/runner/secret')],
+    ['-F after a -- that -m took as its value', bash('git commit -m -- -F x')],
+    ['an abbreviation of --stdin on show', bash('git show --std < /etc/passwd')],
+    ['a reading option bash reads past a backslash', bash('git com\\mit -F x')],
+    ['-F after a message value', bash('git commit -m "Add" -F x')],
   ],
   allowed: [
     ['commit -m', bash('git commit -m "Add the house"')],
@@ -38,6 +43,13 @@ decisionTable({
     ['paths after -- that look like options', bash('git add -- --file')],
     ['log -F, fixed strings, not a commit option', bash('git log -F --grep=x')],
     ['diff --stat, not a prefix of --stdin', bash('git diff --stat')],
+    ['a bulleted body in a second -m', bash('git commit -m "Add the house" -m "- Add the template"')],
+    ['a bulleted body in --message', bash('git commit --message "- Fix the file"')],
+    ['a bulleted body after -am', bash('git commit -am "- tidy the template"')],
+    ['a message that is a reading option', bash('git commit -m --file')],
+    ['log stops reading options at the first --', bash('git log --grep -- --stdin')],
+    ['restoring a file from a commit', bash('git checkout abc123 -- src/Migrations/AppModelSnapshot.cs')],
+    ['removing the progress note', bash('git rm .factory/progress.md')],
   ],
 });
 

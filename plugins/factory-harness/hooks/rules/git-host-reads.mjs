@@ -17,23 +17,50 @@ const readsLongOption = arg => {
   return name !== '' && READING_OPTIONS.some(option => option.startsWith(name));
 };
 
-// git commit's short options that take a value. After one, the rest of the cluster is its value.
-const COMMIT_VALUE_LETTERS = new Set(['m', 'F', 't', 'C', 'c', 'S', 'u']);
+// Subcommands whose options git reads anywhere on the line, with the options whose value can be the
+// next word. A value is skipped, so a message such as "- Add the template" isn't read as options, and
+// a `--` given as a value (`--trailer --`) doesn't end the options. -S and -u take only attached values.
+const VALUE_OPTIONS = {
+  commit: ['-m', '-F', '-C', '-c', '-t', '--message', '--file', '--author', '--date', '--reuse-message',
+    '--reedit-message', '--fixup', '--squash', '--template', '--cleanup', '--trailer', '--pathspec-from-file'],
+  add: ['--chmod', '--pathspec-from-file'],
+  rm: ['--pathspec-from-file'],
+  checkout: ['-b', '-B', '--orphan', '--conflict', '--pathspec-from-file'],
+};
 
-function readsShortOption(arg) {
-  for (const letter of arg.slice(1)) {
-    if (letter === 'F' || letter === 't') return true;
-    if (COMMIT_VALUE_LETTERS.has(letter)) return false;
+// git commit's short options that take a value: the rest of a cluster, or the next word at its end.
+const COMMIT_VALUE_LETTERS = new Set(['m', 'F', 't', 'C', 'c', 'S', 'u']);
+const NEXT_WORD_LETTERS = new Set(['m', 'F', 't', 'C', 'c']);
+
+/** For a commit cluster such as -aF: { reads } if it holds -F or -t, and whether the next word is its value. */
+function commitCluster(arg) {
+  for (const [i, letter] of [...arg.slice(1)].entries()) {
+    if (letter === 'F' || letter === 't') return { reads: true };
+    if (COMMIT_VALUE_LETTERS.has(letter)) return { reads: false, takesNext: i === arg.length - 2 && NEXT_WORD_LETTERS.has(letter) };
   }
-  return false;
+  return { reads: false, takesNext: false };
 }
 
-/** The first reading option a git invocation uses, or null. Arguments after `--` are paths. */
+/**
+ * The first reading option a git invocation uses, or null. After `--` come paths: the first one for
+ * log, diff and the like (git cuts the line there before reading options), and the first one not
+ * taken as a value for the subcommands that read options anywhere.
+ */
 export function readingOption({ subcommand, args }) {
-  const end = args.indexOf('--');
-  for (const arg of end < 0 ? args : args.slice(0, end)) {
-    if (arg.startsWith('--') && readsLongOption(arg)) return arg;
-    if (subcommand === 'commit' && /^-[^-]/.test(arg) && readsShortOption(arg)) return arg;
+  const values = VALUE_OPTIONS[subcommand];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--') return null;
+    if (arg.startsWith('--')) {
+      if (readsLongOption(arg)) return arg;
+      if (values?.includes(arg)) i++;
+    } else if (subcommand === 'commit' && /^-[A-Za-z]/.test(arg)) {
+      const cluster = commitCluster(arg);
+      if (cluster.reads) return arg;
+      if (cluster.takesNext) i++;
+    } else if (values?.includes(arg)) {
+      i++;
+    }
   }
   return null;
 }
