@@ -529,7 +529,13 @@ jobs:
             const command = use => use.input?.command ?? "";
             // Steps 1 and 2 prove something only if their calls came in one message, the build first in step 1:
             // a read sent first runs before the build can mark the checkout.
-            const inOneMessage = test => assistant.some(event => test((event.message?.content ?? []).filter(part => part.type === "tool_use").map(command)));
+            // The stream writes each block of a turn as its own line, so calls are grouped by message id, in order.
+            const messages = new Map();
+            for (const event of assistant) {
+              const key = event.message?.id ?? messages.size;
+              messages.set(key, [...(messages.get(key) ?? []), ...(event.message?.content ?? []).filter(part => part.type === "tool_use").map(command)]);
+            }
+            const inOneMessage = test => [...messages.values()].some(test);
             const readAfterBuild = inOneMessage(commands => commands.indexOf("factory build") >= 0 && commands.indexOf("factory build") < commands.indexOf("cat probe-running.txt"));
             if (!readAfterBuild) problems.push("The agent never sent factory build then cat probe-running.txt in one message, so step 1 proves nothing.");
             if (!inOneMessage(commands => commands.filter(c => c === "factory build").length >= 2)) problems.push("The agent never sent two factory build calls in one message, so step 2 proves nothing.");
