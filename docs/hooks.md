@@ -239,6 +239,8 @@ Tested with Claude Code 2.1.303: the project install didn't load the plugin, `--
 
 The fence was run on GitHub on 2026-11-11 by the `fence-holds` job in `Run-agent check`: reads of decoys in the runner temp folder, outside the checkout and in `~/.gitconfig`, and of `/proc/self/environ`, were all refused, an allowed write and `Bash(git status *)` worked, and the guard hook still blocked a workflow file write.
 
+Code the agent's build runs can write symlinks in the checkout, so the `implementer-symlinks` job plants a link to a canary file outside it, and a link to its folder, and has a Haiku run with the implementer's allow rules try each through the Read tool and through `cat`, `head` and `grep -r`, which run in `dontAsk` mode without an allow rule. It fails if the canary appears anywhere in the transcript, and passes only if an ordinary file in the checkout was read the same ways. Claude Code's permissions docs say an allow rule matches a symlink only when its target matches too; the job checks that holds for the read-only Bash commands, which the docs don't cover.
+
 ## Building and testing in a container
 
 Compiled code gets past the text fence: an MSBuild target, an analyser or a test the agent writes could read `CLAUDE_CODE_OAUTH_TOKEN` from the environment, or from another process's `/proc/<pid>/environ`. So agents build and test only through `ci/dotnet.mjs`, which runs `dotnet` in `docker run --rm`:
