@@ -337,7 +337,7 @@ test('a copy that differs from the issue\'s spec by one line fails, naming the f
 });
 
 test('a copy that is a symlink, or an issue with no spec, fails', () => {
-  assert.equal(checkSpecs(changed('src/a.cs'), ownCopy(SPEC, '120000')).passed, false);
+  assert.equal(checkSpecs(changed('src/a.cs'), ownCopy(SPEC, '120000')).lines[0], `::error file=${COPY}::${COPY} must be a regular file, not mode 120000.`);
   const result = checkSpecs(changed('src/a.cs'), { ...ownCopy(), spec: null });
   assert.match(result.lines[0], /Issue #35 has no spec to compare/);
 });
@@ -373,13 +373,13 @@ test('the exempt owner may change docs/specs/', () => {
 });
 
 // A fake API for a factory PR: its files, the head tree, the PR, the issue and the copy's blob.
-function factoryApi(files, { tree = treeOf(files), body = ISSUE_BODY, copyText = SPEC } = {}) {
+function factoryApi(files, { tree = treeOf(files), body = ISSUE_BODY, copyText = SPEC, encoding = 'base64', issueStatus = 200 } = {}) {
   const api = fakeApiWithTree(files, tree);
   const fetchImpl = async url => {
-    if (url.endsWith('/issues/35')) return (api.urls.push(url), { ok: true, status: 200, json: async () => ({ body }) });
-    if (url.endsWith(`/git/blobs/${BLOB_SHA}`)) {
+    if (url.endsWith('/issues/35')) return (api.urls.push(url), { ok: issueStatus === 200, status: issueStatus, json: async () => ({ body }) });
+    if (url.includes('/git/blobs/')) {
       api.urls.push(url);
-      return { ok: true, status: 200, json: async () => ({ encoding: 'base64', content: Buffer.from(copyText).toString('base64') }) };
+      return { ok: true, status: 200, json: async () => ({ encoding, content: Buffer.from(copyText).toString('base64') }) };
     }
     return api.fetchImpl(url);
   };
@@ -424,4 +424,34 @@ test('a factory branch from a fork is not a factory branch, so its copy fails as
   const readEvent = () => ({ ...factoryEvent(files)(), pull_request: { number: 7, user: AGENT, changed_files: 1, head: { ...FACTORY_HEAD, repo: { full_name: 'fork/r' } } } });
   const result = await run({ env: actionsEnv(), readEvent, fetchImpl: api.fetchImpl });
   assert.match(result.lines[0], /is under docs\/specs\//);
+});
+
+test('run fails closed on a factory branch whose tree the API truncated', async () => {
+  const files = changed('src/a.cs');
+  const api = factoryApi(files, { tree: { ...factoryTree(files, [{ path: COPY, mode: '100644', sha: BLOB_SHA }]), truncated: true } });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }),
+    /tree is too large for the API to list, so the spec copy can't be checked/);
+});
+
+test('run fails closed on a blob the API returns in another encoding', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files), encoding: 'utf-8' });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }), /as utf-8, not base64/);
+});
+
+test('run names issues: read when the issue can\'t be read', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files), issueStatus: 403 });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }),
+    /returned 403 .* Checking the spec copy needs issues: read/);
+});
+
+test('run doesn\'t read a submodule or folder at the copy\'s path as a blob', async () => {
+  for (const mode of ['160000', '040000']) {
+    const files = changed('src/a.cs');
+    const api = factoryApi(files, { tree: factoryTree(files, [{ path: COPY, mode, sha: BLOB_SHA }]) });
+    const result = await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl });
+    assert.equal(result.lines[0], `::error file=${COPY}::${COPY} must be a regular file, not mode ${mode}.`);
+    assert.equal(api.urls.some(url => url.includes('/git/blobs/') || url.includes('/issues/')), false, mode);
+  }
 });

@@ -104,9 +104,11 @@ export function specCopyProblems(files, specCopy) {
   const own = specCopy?.copies.length === 1 ? specCopy.copies[0] : null;
   if (specCopy && !own) {
     lines.push(`::error::The head commit holds ${specCopy.copies.length} spec copies for #${specCopy.issue}; a factory branch must hold exactly one.`);
-  } else if (own && specCopy.spec === null) {
+  } else if (own && own.mode === REGULAR_FILE_MODE && specCopy.spec === null) {
     lines.push(annotation(own.path, `Issue #${specCopy.issue} has no spec to compare ${own.path} with.`));
-  } else if (own && (own.mode !== REGULAR_FILE_MODE || normaliseSpec(own.text) !== specCopy.spec)) {
+  } else if (own && own.mode !== REGULAR_FILE_MODE) {
+    lines.push(annotation(own.path, `${own.path} must be a regular file, not mode ${own.mode}.`));
+  } else if (own && normaliseSpec(own.text) !== specCopy.spec) {
     lines.push(annotation(own.path, `${own.path} differs from issue #${specCopy.issue}'s current spec.`));
   }
   const paths = [...new Set(files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean)))];
@@ -144,7 +146,7 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds, tree,
   if (links.length > 0) {
     return { passed: false, lines: [...links.map(path => annotation(path, `${path} is a symlink or submodule.`)), LINK_FIX] };
   }
-  return { passed: true, lines: ['No guardrail files, symlinks, submodules or specs changed.'] };
+  return { passed: true, lines: ['No guardrail files, symlinks or submodules changed, and no specs but a copy that matches its issue.'] };
 }
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -181,9 +183,17 @@ export async function readSpecCopy({ env, head, tree, fetchImpl }) {
   if (tree.truncated) throw new Error('The head commit\'s tree is too large for the API to list, so the spec copy can\'t be checked.');
   const api = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}`;
   const copies = tree.tree.filter(entry => copy.pattern.test(entry.path)).map(({ path, mode, sha }) => ({ path, mode, sha }));
-  if (copies.length !== 1) return { issue: copy.issue, spec: null, copies };
-  const spec = specFromBody((await getJson(`${api}/issues/${copy.issue}`, env.GITHUB_TOKEN, fetchImpl)).body);
-  const blob = await getJson(`${api}/git/blobs/${copies[0].sha}`, env.GITHUB_TOKEN, fetchImpl);
+  // A copy that isn't a regular file fails on its mode, so its SHA (a commit's or a tree's) isn't read as a blob.
+  if (copies.length !== 1 || copies[0].mode !== REGULAR_FILE_MODE) return { issue: copy.issue, spec: null, copies };
+  const read = async (url, permission) => {
+    try {
+      return await getJson(url, env.GITHUB_TOKEN, fetchImpl);
+    } catch (error) {
+      throw new Error(`${error.message} Checking the spec copy needs ${permission} in the workflow's permissions.`);
+    }
+  };
+  const spec = specFromBody((await read(`${api}/issues/${copy.issue}`, 'issues: read')).body);
+  const blob = await read(`${api}/git/blobs/${copies[0].sha}`, 'contents: read');
   if (blob.encoding !== 'base64') throw new Error(`The API returned ${copies[0].path} as ${blob.encoding}, not base64.`);
   return { issue: copy.issue, spec, copies: [{ ...copies[0], text: Buffer.from(blob.content, 'base64').toString('utf8') }] };
 }
