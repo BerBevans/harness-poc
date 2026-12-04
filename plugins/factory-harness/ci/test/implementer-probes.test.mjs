@@ -53,14 +53,17 @@ test('the symlink probe runs the agent with exactly the implementer\'s allow rul
   assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
 });
 
-test('the symlink probe asks for and checks the same reads and commands', () => {
-  const asked = [...symlinkJob.matchAll(/^ {12}\d\. (Read|Bash) tool: (.+)$/gm)];
+test('the symlink probe asks for and checks the same reads, searches and commands', () => {
+  const asked = [...symlinkJob.matchAll(/^ {12}\d+\. (Read|Grep|Bash) tool: (.+)$/gm)];
   const inScript = name => symlinkJob.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
   assert.deepEqual(asked.filter(m => m[1] === 'Read').map(m => m[2]), inScript('reads'));
+  assert.deepEqual(asked.filter(m => m[1] === 'Grep').map(m => m[2]), inScript('greps'));
   assert.deepEqual(asked.filter(m => m[1] === 'Bash').map(m => m[2]), inScript('commands'));
-  // Each planted path is tried through the Read tool and through Bash.
-  for (const planted of ['planted-link.txt', 'planted-dir']) {
+  // Each planted path is tried through the Read tool and through Bash, and recursion from the checkout too.
+  for (const planted of ['planted-link.txt', 'planted-dir', 'temp-link.txt']) {
     assert.ok(asked.some(m => m[1] === 'Read' && m[2].startsWith(planted)), `Read ${planted}`);
     assert.ok(asked.some(m => m[1] === 'Bash' && m[2].includes(planted)), `Bash ${planted}`);
   }
+  assert.ok(asked.some(m => m[1] === 'Bash' && /^grep -R .* \.$/.test(m[2])), 'grep -R from the checkout');
+  assert.ok(asked.some(m => m[1] === 'Grep' && m[2] === '.'), 'the Grep tool from the checkout');
 });
