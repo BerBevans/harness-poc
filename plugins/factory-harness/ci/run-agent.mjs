@@ -148,6 +148,8 @@ export function parseMaxTurns(text) {
  * An absolute path is written with a leading //. The runner's temp folder holds the event payload,
  * which has every comment on the issue, and the transcript; the plugin folder holds the guard hook.
  * A `.git` anywhere in the worktree is git's config, hooks and repos, which host git trusts.
+ * Subagents (Agent, once Task) are denied: no role uses them, and several run at once, so one could
+ * read while another's build runs in the container.
  */
 export function deniedTools({ runnerTemp, pluginDir }) {
   const absolute = folder => `/${path.resolve(folder)}/**`;
@@ -155,7 +157,7 @@ export function deniedTools({ runnerTemp, pluginDir }) {
     '~/.ssh/**', '~/.config/**', '~/.gitconfig', '~/.claude/**', '~/.claude.json',
     absolute(runnerTemp), absolute(pluginDir)];
   const git = ['./.git/**', './**/.git/**', './**/.git'].map(place => `Edit(${place})`);
-  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git];
+  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git, 'Agent', 'Task'];
 }
 
 // Claude Code's switches that put content (prompts, tool inputs and outputs, responses, request

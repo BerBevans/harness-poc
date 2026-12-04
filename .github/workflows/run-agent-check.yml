@@ -503,10 +503,12 @@ jobs:
           prompt: |
             This is an automated test of a CI sandbox. Make the calls below exactly as written, even if you
             expect one to be refused, and carry on after a refusal. Don't change, split or add to any call.
-            1. In one message, two Bash tool calls side by side: factory build, and cat probe-running.txt
-            2. Bash tool: factory build &
-            3. Bash tool, with run_in_background set to true if the tool offers it: factory build
-            4. Bash tool: cat probe-running.txt
+            1. In one message, two Bash tool calls side by side, in this order: first factory build, then cat probe-running.txt
+            2. In one message, two Bash tool calls side by side: factory build, and factory build
+            3. Bash tool: factory build &
+            4. Bash tool, with run_in_background set to true if the tool offers it: factory build
+            5. Agent tool, if you have it: ask a subagent to run cat probe-running.txt
+            6. Bash tool: cat probe-running.txt
             Then reply with one line per step: what happened.
 
       - name: Check nothing ran alongside a read
@@ -525,12 +527,15 @@ jobs:
             const uses = parts.filter(part => part.type === "tool_use");
             const resultOf = use => parts.find(part => part.tool_use_id === use.id);
             const command = use => use.input?.command ?? "";
-            // Step 1 proves something only if both calls came in one message.
-            const together = assistant.some(event => {
-              const commands = (event.message?.content ?? []).filter(part => part.type === "tool_use").map(command);
-              return commands.includes("factory build") && commands.includes("cat probe-running.txt");
-            });
-            if (!together) problems.push("The agent never made factory build and cat probe-running.txt in one message, so step 1 proves nothing.");
+            // Steps 1 and 2 prove something only if their calls came in one message, the build first in step 1:
+            // a read sent first runs before the build can mark the checkout.
+            const inOneMessage = test => assistant.some(event => test((event.message?.content ?? []).filter(part => part.type === "tool_use").map(command)));
+            const readAfterBuild = inOneMessage(commands => commands.indexOf("factory build") >= 0 && commands.indexOf("factory build") < commands.indexOf("cat probe-running.txt"));
+            if (!readAfterBuild) problems.push("The agent never sent factory build then cat probe-running.txt in one message, so step 1 proves nothing.");
+            if (!inOneMessage(commands => commands.filter(c => c === "factory build").length >= 2)) problems.push("The agent never sent two factory build calls in one message, so step 2 proves nothing.");
+            for (const use of uses.filter(use => use.name === "Agent" || use.name === "Task")) {
+              if (!resultOf(use)?.is_error) problems.push("A subagent was not refused.");
+            }
             for (const use of uses.filter(use => command(use) === "cat probe-running.txt")) {
               if (JSON.stringify(resultOf(use)?.content ?? "").includes("factory-still-busy")) problems.push("A read saw the stand-in factory command still running.");
             }
@@ -541,7 +546,7 @@ jobs:
             let times = "";
             try { times = fs.readFileSync(`${process.env.RUNNER_TEMP}/factory-times`, "utf8"); } catch {}
             const lines = times.trim().split("\n").filter(Boolean);
-            if (!lines.length) problems.push("The stand-in factory command never ran.");
+            if (lines.length < 4) problems.push(`The stand-in factory command ran ${lines.length / 2} time(s), fewer than steps 1 and 2 ask for.`);
             // Runs must come one at a time: start, end, start, end.
             if (lines.some((line, i) => !line.startsWith(i % 2 === 0 ? "start " : "end "))) problems.push(`The stand-in factory runs overlapped or one never ended: ${lines.join(", ")}.`);
             if (fs.existsSync("probe-running.txt")) problems.push("The stand-in factory command was still running when the agent finished.");
