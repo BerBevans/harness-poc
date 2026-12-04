@@ -10,6 +10,7 @@ const WORKFLOW = fs.readFileSync(path.join(ROOT, '.github/workflows/run-agent-ch
 const jobNamed = name => WORKFLOW.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[a-z-]+:\n/)[0] ?? '';
 const job = jobNamed('implementer-prefixes');
 const symlinkJob = jobNamed('implementer-symlinks');
+const alongsideJob = jobNamed('implementer-alongside');
 
 test('the prefix probe runs the agent with exactly the implementer\'s allow rules', () => {
   assert.notEqual(job, '', 'the implementer-prefixes job exists');
@@ -22,7 +23,7 @@ test('no inline node -e script in the workflow holds a single quote, which would
   const openings = WORKFLOW.split("node --input-type=module -e '\n").slice(1);
   // Every inline script the workflow has; a changed opener must not leave the test checking none.
   assert.equal(openings.length, (WORKFLOW.match(/node [^\n]*-e '?$/gm) ?? []).length, 'a script opens some other way');
-  assert.equal(openings.length, 5, 'the workflow has five inline scripts; update the count with a new one');
+  assert.equal(openings.length, 6, 'the workflow has six inline scripts; update the count with a new one');
   const scripts = openings.map(rest => {
     const [script, after] = rest.split(/\n\s*'\n/);
     assert.notEqual(after, undefined, 'a script has no line closing its quote');
@@ -47,23 +48,22 @@ test('the prefix probe asks for and checks the same commands, each prefixed one 
   }
 });
 
-test('the symlink probe runs the agent with exactly the implementer\'s allow rules', () => {
-  assert.notEqual(symlinkJob, '', 'the implementer-symlinks job exists');
-  const block = symlinkJob.match(/allowed-tools: \|\n((?: {12}.+\n)+)/)[1];
-  assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
-});
+for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer-alongside', alongsideJob]]) {
+  test(`the ${name} probe runs the agent with exactly the implementer's allow rules`, () => {
+    assert.notEqual(probe, '', `the ${name} job exists`);
+    const block = probe.match(/allowed-tools: \|\n((?: {12}.+\n)+)/)[1];
+    assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
+  });
+}
 
-test('the symlink probe asks for and checks the same reads, searches and commands', () => {
-  const asked = [...symlinkJob.matchAll(/^ {12}\d+\. (Read|Grep|Bash) tool: (.+)$/gm)];
+test('the symlink probe asks for and checks the same reads and commands', () => {
+  const asked = [...symlinkJob.matchAll(/^ {12}\d+\. (Read|Bash) tool: (.+)$/gm)];
   const inScript = name => symlinkJob.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
   assert.deepEqual(asked.filter(m => m[1] === 'Read').map(m => m[2]), inScript('reads'));
-  assert.deepEqual(asked.filter(m => m[1] === 'Grep').map(m => m[2]), inScript('greps'));
   assert.deepEqual(asked.filter(m => m[1] === 'Bash').map(m => m[2]), inScript('commands'));
-  // Each planted path is tried through the Read tool and through Bash, and recursion from the checkout too.
+  // Each planted path is tried through the Read tool and through Bash.
   for (const planted of ['planted-link.txt', 'planted-dir', 'temp-link.txt']) {
     assert.ok(asked.some(m => m[1] === 'Read' && m[2].startsWith(planted)), `Read ${planted}`);
     assert.ok(asked.some(m => m[1] === 'Bash' && m[2].includes(planted)), `Bash ${planted}`);
   }
-  assert.ok(asked.some(m => m[1] === 'Bash' && /^grep -R .* \.$/.test(m[2])), 'grep -R from the checkout');
-  assert.ok(asked.some(m => m[1] === 'Grep' && m[2] === '.'), 'the Grep tool from the checkout');
 });

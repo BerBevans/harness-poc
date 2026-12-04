@@ -18,8 +18,9 @@ import * as destructiveGit from './rules/destructive-git.mjs';
 import * as gitConfig from './rules/git-config.mjs';
 import * as gitHostReads from './rules/git-host-reads.mjs';
 import * as windowsPrograms from './rules/windows-programs.mjs';
+import * as factoryBackground from './rules/factory-background.mjs';
 
-const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, destructiveGit, gitHostReads];
+const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, destructiveGit, gitHostReads, factoryBackground];
 
 // Commands longer than this are denied before any rule reads them. The rules' cost grows faster
 // than the command's length, and a hook that runs past its timeout blocks the call anyway, so this

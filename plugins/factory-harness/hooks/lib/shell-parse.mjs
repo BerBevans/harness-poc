@@ -79,7 +79,9 @@ export function parseShell(source) {
   if (/[^ \t;&|()]\\\n/.test(source)) throw new ShellParseError('a line continuation inside a word');
   // One straight before an operator character can join two operators (| and & into |&).
   if (/\\\n[&|;<>]/.test(source)) throw new ShellParseError('a line continuation inside an operator');
-  const sink = { commands: [], functions: new Map(), data: [] };
+  // asynchronous: the constructs that leave something running after bash returns (& and coproc)
+  // or alongside the command (<(...) and >(...)), at any depth.
+  const sink = { commands: [], functions: new Map(), data: [], asynchronous: [] };
   try {
     new Parser(source, 0, sink).parseList(null);
   } catch (error) {
@@ -154,6 +156,7 @@ class Parser {
       if (operator) {
         this.pos += operator[0].length;
         pipedFrom = operator[0] === '|' || operator[0] === '|&' ? last : null;
+        if (operator[0] === '&') this.sink.asynchronous.push('&');
         continue;
       }
       last = this.parseCommand(pipedFrom);
@@ -208,6 +211,7 @@ class Parser {
       if (word === null) return false;
       if (PREFIX_WORDS.has(word)) {
         this.pos += word.length;
+        if (word === 'coproc') this.sink.asynchronous.push('coproc');
         if (word === 'time') {
           this.skipBlanks(); if (this.atWord('-p')) this.pos += 2;
           this.skipBlanks(); if (this.atWord('--')) this.pos += 2;
@@ -397,6 +401,7 @@ class Parser {
       }
       if ((c === '<' || c === '>') && this.peek(1) === '(') {
         const from = this.pos;
+        this.sink.asynchronous.push(`${c}(...)`);
         this.pos += 2; this.substitution();
         value += this.src.slice(from, this.pos); dynamic = true; continue;
       }

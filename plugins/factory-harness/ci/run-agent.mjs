@@ -62,8 +62,9 @@ export const gitEnvironment = () => Object.fromEntries([
 
 /**
  * The environment the agent (and so its hooks) runs with: without the runner's file commands or the
- * caller's GIT_CONFIG_* settings, and with FACTORY_DOTNET=container and GIT_SETTINGS set last, so a
- * caller can't switch them off. Throws without a full FACTORY_BASE_SHA, which the hooks need to pin
+ * caller's GIT_CONFIG_* settings, and with FACTORY_DOTNET=container, background tasks off and
+ * GIT_SETTINGS set last, so a caller can't switch them off. Background tasks off: the agent reads only
+ * while nothing of its code runs in the build container (the guard's factory-background rule backs it). Throws without a full FACTORY_BASE_SHA, which the hooks need to pin
  * the build image.
  */
 export function agentEnvironment(env) {
@@ -71,7 +72,7 @@ export function agentEnvironment(env) {
     throw new Error('FACTORY_BASE_SHA must be the full SHA of the trusted commit the run starts from, so the hooks can pin the build image.');
   }
   const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG')));
-  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', ...gitEnvironment() });
+  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...gitEnvironment() });
 }
 
 /** Installs the pinned Claude Code into `toolDir`, unless it's there already. Returns the command to run. */
@@ -147,6 +148,8 @@ export function parseMaxTurns(text) {
  * An absolute path is written with a leading //. The runner's temp folder holds the event payload,
  * which has every comment on the issue, and the transcript; the plugin folder holds the guard hook.
  * A `.git` anywhere in the worktree is git's config, hooks and repos, which host git trusts.
+ * Subagents (Agent, once Task) are denied: no role uses them, and several run at once, so one could
+ * read while another's build runs in the container.
  */
 export function deniedTools({ runnerTemp, pluginDir }) {
   const absolute = folder => `/${path.resolve(folder)}/**`;
@@ -154,7 +157,7 @@ export function deniedTools({ runnerTemp, pluginDir }) {
     '~/.ssh/**', '~/.config/**', '~/.gitconfig', '~/.claude/**', '~/.claude.json',
     absolute(runnerTemp), absolute(pluginDir)];
   const git = ['./.git/**', './**/.git/**', './**/.git'].map(place => `Edit(${place})`);
-  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git];
+  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git, 'Agent', 'Task'];
 }
 
 // Claude Code's switches that put content (prompts, tool inputs and outputs, responses, request

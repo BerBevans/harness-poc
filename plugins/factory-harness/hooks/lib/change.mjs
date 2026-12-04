@@ -44,5 +44,7 @@ export function describeChange(input, context) {
     addedText: String(addedText),
     removedText: String(removedText),
     cwd: input?.cwd ?? null,
+    // Anything but absent or false counts, so a value of an unexpected type isn't read as "no".
+    background: args.run_in_background !== undefined && args.run_in_background !== false,
   };
 }
