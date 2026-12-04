@@ -1,11 +1,14 @@
 // CI backstop for the guardrail-files hook rule. Fails a PR that changes a guardrail file,
 // unless its author is exempt: the people named in EXEMPT_USER_IDS, and Dependabot. It also fails
 // any PR, from anyone, that commits a Claude Code local settings file or a factory working file.
-// A PR from anyone not exempt also fails if it adds a symlink or a submodule, whatever the path.
+// A PR from anyone not exempt also fails if it adds a symlink or a submodule, whatever the path, or
+// changes anything under docs/specs/ but its own spec copy, which must match the issue's spec.
 
 import { isGuardrailPath } from '../hooks/rules/guardrail-files.mjs';
 import { normalisePath } from '../hooks/lib/paths.mjs';
 import { annotation, exemptResult, getJson, incompleteListing, isExempt, runIfMain, runOnPullRequest } from './lib/pull-request.mjs';
+import { normaliseSpec, specFromBody } from './lib/spec-body.mjs';
+import { specCopyPattern } from './pr-size.mjs';
 
 const CHECK_NAME = 'guardrail path check';
 
@@ -81,8 +84,39 @@ export function linksCommitted(files, tree) {
   return { links: paths.filter(path => [SYMLINK_MODE, SUBMODULE_MODE].includes(modes.get(path))) };
 }
 
+// The specs folder holds each issue's spec as it merged with its code, so the repo records what was
+// built against what. Only the implementer's own copy may change there, and only to match the issue.
+const SPECS_FOLDER = 'docs/specs/';
+const REGULAR_FILE_MODE = '100644';
+
+const SPEC_FIX =
+  'The spec copy is the workflow\'s, written from the issue: restore it and leave docs/specs/ alone. ' +
+  'If the issue\'s spec changed since the copy was made, the next implementer run updates it.';
+
+/**
+ * The spec rule's failures, as job-log lines: any changed path under docs/specs/ but the branch's own
+ * copy, and on a factory branch, a head commit that doesn't hold exactly one copy matching the issue's
+ * current spec. `specCopy` is null off a factory branch, else { issue, spec, copies }, each copy being
+ * { path, mode, text } from the head commit (text only when there is exactly one).
+ */
+export function specCopyProblems(files, specCopy) {
+  const lines = [];
+  const own = specCopy?.copies.length === 1 ? specCopy.copies[0] : null;
+  if (specCopy && !own) {
+    lines.push(`::error::The head commit holds ${specCopy.copies.length} spec copies for #${specCopy.issue}; a factory branch must hold exactly one.`);
+  } else if (own && specCopy.spec === null) {
+    lines.push(annotation(own.path, `Issue #${specCopy.issue} has no spec to compare ${own.path} with.`));
+  } else if (own && (own.mode !== REGULAR_FILE_MODE || normaliseSpec(own.text) !== specCopy.spec)) {
+    lines.push(annotation(own.path, `${own.path} differs from issue #${specCopy.issue}'s current spec.`));
+  }
+  const paths = [...new Set(files.flatMap(file => [file.filename, file.previous_filename].filter(Boolean)))];
+  const others = paths.filter(path => normalisePath(path).startsWith(SPECS_FOLDER) && path !== own?.path);
+  lines.push(...others.map(path => annotation(path, `${path} is under ${SPECS_FOLDER}, which holds the specs as they merged.`)));
+  return lines.length > 0 ? [...lines, SPEC_FIX] : [];
+}
+
 /** Decides the check from data already fetched. Returns { passed, lines }. */
-export function evaluate({ author, files, changedFileCount, exemptUserIds, tree }) {
+export function evaluate({ author, files, changedFileCount, exemptUserIds, tree, specCopy = null }) {
   // Checked before the exemption, so an unlisted file can't hide a local settings file from anyone.
   const incomplete = incompleteListing(files, changedFileCount);
   if (incomplete) return incomplete;
@@ -103,12 +137,14 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds, tree 
   if (touched.length > 0) {
     return { passed: false, lines: [...touched.map(path => annotation(path, `${path} is a guardrail file.`)), FIX] };
   }
+  const specProblems = specCopyProblems(files, specCopy);
+  if (specProblems.length > 0) return { passed: false, lines: specProblems };
   const { problem, links } = linksCommitted(files, tree);
   if (problem) return { passed: false, lines: [`::error::${problem}`] };
   if (links.length > 0) {
     return { passed: false, lines: [...links.map(path => annotation(path, `${path} is a symlink or submodule.`)), LINK_FIX] };
   }
-  return { passed: true, lines: ['No guardrail files, symlinks or submodules changed.'] };
+  return { passed: true, lines: ['No guardrail files, symlinks, submodules or specs changed.'] };
 }
 
 const COMMIT_SHA = /^[0-9a-f]{40}$/;
@@ -135,6 +171,23 @@ export async function checkHeadUnchanged({ env, number, sha, fetchImpl }) {
   }
 }
 
+/**
+ * The spec rule's input from the head commit's tree, the issue and the copy's blob, or null off a
+ * factory branch. Needs issues read and contents read.
+ */
+export async function readSpecCopy({ env, head, tree, fetchImpl }) {
+  const copy = specCopyPattern(head, env.GITHUB_REPOSITORY);
+  if (!copy) return null;
+  if (tree.truncated) throw new Error('The head commit\'s tree is too large for the API to list, so the spec copy can\'t be checked.');
+  const api = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}`;
+  const copies = tree.tree.filter(entry => copy.pattern.test(entry.path)).map(({ path, mode, sha }) => ({ path, mode, sha }));
+  if (copies.length !== 1) return { issue: copy.issue, spec: null, copies };
+  const spec = specFromBody((await getJson(`${api}/issues/${copy.issue}`, env.GITHUB_TOKEN, fetchImpl)).body);
+  const blob = await getJson(`${api}/git/blobs/${copies[0].sha}`, env.GITHUB_TOKEN, fetchImpl);
+  if (blob.encoding !== 'base64') throw new Error(`The API returned ${copies[0].path} as ${blob.encoding}, not base64.`);
+  return { issue: copy.issue, spec, copies: [{ ...copies[0], text: Buffer.from(blob.content, 'base64').toString('utf8') }] };
+}
+
 export const run = ({ env, fetchImpl, ...options }) => runOnPullRequest({
   checkName: CHECK_NAME,
   env,
@@ -145,7 +198,7 @@ export const run = ({ env, fetchImpl, ...options }) => runOnPullRequest({
     if (isExempt(input.author, input.exemptUserIds)) return evaluate({ ...input, tree: null });
     const tree = await fetchTree({ env, sha: input.head?.sha, fetchImpl });
     await checkHeadUnchanged({ env, number: input.number, sha: input.head.sha, fetchImpl });
-    return evaluate({ ...input, tree });
+    return evaluate({ ...input, tree, specCopy: await readSpecCopy({ env, head: input.head, tree, fetchImpl }) });
   },
 });
 

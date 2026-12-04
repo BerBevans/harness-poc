@@ -43,7 +43,7 @@ GitHub Issues are the factory's intake. The spec author and the implementer are 
 2. Decide at spec time which scenarios are visible to the implementer and which are holdouts. Holdout drafts never go in the issue. Until the test agent and the holdout job exist, every scenario is visible.
 3. **One issue, one PR.** The spec agent estimates the change's size. If it won't fit in about 250 changed lines, it proposes a split into smaller issues and stops, and I create them. The 300-line limit stays while I review the code.
 4. Apply the `ready` label as the Definition of Ready. It removes `needs-spec` and starts the implementer, either automatically through an Action or manually.
-5. Before the implementer starts, the workflow commits the spec, the issue body above the original request, to `docs/specs/<issue>-<slug>.md`, so the spec and code merge in the same PR. A resumed run rewrites it from the current body, so answers written into the spec reach the repo. The issue stays the conversation; the repo is the record.
+5. Before the implementer starts, the workflow commits the spec, the issue body above the original request, to `docs/specs/<issue>-<slug>.md`, so the spec and code merge in the same PR. A resumed run rewrites it from the current body, so answers written into the spec reach the repo. The issue stays the conversation; the repo is the record. The guardrail path check fails a PR from anyone not exempt if its factory branch doesn't hold exactly one copy matching the issue's current spec, or if it changes anything else under `docs/specs/`.
 
 Only I can start a run. The workflow checks who applied the label or wrote the comment, as the override labels do.
 
