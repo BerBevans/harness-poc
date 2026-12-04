@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedRepos, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
 
 const SHA = 'c'.repeat(40);
 const DIGEST = `sha256:${'a'.repeat(64)}`;
@@ -226,6 +226,12 @@ test('code in the container can\'t see the host environment or write to .git', t
   const result = runInContainer({ image: BUSYBOX, repo, entrypoint: 'sh', args: ['-c', script] });
   assert.equal(result.passed, true, result.lines.join('\n'));
 
+  // A link the container makes in the repo is gone when the wrapper returns, and the run fails.
+  const linked = runInContainer({ image: BUSYBOX, repo, entrypoint: 'sh', args: ['-c', 'mkdir -p /src/obj && ln -s /etc /src/obj/etc'] });
+  assert.equal(linked.passed, false);
+  assert.match(linked.lines.join('\n'), /created symbolic links in the repo \(obj\/etc\)/);
+  assert.equal(fs.lstatSync(path.join(repo, 'obj/etc'), { throwIfNoEntry: false }), undefined);
+
   const read = name => fs.readFileSync(path.join(repo, name), 'utf8');
   assert.ok(!read('env.txt').includes(canary) && !read('proc.txt').includes(canary), 'the host canary reached the container');
   assert.match(read('env.txt'), /^HOME=\/tmp$/m, 'positive control: a value the wrapper passes must be visible');
@@ -263,11 +269,45 @@ test('every .git in the repo but its own is removed, and links are never followe
   fs.writeFileSync(path.join(repo, 'bin/Debug/.GIT'), '');
   fs.symlinkSync(outside, path.join(repo, 'linked'));
   fs.symlinkSync(path.join(outside, '.git'), path.join(repo, 'b/.git'));
-  assert.deepEqual(removeNestedRepos(repo), { removed: ['b/.git', 'b/c/.git', 'bin/Debug/.GIT', 'src/x/.git'], unchecked: [] });
+  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: ['b/.git', 'b/c/.git', 'bin/Debug/.GIT', 'src/x/.git'], links: ['linked'], unchecked: [] });
   assert.ok(fs.existsSync(path.join(repo, '.git/hooks')), 'the repo\'s own .git stays');
   assert.ok(fs.existsSync(path.join(outside, '.git')), 'a link is removed, never followed');
   assert.ok(fs.existsSync(path.join(repo, 'src/x')));
-  assert.deepEqual(removeNestedRepos(repo), { removed: [], unchecked: [] });
+  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: [], links: [], unchecked: [] });
+});
+
+test('every symbolic link in the repo is removed, at any depth, ignored folders included, and none is followed', t => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), 'links-'));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const repo = path.join(work, 'repo');
+  const outside = path.join(work, 'outside');
+  for (const folder of ['.git', 'src/App/obj', 'bin', '.factory/run']) fs.mkdirSync(path.join(repo, folder), { recursive: true });
+  fs.mkdirSync(path.join(outside, 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(outside, 'secret.txt'), 'secret');
+  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(repo, 'src/App/obj/x.txt'));
+  fs.symlinkSync(outside, path.join(repo, 'bin/out'));
+  fs.symlinkSync('../README.md', path.join(repo, '.factory/run/relative'));
+  fs.symlinkSync(path.join(work, 'missing'), path.join(repo, 'dangling'));
+  fs.writeFileSync(path.join(repo, 'README.md'), 'plain');
+  assert.deepEqual(removeNestedReposAndLinks(repo),
+    { removed: [], links: ['.factory/run/relative', 'bin/out', 'dangling', 'src/App/obj/x.txt'], unchecked: [] });
+  assert.ok(fs.existsSync(path.join(outside, 'secret.txt')) && fs.existsSync(path.join(outside, 'deep')), 'a link is removed, never followed');
+  assert.ok(fs.existsSync(path.join(repo, 'README.md')), 'ordinary files stay');
+});
+
+test('a run that creates a symbolic link in the repo fails, keeping its output, and the link is removed', t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'links-run-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, '.git'));
+  const run = (program, args) => {
+    if (args[0] === 'run') fs.symlinkSync('/etc/hostname', path.join(repo, 'link.txt'));
+    return { status: 0, stdout: 'Build succeeded.\n', stderr: '' };
+  };
+  const result = runInContainer({ image: 'img', repo, args: ['build'], run, capture: true });
+  assert.equal(result.passed, false);
+  assert.equal(result.output, 'Build succeeded.\n');
+  assert.match(result.lines.at(-1), /created symbolic links in the repo \(link\.txt\), which let a read leave the checkout/);
+  assert.equal(fs.lstatSync(path.join(repo, 'link.txt'), { throwIfNoEntry: false }), undefined);
 });
 
 test('a folder made unreadable is searched anyway, and so is everything after it', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions and a non-root user' }, t => {
@@ -276,7 +316,7 @@ test('a folder made unreadable is searched anyway, and so is everything after it
   for (const folder of ['.git', 'aaa/.git', 'zzz/.git']) fs.mkdirSync(path.join(repo, folder), { recursive: true });
   fs.chmodSync(path.join(repo, 'aaa'), 0);
   fs.chmodSync(path.join(repo, 'zzz/.git'), 0);
-  assert.deepEqual(removeNestedRepos(repo), { removed: ['aaa/.git', 'zzz/.git'], unchecked: [] });
+  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: ['aaa/.git', 'zzz/.git'], links: [], unchecked: [] });
 });
 
 test('a run that creates a git repo in the repo fails, keeping its output, and the repo is removed', t => {
@@ -300,10 +340,10 @@ test('a .git that can\'t be removed is reported, and the run fails', { skip: (pr
   fs.mkdirSync(path.join(repo, '.git'));
   fs.mkdirSync(path.join(repo, 'ro/.git'), { recursive: true });
   fs.chmodSync(path.join(repo, 'ro'), 0o500);
-  assert.deepEqual(removeNestedRepos(repo), { removed: [], unchecked: ['ro/.git'] });
+  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: [], links: [], unchecked: ['ro/.git'] });
   const result = runInContainer({ image: 'img', repo, args: ['build'], run: () => ({ status: 0, stdout: '', stderr: '' }), capture: true });
   assert.equal(result.passed, false);
-  assert.match(result.lines.at(-1), /Couldn't check or remove ro\/\.git for git repositories/);
+  assert.match(result.lines.at(-1), /Couldn't check or remove ro\/\.git for git repositories or links/);
 });
 
 test('a run that ends in an error, such as output past the capture limit, still removes nested repos', t => {
