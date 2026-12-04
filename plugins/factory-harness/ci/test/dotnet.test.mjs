@@ -334,16 +334,21 @@ test('a run that creates a git repo in the repo fails, keeping its output, and t
   assert.equal(fs.existsSync(path.join(repo, 'x/.git')), false);
 });
 
-test('a .git that can\'t be removed is reported, and the run fails', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions and a non-root user' }, t => {
+test('a .git or link in a folder made read-only is removed anyway, and the run fails', { skip: (process.platform === 'win32' || process.getuid?.() === 0) && 'needs POSIX permissions and a non-root user' }, t => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'nested-stuck-'));
-  t.after(() => { fs.chmodSync(path.join(repo, 'ro'), 0o700); fs.rmSync(repo, { recursive: true, force: true }); });
+  t.after(() => { for (const folder of ['ro', 'obj']) fs.chmodSync(path.join(repo, folder), 0o700); fs.rmSync(repo, { recursive: true, force: true }); });
   fs.mkdirSync(path.join(repo, '.git'));
   fs.mkdirSync(path.join(repo, 'ro/.git'), { recursive: true });
-  fs.chmodSync(path.join(repo, 'ro'), 0o500);
-  assert.deepEqual(removeNestedReposAndLinks(repo), { removed: [], links: [], unchecked: ['ro/.git'] });
-  const result = runInContainer({ image: 'img', repo, args: ['build'], run: () => ({ status: 0, stdout: '', stderr: '' }), capture: true });
+  fs.mkdirSync(path.join(repo, 'obj'));
+  fs.symlinkSync('/', path.join(repo, 'obj/root'));
+  fs.chmodSync(path.join(repo, 'ro'), 0o555);
+  fs.chmodSync(path.join(repo, 'obj'), 0o555);
+  const run = () => ({ status: 0, stdout: '', stderr: '' });
+  const result = runInContainer({ image: 'img', repo, args: ['build'], run, capture: true });
   assert.equal(result.passed, false);
-  assert.match(result.lines.at(-1), /Couldn't check or remove ro\/\.git for git repositories or links/);
+  assert.match(result.lines.join('\n'), /git repositories inside the repo \(ro\/\.git\)[\s\S]*symbolic links in the repo \(obj\/root\)/);
+  assert.equal(fs.existsSync(path.join(repo, 'ro/.git')), false);
+  assert.equal(fs.lstatSync(path.join(repo, 'obj/root'), { throwIfNoEntry: false }), undefined);
 });
 
 test('a run that ends in an error, such as output past the capture limit, still removes nested repos', t => {

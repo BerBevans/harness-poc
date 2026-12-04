@@ -213,8 +213,9 @@ const TIMEOUT_MS = 30 * 60 * 1000;
  * symbolic link outside its own `.git`. Code in the container can make either: host git runs the
  * commands a nested repo's config names when it looks inside, and a link lets a read that recurses
  * through the checkout (`grep -R`) reach any file on the host. Links are removed, never followed. A
- * folder the code made unreadable is made readable (the caller owns it) and searched; one that still
- * can't be searched or removed is reported, never skipped.
+ * folder the code made unreadable is made readable (the caller owns it) and searched, and one it made
+ * read-only is made writable to remove what's in it; anything that still can't be searched or removed
+ * is reported, never skipped.
  * Returns { removed, links, unchecked }, all repo-relative paths.
  */
 export function removeNestedReposAndLinks(repo) {
@@ -235,6 +236,15 @@ export function removeNestedReposAndLinks(repo) {
       }
     }
   };
+  // Removes a path, making its folder writable and trying again if the code made it read-only.
+  const remove = (full, removeOnce) => {
+    try {
+      removeOnce();
+    } catch {
+      fs.chmodSync(path.dirname(full), 0o700);
+      removeOnce();
+    }
+  };
   const visit = (directory, top) => {
     for (const entry of list(directory)) {
       const full = path.join(directory, entry.name);
@@ -242,14 +252,14 @@ export function removeNestedReposAndLinks(repo) {
         if (top && entry.name === '.git') continue;
         try {
           if (entry.isDirectory()) fs.chmodSync(full, 0o700);
-          fs.rmSync(full, { recursive: true, force: true });
+          remove(full, () => fs.rmSync(full, { recursive: true, force: true }));
           removed.push(relative(full));
         } catch {
           unchecked.push(relative(full));
         }
       } else if (entry.isSymbolicLink()) {
         try {
-          fs.unlinkSync(full);
+          remove(full, () => fs.unlinkSync(full));
           links.push(relative(full));
         } catch {
           unchecked.push(relative(full));
