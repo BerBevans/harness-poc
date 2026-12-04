@@ -77,7 +77,7 @@ export function linksCommitted(files, tree) {
   const modes = new Map(tree.tree.map(entry => [entry.path, entry.mode]));
   const paths = [...new Set(files.filter(file => file.status !== 'removed').map(file => file.filename))];
   const missing = paths.filter(path => !modes.has(path));
-  if (missing.length > 0) return { problem: `${missing[0]} is in the PR's file list but not in its head commit, so the PR changed while it was checked. The next run checks the new commit.` };
+  if (missing.length > 0) return { problem: `${missing[0]} is in the PR's file list but not in its head commit, so the PR changed while it was checked. The next push's run checks the new commit, or re-run this check.` };
   return { links: paths.filter(path => [SYMLINK_MODE, SUBMODULE_MODE].includes(modes.get(path))) };
 }
 
@@ -116,7 +116,23 @@ const COMMIT_SHA = /^[0-9a-f]{40}$/;
 /** The head commit's recursive tree, read from the API. Needs contents read. */
 export async function fetchTree({ env, sha, fetchImpl }) {
   if (!COMMIT_SHA.test(sha ?? '')) throw new Error(`The PR's head must be a full commit SHA, not "${sha}".`);
-  return getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/git/trees/${sha}?recursive=1`, env.GITHUB_TOKEN, fetchImpl);
+  try {
+    return await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/git/trees/${sha}?recursive=1`, env.GITHUB_TOKEN, fetchImpl);
+  } catch (error) {
+    throw new Error(`${error.message} Reading the head commit's tree needs contents: read in the workflow's permissions.`);
+  }
+}
+
+/**
+ * Fails closed unless the PR's head is still the event's after the file list and the tree were read.
+ * The list is the PR as it is now and the tree is the event's commit, so a push in between could turn
+ * a listed file into a symlink that this run reads as a regular file.
+ */
+export async function checkHeadUnchanged({ env, number, sha, fetchImpl }) {
+  const pr = await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/pulls/${number}`, env.GITHUB_TOKEN, fetchImpl);
+  if (pr.head?.sha !== sha) {
+    throw new Error(`The PR moved from ${sha} to ${pr.head?.sha} while it was checked. The next push's run checks the new commit, or re-run this check.`);
+  }
 }
 
 export const run = ({ env, fetchImpl, ...options }) => runOnPullRequest({
@@ -124,11 +140,13 @@ export const run = ({ env, fetchImpl, ...options }) => runOnPullRequest({
   env,
   fetchImpl,
   ...options,
-  // The tree is read only for authors the links rule applies to.
-  evaluate: async input => evaluate({
-    ...input,
-    tree: isExempt(input.author, input.exemptUserIds) ? null : await fetchTree({ env, sha: input.head?.sha, fetchImpl }),
-  }),
+  // The tree is read only for authors the links rule applies to, after the file list.
+  evaluate: async input => {
+    if (isExempt(input.author, input.exemptUserIds)) return evaluate({ ...input, tree: null });
+    const tree = await fetchTree({ env, sha: input.head?.sha, fetchImpl });
+    await checkHeadUnchanged({ env, number: input.number, sha: input.head.sha, fetchImpl });
+    return evaluate({ ...input, tree });
+  },
 });
 
 await runIfMain(import.meta.url, env => run({ env }));

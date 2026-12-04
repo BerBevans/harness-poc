@@ -19,12 +19,15 @@ const check = (author, files, tree = treeOf(files)) =>
 
 const HEAD_SHA = 'a'.repeat(40);
 
-// fakeApi for the file list, and `tree` for the head commit's tree.
-function fakeApiWithTree(files, tree = treeOf(files)) {
+// fakeApi for the file list, `tree` for the head commit's tree and `headSha` for the PR read afterwards.
+function fakeApiWithTree(files, tree = treeOf(files), { headSha = HEAD_SHA, treeStatus = 200 } = {}) {
   const api = fakeApi(files);
-  const fetchImpl = async url => url.includes('/git/trees/')
-    ? (api.urls.push(url), { ok: true, status: 200, json: async () => tree })
-    : api.fetchImpl(url);
+  const serve = (url, status, body) => (api.urls.push(url), { ok: status === 200, status, json: async () => body });
+  const fetchImpl = async url => {
+    if (url.includes('/git/trees/')) return serve(url, treeStatus, tree);
+    if (url.endsWith('/pulls/7')) return serve(url, 200, { head: { sha: headSha } });
+    return api.fetchImpl(url);
+  };
   return { urls: api.urls, fetchImpl };
 }
 
@@ -130,7 +133,21 @@ test('run checks the PR from the event against the API file list and the head co
   const api = fakeApiWithTree(changed('src/a.cs'));
   const result = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl: api.fetchImpl });
   assert.equal(result.passed, true);
-  assert.deepEqual(api.urls, ['https://api/repos/o/r/pulls/7/files?per_page=100&page=1', `https://api/repos/o/r/git/trees/${HEAD_SHA}?recursive=1`]);
+  assert.deepEqual(api.urls, ['https://api/repos/o/r/pulls/7/files?per_page=100&page=1',
+    `https://api/repos/o/r/git/trees/${HEAD_SHA}?recursive=1`, 'https://api/repos/o/r/pulls/7']);
+});
+
+test('run fails closed when the PR moved on while its files and tree were read', async () => {
+  const api = fakeApiWithTree(changed('src/a.props'), undefined, { headSha: 'b'.repeat(40) });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl: api.fetchImpl }),
+    new RegExp(`The PR moved from ${HEAD_SHA} to ${'b'.repeat(40)} while it was checked`));
+});
+
+test('run fails a changed path the head commit\'s tree lacks', async () => {
+  const api = fakeApiWithTree(changed('src/a.cs', 'src/b.cs'), treeOf(changed('src/a.cs')));
+  const result = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 2), fetchImpl: api.fetchImpl });
+  assert.equal(result.passed, false);
+  assert.match(result.lines[0], /^::error::src\/b\.cs is in the PR's file list but not in its head commit.*or re-run this check\.$/);
 });
 
 test('run fails an agent\'s symlink found in the head commit\'s tree', async () => {
@@ -154,11 +171,10 @@ test('run refuses a head that isn\'t a full commit SHA, so the tree URL can\'t b
     /head must be a full commit SHA, not "main\/\.\.\/x"/);
 });
 
-test('run fails closed when the tree can\'t be read', async () => {
-  const fetchImpl = async url => url.includes('/git/trees/')
-    ? { ok: false, status: 404, json: async () => ({}) }
-    : fakeApi(changed('src/a.cs')).fetchImpl(url);
-  await assert.rejects(run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl }), /GitHub API returned 404/);
+test('run fails closed when the tree can\'t be read, naming the permission it needs', async () => {
+  const api = fakeApiWithTree(changed('src/a.cs'), undefined, { treeStatus: 403 });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl: api.fetchImpl }),
+    /GitHub API returned 403 .* Reading the head commit's tree needs contents: read/);
 });
 
 test('an added or changed symlink or submodule fails a PR not exempt, at any path', () => {
@@ -202,7 +218,7 @@ test('a truncated tree fails closed', () => {
 
 test('a changed path missing from the head commit\'s tree fails closed', () => {
   assert.deepEqual(linksCommitted(changed('src/a.cs', 'src/b.cs'), treeOf(changed('src/a.cs'))),
-    { problem: 'src/b.cs is in the PR\'s file list but not in its head commit, so the PR changed while it was checked. The next run checks the new commit.' });
+    { problem: 'src/b.cs is in the PR\'s file list but not in its head commit, so the PR changed while it was checked. The next push\'s run checks the new commit, or re-run this check.' });
 });
 
 test('a symlink elsewhere in the tree that the PR doesn\'t touch is not its concern', () => {
