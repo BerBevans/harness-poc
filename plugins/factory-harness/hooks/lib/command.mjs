@@ -180,6 +180,17 @@ export const parsedTexts = command =>
   [...parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]), ...parsedData(command)];
 
 /**
+ * The constructs that leave something running after bash returns or alongside the command (&, coproc,
+ * <(...), >(...)), in the command and in every bash -c line inside it.
+ */
+export function asynchronousParts(command, depth = 0, seen = new Set()) {
+  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
+  const { commands, asynchronous } = parse(command);
+  return [...(asynchronous ?? []),
+    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(({ line }) => asynchronousParts(line, depth + 1, seen)))];
+}
+
+/**
  * Why the bash parser can't read the command, or a bash -c line inside it, or null when it can.
  * Lines given to pwsh, powershell or cmd aren't bash, so they're left to the text rules.
  */
@@ -202,8 +213,8 @@ function parse(command) {
   if (!parsed.has(command)) {
     if (parsed.size > 50) parsed.clear();
     try {
-      const { commands, data } = parseShell(command);
-      parsed.set(command, { commands, data });
+      const { commands, data, asynchronous } = parseShell(command);
+      parsed.set(command, { commands, data, asynchronous });
     } catch (error) { parsed.set(command, { error: error.message }); }
   }
   return parsed.get(command);

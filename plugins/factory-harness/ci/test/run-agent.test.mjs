@@ -222,9 +222,10 @@ test('resource attributes name the role, model, issue and run, encoded, and skip
   assert.equal(resourceAttributes({}), 'factory.model=default');
 });
 
-test('the agent always gets FACTORY_DOTNET=container, whatever the caller set, and no runner file commands', () => {
-  const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), FACTORY_DOTNET: 'host', GITHUB_ENV: '/runner/env', PATH: '/bin' });
+test('the agent always gets FACTORY_DOTNET=container and background tasks off, whatever the caller set, and no runner file commands', () => {
+  const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), FACTORY_DOTNET: 'host', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '0', GITHUB_ENV: '/runner/env', PATH: '/bin' });
   assert.equal(env.FACTORY_DOTNET, 'container');
+  assert.equal(env.CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, '1');
   assert.equal(env.GITHUB_ENV, undefined);
   assert.equal(env.PATH, '/bin');
 });

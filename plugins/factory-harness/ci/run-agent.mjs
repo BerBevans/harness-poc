@@ -62,8 +62,9 @@ export const gitEnvironment = () => Object.fromEntries([
 
 /**
  * The environment the agent (and so its hooks) runs with: without the runner's file commands or the
- * caller's GIT_CONFIG_* settings, and with FACTORY_DOTNET=container and GIT_SETTINGS set last, so a
- * caller can't switch them off. Throws without a full FACTORY_BASE_SHA, which the hooks need to pin
+ * caller's GIT_CONFIG_* settings, and with FACTORY_DOTNET=container, background tasks off and
+ * GIT_SETTINGS set last, so a caller can't switch them off. Background tasks off: the agent reads only
+ * while nothing of its code runs in the build container (the guard's factory-background rule backs it). Throws without a full FACTORY_BASE_SHA, which the hooks need to pin
  * the build image.
  */
 export function agentEnvironment(env) {
@@ -71,7 +72,7 @@ export function agentEnvironment(env) {
     throw new Error('FACTORY_BASE_SHA must be the full SHA of the trusted commit the run starts from, so the hooks can pin the build image.');
   }
   const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG')));
-  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', ...gitEnvironment() });
+  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...gitEnvironment() });
 }
 
 /** Installs the pinned Claude Code into `toolDir`, unless it's there already. Returns the command to run. */
