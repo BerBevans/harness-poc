@@ -38,6 +38,8 @@ decisionTable({
     ['a path after -- that looks like a reading option, on add', bash('git add -- --file')],
     ['--pathspec-from-file after a -- stash -m took', bash('git stash push -m -- --pathspec-from-file=x')],
     ['--file after a -- tag -m took', bash('git tag -a v1 -m -- --file=x')],
+    ['--stdin after a -- log -L took', bash('git log -L -- --stdin')],
+    ['--stdin after a -- show --decorate-refs took', bash('git show --decorate-refs -- --stdin')],
   ],
   allowed: [
     ['commit -m', bash('git commit -m "Add the house"')],
@@ -52,7 +54,7 @@ decisionTable({
     ['a bulleted body in --message', bash('git commit --message "- Fix the file"')],
     ['a bulleted body after -am', bash('git commit -am "- tidy the template"')],
     ['a message that is a reading option', bash('git commit -m --file')],
-    ['log stops reading options at the first --', bash('git log --grep -- --stdin')],
+    ['diff stops reading options at the first --', bash('git diff -- --stdin')],
     ['restoring a file from a commit', bash('git checkout abc123 -- src/Migrations/AppModelSnapshot.cs')],
     ['removing the progress note', bash('git rm .factory/progress.md')],
     ['committing named paths after --', bash('git commit -m "Add" -- src/x.cs')],
