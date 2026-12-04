@@ -209,27 +209,39 @@ export function efMigrationRequest(env, repo, name, read = readAtCommit) {
 const TIMEOUT_MS = 30 * 60 * 1000;
 
 /**
- * Removes every `.git` under the repo but its own (folders, gitfiles and links alike). Code in the
- * container can make one, and host git runs the commands its config names when it looks inside.
- * Links are removed, never followed. A folder the code made unreadable is made readable (the caller
- * owns it) and searched; one that still can't be searched or removed is reported, never skipped.
- * Returns { removed, unchecked }, both repo-relative paths.
+ * Removes every `.git` under the repo but its own (folders, gitfiles and links alike), and every
+ * symbolic link outside its own `.git`. Code in the container can make either: host git runs the
+ * commands a nested repo's config names when it looks inside, and a link lets a read that recurses
+ * through the checkout (`grep -R`) reach any file on the host. Links are removed, never followed. A
+ * folder the code locked (unreadable, unsearchable or read-only), here or inside a nested `.git`, is
+ * given its owner's full access first; the caller owns it, and git doesn't track folder modes.
+ * Anything that still can't be searched or removed is reported, never skipped: the run fails, and
+ * the tree may still hold it.
+ * Returns { removed, links, unchecked }, all repo-relative paths.
  */
-export function removeNestedRepos(repo) {
+export function removeNestedReposAndLinks(repo) {
   const removed = [];
+  const links = [];
   const unchecked = [];
   const relative = full => path.relative(repo, full);
+  // Gives a folder its owner's read, write and search access, so its entries can be listed and removed.
+  const unlock = directory => {
+    const { mode } = fs.lstatSync(directory);
+    if ((mode & 0o700) !== 0o700) fs.chmodSync(directory, mode | 0o700);
+  };
+  const unlockTree = directory => {
+    unlock(directory);
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      if (entry.isDirectory()) unlockTree(path.join(directory, entry.name));
+    }
+  };
   const list = directory => {
     try {
+      unlock(directory);
       return fs.readdirSync(directory, { withFileTypes: true });
     } catch {
-      try {
-        fs.chmodSync(directory, 0o700);
-        return fs.readdirSync(directory, { withFileTypes: true });
-      } catch {
-        unchecked.push(relative(directory));
-        return [];
-      }
+      unchecked.push(relative(directory));
+      return [];
     }
   };
   const visit = (directory, top) => {
@@ -238,9 +250,16 @@ export function removeNestedRepos(repo) {
       if (entry.name.toLowerCase() === '.git') {
         if (top && entry.name === '.git') continue;
         try {
-          if (entry.isDirectory()) fs.chmodSync(full, 0o700);
+          if (entry.isDirectory()) unlockTree(full);
           fs.rmSync(full, { recursive: true, force: true });
           removed.push(relative(full));
+        } catch {
+          unchecked.push(relative(full));
+        }
+      } else if (entry.isSymbolicLink()) {
+        try {
+          fs.unlinkSync(full);
+          links.push(relative(full));
         } catch {
           unchecked.push(relative(full));
         }
@@ -250,7 +269,7 @@ export function removeNestedRepos(repo) {
     }
   };
   visit(repo, true);
-  return { removed: removed.sort(), unchecked: unchecked.sort() };
+  return { removed: removed.sort(), links: links.sort(), unchecked: unchecked.sort() };
 }
 
 /**
@@ -276,7 +295,7 @@ export function runInContainer({ image, repo, entrypoint, args, run = spawnSync,
   } finally {
     run('docker', ['rm', '--force', name], { stdio: 'ignore', timeout: 30000 });
     // Before anything can throw: code that floods the output or kills Docker mustn't skip it.
-    nested = removeNestedRepos(repo);
+    nested = removeNestedReposAndLinks(repo);
   }
   const output = capture ? `${result.stdout ?? ''}${result.stderr ?? ''}` : '';
   if (result.error && result.error.code !== 'ETIMEDOUT') throw new Error(`Docker couldn't start: ${result.error.message}`);
@@ -285,7 +304,8 @@ export function runInContainer({ image, repo, entrypoint, args, run = spawnSync,
     : { passed: result.status === 0, lines: result.status === 0 ? [] : [`dotnet exited with ${result.status ?? result.signal}.`], output };
   const lines = [...outcome.lines];
   if (nested.removed.length > 0) lines.push(`The run created git repositories inside the repo (${nested.removed.join(', ')}), which host git could run code from. They were removed; don't create them.`);
-  if (nested.unchecked.length > 0) lines.push(`Couldn't check or remove ${nested.unchecked.join(', ')} for git repositories. Make them readable and removable.`);
+  if (nested.links.length > 0) lines.push(`The run created symbolic links in the repo (${nested.links.join(', ')}), which let a read leave the checkout. They were removed; don't create them.`);
+  if (nested.unchecked.length > 0) lines.push(`Couldn't check or remove ${nested.unchecked.join(', ')} for git repositories or links. Make them readable and removable.`);
   return lines.length === outcome.lines.length ? outcome : { passed: false, lines, output };
 }
 
