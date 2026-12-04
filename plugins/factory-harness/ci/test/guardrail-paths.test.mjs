@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluate, factoryFilesCommitted, guardrailPathsTouched, linksCommitted, localSettingsCommitted, run } from '../guardrail-paths.mjs';
 import { changed, fakeApi, GUARDRAIL_EXAMPLES, ORDINARY_EXAMPLES } from './helpers.mjs';
+import { composeBody } from '../lib/spec-body.mjs';
 
 const OWNER = { login: 'owner', id: 1001, type: 'User' };
 const AGENT = { login: 'factory-implementer[bot]', id: 2002, type: 'Bot' };
@@ -14,8 +15,8 @@ const treeOf = (files, modes = {}, truncated = false) => ({
   tree: files.filter(file => file.status !== 'removed').map(file => ({ path: file.filename, mode: modes[file.filename] ?? '100644' })),
 });
 
-const check = (author, files, tree = treeOf(files)) =>
-  evaluate({ author, files, changedFileCount: files.length, exemptUserIds: [OWNER.id], tree });
+const check = (author, files, tree = treeOf(files), specCopy = null) =>
+  evaluate({ author, files, changedFileCount: files.length, exemptUserIds: [OWNER.id], tree, specCopy });
 
 const HEAD_SHA = 'a'.repeat(40);
 
@@ -310,5 +311,147 @@ test('nobody is exempt from the factory files rule, the owner and Dependabot inc
       'Files under .factory/ are the factory\'s working files and never merge. A draft PR may hold ' +
         'the progress note while work is paused; finish the work and delete them. Nobody is exempt from this rule.',
     ]);
+  }
+});
+
+// The spec copy rule. The issue's spec is the body above the original request.
+const SPEC = '# Storage and the house\n\n- Given a house, it is stored.\n';
+const ISSUE_BODY = composeBody(SPEC.trimEnd(), 'Store the house somewhere.');
+const COPY = 'docs/specs/35-storage-and-the-house.md';
+const FACTORY_HEAD = { ref: 'factory/issue-35', sha: HEAD_SHA, repo: { full_name: 'o/r' } };
+const BLOB_SHA = 'c'.repeat(40);
+
+const ownCopy = (text = SPEC, mode = '100644') => ({ issue: '35', spec: SPEC, copies: [{ path: COPY, mode, sha: BLOB_SHA, text }] });
+const checkSpecs = (files, specCopy) => check(AGENT, files, treeOf(files), specCopy);
+
+test('a factory PR whose copy matches the issue\'s spec passes', () => {
+  assert.equal(checkSpecs([{ filename: COPY, status: 'added' }], ownCopy()).passed, true);
+  assert.equal(checkSpecs(changed('src/a.cs'), ownCopy(SPEC.replace(/\n/g, '\r\n'))).passed, true, 'line endings aside');
+});
+
+test('a copy that differs from the issue\'s spec by one line fails, naming the file', () => {
+  const result = checkSpecs([{ filename: COPY, status: 'added' }], ownCopy(SPEC.replace('is stored', 'may be stored')));
+  assert.equal(result.passed, false);
+  assert.equal(result.lines[0], `::error file=${COPY}::${COPY} differs from issue #35's current spec.`);
+  assert.match(result.lines.at(-1), /restore it and leave docs\/specs\/ alone/);
+});
+
+test('a copy that is a symlink, or an issue with no spec, fails', () => {
+  assert.equal(checkSpecs(changed('src/a.cs'), ownCopy(SPEC, '120000')).lines[0], `::error file=${COPY}::${COPY} must be a regular file, not mode 120000.`);
+  const result = checkSpecs(changed('src/a.cs'), { ...ownCopy(), spec: null });
+  assert.match(result.lines[0], /Issue #35 has no spec to compare/);
+});
+
+test('a factory branch with no copy, or two, fails', () => {
+  for (const copies of [[], [{ path: COPY, mode: '100644' }, { path: 'docs/specs/35-other.md', mode: '100644' }]]) {
+    const result = checkSpecs(changed('src/a.cs'), { issue: '35', spec: null, copies });
+    assert.equal(result.lines[0], `::error::The head commit holds ${copies.length} spec copies for #35; a factory branch must hold exactly one.`);
+  }
+});
+
+test('any other change under docs/specs/ fails, renames counted both ways and in any casing', () => {
+  const files = [
+    { filename: 'docs/specs/12-merged-earlier.md', status: 'modified' },
+    { filename: 'Docs/Specs/notes.md', status: 'added' },
+    { filename: 'docs/old.md', previous_filename: 'docs/specs/13-gone.md', status: 'renamed' },
+    { filename: 'docs/specs/14-old.md', status: 'removed' },
+    { filename: COPY, status: 'added' },
+  ];
+  const result = checkSpecs(files, ownCopy());
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.lines.slice(0, -1).map(line => /file=([^:]+)::/.exec(line)[1]),
+    ['docs/specs/12-merged-earlier.md', 'Docs/Specs/notes.md', 'docs/specs/13-gone.md', 'docs/specs/14-old.md']);
+});
+
+test('off a factory branch, any change under docs/specs/ fails and no copy is needed', () => {
+  assert.equal(checkSpecs(changed('src/a.cs'), null).passed, true);
+  assert.equal(checkSpecs([{ filename: COPY, status: 'added' }], null).passed, false);
+});
+
+test('the exempt owner may change docs/specs/', () => {
+  assert.equal(check(OWNER, changed('docs/specs/12-merged-earlier.md'), undefined, null).passed, true);
+});
+
+// A fake API for a factory PR: its files, the head tree, the PR, the issue and the copy's blob.
+function factoryApi(files, { tree = treeOf(files), body = ISSUE_BODY, copyText = SPEC, encoding = 'base64', issueStatus = 200 } = {}) {
+  const api = fakeApiWithTree(files, tree);
+  const fetchImpl = async url => {
+    if (url.endsWith('/issues/35')) return (api.urls.push(url), { ok: issueStatus === 200, status: issueStatus, json: async () => ({ body }) });
+    if (url.includes('/git/blobs/')) {
+      api.urls.push(url);
+      return { ok: true, status: 200, json: async () => ({ encoding, content: Buffer.from(copyText).toString('base64') }) };
+    }
+    return api.fetchImpl(url);
+  };
+  return { urls: api.urls, fetchImpl };
+}
+const factoryEvent = files => () => ({ action: 'synchronize', sender: AGENT, pull_request: { number: 7, user: AGENT, changed_files: files.length, head: FACTORY_HEAD } });
+const factoryTree = (files, extra = []) => ({ truncated: false, tree: [...treeOf(files).tree.map(entry => ({ ...entry, sha: entry.path === COPY ? BLOB_SHA : 'd'.repeat(40) })), ...extra] });
+
+test('run reads the issue and the copy\'s blob on a factory branch, and passes a matching copy', async () => {
+  const files = [{ filename: COPY, status: 'added' }, { filename: 'src/a.cs', status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files) });
+  const result = await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl });
+  assert.equal(result.passed, true, result.lines.join('\n'));
+  assert.deepEqual(api.urls.slice(-2), ['https://api/repos/o/r/issues/35', `https://api/repos/o/r/git/blobs/${BLOB_SHA}`]);
+});
+
+test('run fails a copy weakened on the branch', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files), copyText: SPEC.replace('it is stored', 'it may be stored') });
+  const result = await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl });
+  assert.equal(result.passed, false);
+  assert.match(result.lines[0], /differs from issue #35's current spec/);
+});
+
+test('run fails a factory branch that deleted its copy, without reading the issue', async () => {
+  const files = changed('src/a.cs');
+  const api = factoryApi(files, { tree: factoryTree(files) });
+  const result = await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl });
+  assert.match(result.lines[0], /holds 0 spec copies for #35/);
+  assert.equal(api.urls.some(url => url.includes('/issues/')), false);
+});
+
+test('run counts a copy already on main, unchanged by the PR', async () => {
+  const files = changed('src/a.cs');
+  const api = factoryApi(files, { tree: factoryTree(files, [{ path: COPY, mode: '100644', sha: BLOB_SHA }]) });
+  assert.equal((await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl })).passed, true);
+});
+
+test('a factory branch from a fork is not a factory branch, so its copy fails as a docs/specs change', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files) });
+  const readEvent = () => ({ ...factoryEvent(files)(), pull_request: { number: 7, user: AGENT, changed_files: 1, head: { ...FACTORY_HEAD, repo: { full_name: 'fork/r' } } } });
+  const result = await run({ env: actionsEnv(), readEvent, fetchImpl: api.fetchImpl });
+  assert.match(result.lines[0], /is under docs\/specs\//);
+});
+
+test('run fails closed on a factory branch whose tree the API truncated', async () => {
+  const files = changed('src/a.cs');
+  const api = factoryApi(files, { tree: { ...factoryTree(files, [{ path: COPY, mode: '100644', sha: BLOB_SHA }]), truncated: true } });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }),
+    /tree is too large for the API to list, so the spec copy can't be checked/);
+});
+
+test('run fails closed on a blob the API returns in another encoding', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files), encoding: 'utf-8' });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }), /as utf-8, not base64/);
+});
+
+test('run names issues: read when the issue can\'t be read', async () => {
+  const files = [{ filename: COPY, status: 'added' }];
+  const api = factoryApi(files, { tree: factoryTree(files), issueStatus: 403 });
+  await assert.rejects(run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl }),
+    /returned 403 .* Checking the spec copy needs issues: read/);
+});
+
+test('run doesn\'t read a submodule or folder at the copy\'s path as a blob', async () => {
+  for (const mode of ['160000', '040000']) {
+    const files = changed('src/a.cs');
+    const api = factoryApi(files, { tree: factoryTree(files, [{ path: COPY, mode, sha: BLOB_SHA }]) });
+    const result = await run({ env: actionsEnv(), readEvent: factoryEvent(files), fetchImpl: api.fetchImpl });
+    assert.equal(result.lines[0], `::error file=${COPY}::${COPY} must be a regular file, not mode ${mode}.`);
+    assert.equal(api.urls.some(url => url.includes('/git/blobs/') || url.includes('/issues/')), false, mode);
   }
 });
