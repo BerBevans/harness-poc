@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluate, factoryFilesCommitted, guardrailPathsTouched, localSettingsCommitted, run } from '../guardrail-paths.mjs';
+import { evaluate, factoryFilesCommitted, guardrailPathsTouched, linksCommitted, localSettingsCommitted, run } from '../guardrail-paths.mjs';
 import { changed, fakeApi, GUARDRAIL_EXAMPLES, ORDINARY_EXAMPLES } from './helpers.mjs';
 
 const OWNER = { login: 'owner', id: 1001, type: 'User' };
@@ -8,7 +8,25 @@ const AGENT = { login: 'factory-implementer[bot]', id: 2002, type: 'Bot' };
 const DEPENDABOT = { login: 'dependabot[bot]', id: 49699333, type: 'Bot' };
 const STRANGER = { login: 'someone', id: 3003, type: 'User' };
 
-const check = (author, files) => evaluate({ author, files, changedFileCount: files.length, exemptUserIds: [OWNER.id] });
+// The head commit's tree as the API gives it: every changed file a regular file unless `modes` says otherwise.
+const treeOf = (files, modes = {}, truncated = false) => ({
+  truncated,
+  tree: files.filter(file => file.status !== 'removed').map(file => ({ path: file.filename, mode: modes[file.filename] ?? '100644' })),
+});
+
+const check = (author, files, tree = treeOf(files)) =>
+  evaluate({ author, files, changedFileCount: files.length, exemptUserIds: [OWNER.id], tree });
+
+const HEAD_SHA = 'a'.repeat(40);
+
+// fakeApi for the file list, and `tree` for the head commit's tree.
+function fakeApiWithTree(files, tree = treeOf(files)) {
+  const api = fakeApi(files);
+  const fetchImpl = async url => url.includes('/git/trees/')
+    ? (api.urls.push(url), { ok: true, status: 200, json: async () => tree })
+    : api.fetchImpl(url);
+  return { urls: api.urls, fetchImpl };
+}
 
 test('every guardrail path the decisions doc lists is caught', () => {
   assert.deepEqual(guardrailPathsTouched(changed(...GUARDRAIL_EXAMPLES)), GUARDRAIL_EXAMPLES);
@@ -87,32 +105,109 @@ const actionsEnv = overrides => ({
 });
 
 const prEvent = (author, changedFiles, sender = author, action = 'opened') =>
-  () => ({ action, sender, pull_request: { number: 7, user: author, changed_files: changedFiles } });
+  () => ({ action, sender, pull_request: { number: 7, user: author, changed_files: changedFiles, head: { sha: HEAD_SHA } } });
 
 test('a push by an agent to the owner\'s or Dependabot\'s PR is held to the rules', async () => {
   for (const opener of [OWNER, DEPENDABOT]) {
-    const result = await run({ env: actionsEnv(), readEvent: prEvent(opener, 1, AGENT, 'synchronize'), fetchImpl: fakeApi(changed('.editorconfig')).fetchImpl });
+    const result = await run({ env: actionsEnv(), readEvent: prEvent(opener, 1, AGENT, 'synchronize'), fetchImpl: fakeApiWithTree(changed('.editorconfig')).fetchImpl });
     assert.equal(result.passed, false, opener.login);
   }
 });
 
 test('the owner\'s own push, or the owner labelling an agent\'s PR, changes nothing', async () => {
-  const owners = await run({ env: actionsEnv(), readEvent: prEvent(OWNER, 1, OWNER, 'synchronize'), fetchImpl: fakeApi(changed('.editorconfig')).fetchImpl });
+  const owners = await run({ env: actionsEnv(), readEvent: prEvent(OWNER, 1, OWNER, 'synchronize'), fetchImpl: fakeApiWithTree(changed('.editorconfig')).fetchImpl });
   assert.equal(owners.passed, true);
-  const agents = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1, OWNER, 'labeled'), fetchImpl: fakeApi(changed('.editorconfig')).fetchImpl });
+  const agents = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1, OWNER, 'labeled'), fetchImpl: fakeApiWithTree(changed('.editorconfig')).fetchImpl });
   assert.equal(agents.passed, false);
 });
 
 test('an event with no sender doesn\'t keep the owner\'s exemption', async () => {
-  const result = await run({ env: actionsEnv(), readEvent: prEvent(OWNER, 1, null), fetchImpl: fakeApi(changed('.editorconfig')).fetchImpl });
+  const result = await run({ env: actionsEnv(), readEvent: prEvent(OWNER, 1, null), fetchImpl: fakeApiWithTree(changed('.editorconfig')).fetchImpl });
   assert.equal(result.passed, false);
 });
 
-test('run checks the PR from the event against the API file list', async () => {
-  const api = fakeApi(changed('.editorconfig'));
+test('run checks the PR from the event against the API file list and the head commit\'s tree', async () => {
+  const api = fakeApiWithTree(changed('src/a.cs'));
+  const result = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl: api.fetchImpl });
+  assert.equal(result.passed, true);
+  assert.deepEqual(api.urls, ['https://api/repos/o/r/pulls/7/files?per_page=100&page=1', `https://api/repos/o/r/git/trees/${HEAD_SHA}?recursive=1`]);
+});
+
+test('run fails an agent\'s symlink found in the head commit\'s tree', async () => {
+  const files = changed('src/a.props');
+  const api = fakeApiWithTree(files, treeOf(files, { 'src/a.props': '120000' }));
   const result = await run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl: api.fetchImpl });
   assert.equal(result.passed, false);
+  assert.equal(result.lines[0], '::error file=src/a.props::src/a.props is a symlink or submodule.');
+});
+
+test('run doesn\'t read the tree for an exempt author', async () => {
+  const api = fakeApiWithTree(changed('src/a.cs'));
+  const result = await run({ env: actionsEnv(), readEvent: prEvent(OWNER, 1), fetchImpl: api.fetchImpl });
+  assert.equal(result.passed, true);
   assert.equal(api.urls.length, 1);
+});
+
+test('run refuses a head that isn\'t a full commit SHA, so the tree URL can\'t be steered', async () => {
+  const readEvent = () => ({ ...prEvent(AGENT, 1)(), pull_request: { number: 7, user: AGENT, changed_files: 1, head: { sha: 'main/../x' } } });
+  await assert.rejects(run({ env: actionsEnv(), readEvent, fetchImpl: fakeApiWithTree(changed('src/a.cs')).fetchImpl }),
+    /head must be a full commit SHA, not "main\/\.\.\/x"/);
+});
+
+test('run fails closed when the tree can\'t be read', async () => {
+  const fetchImpl = async url => url.includes('/git/trees/')
+    ? { ok: false, status: 404, json: async () => ({}) }
+    : fakeApi(changed('src/a.cs')).fetchImpl(url);
+  await assert.rejects(run({ env: actionsEnv(), readEvent: prEvent(AGENT, 1), fetchImpl }), /GitHub API returned 404/);
+});
+
+test('an added or changed symlink or submodule fails a PR not exempt, at any path', () => {
+  const files = [
+    { filename: 'src/link.props', status: 'added' },
+    { filename: 'vendor/lib', status: 'added' },
+    { filename: 'docs/readme-link.md', status: 'modified' },
+    { filename: 'src/moved.cs', previous_filename: 'src/old.cs', status: 'renamed' },
+    { filename: 'src/plain.cs', status: 'added' },
+  ];
+  const tree = treeOf(files, { 'src/link.props': '120000', 'vendor/lib': '160000', 'docs/readme-link.md': '120000', 'src/moved.cs': '120000' });
+  const result = check(STRANGER, files, tree);
+  assert.equal(result.passed, false);
+  assert.deepEqual(result.lines.slice(0, -1), ['src/link.props', 'vendor/lib', 'docs/readme-link.md', 'src/moved.cs']
+    .map(path => `::error file=${path}::${path} is a symlink or submodule.`));
+  assert.match(result.lines.at(-1), /Commit the file itself, or ask the owner to add the link/);
+});
+
+test('deleting a symlink, or replacing one with a regular file, passes', () => {
+  const files = [{ filename: 'src/gone.props', status: 'removed' }, { filename: 'src/now-a-file.props', status: 'changed' }];
+  assert.equal(check(AGENT, files).passed, true);
+});
+
+test('the exempt owner may add a symlink', () => {
+  const files = changed('src/link.props');
+  assert.equal(check(OWNER, files, treeOf(files, { 'src/link.props': '120000' })).passed, true);
+});
+
+test('a guardrail change is reported before a symlink', () => {
+  const files = changed('.editorconfig', 'src/link.props');
+  const result = check(AGENT, files, treeOf(files, { 'src/link.props': '120000' }));
+  assert.match(result.lines[0], /\.editorconfig is a guardrail file/);
+});
+
+test('a truncated tree fails closed', () => {
+  const files = changed('src/a.cs');
+  const result = check(AGENT, files, treeOf(files, {}, true));
+  assert.equal(result.passed, false);
+  assert.match(result.lines[0], /too large for the API to list/);
+});
+
+test('a changed path missing from the head commit\'s tree fails closed', () => {
+  assert.deepEqual(linksCommitted(changed('src/a.cs', 'src/b.cs'), treeOf(changed('src/a.cs'))),
+    { problem: 'src/b.cs is in the PR\'s file list but not in its head commit, so the PR changed while it was checked. The next run checks the new commit.' });
+});
+
+test('a symlink elsewhere in the tree that the PR doesn\'t touch is not its concern', () => {
+  const tree = { truncated: false, tree: [{ path: 'src/a.cs', mode: '100644' }, { path: 'old-link', mode: '120000' }] };
+  assert.deepEqual(linksCommitted(changed('src/a.cs'), tree), { links: [] });
 });
 
 test('run refuses the pull_request event, where a PR could edit the check out', async () => {
