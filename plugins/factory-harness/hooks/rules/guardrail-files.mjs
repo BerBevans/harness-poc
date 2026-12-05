@@ -18,6 +18,11 @@ const GUARDRAIL_FILE_NAMES = new Set([
   'msbuild.rsp',
   'directory.solution.props',
   'directory.solution.targets',
+  // Agent instructions: Claude Code loads a subfolder's CLAUDE.md as soon as the agent touches a file
+  // there, so one an agent leaves would instruct the next run or the reviewer.
+  'claude.md',
+  'claude.local.md',
+  'agents.md',
 ]);
 // `deploy` holds the reference copy of the server setup: the Compose file, the deploy scripts and
 // the sudo rule. It's matched at any depth, like the others, because the hook can't tell where the

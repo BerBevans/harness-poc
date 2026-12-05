@@ -43,6 +43,9 @@ before.*.targets                @harness-owner
 after.*.targets                 @harness-owner
 **/.config/dotnet-tools.json    @harness-owner
 **/.config/factory.json         @harness-owner
+CLAUDE.md                       @harness-owner
+CLAUDE.local.md                 @harness-owner
+AGENTS.md                       @harness-owner
 stryker-config.json             @harness-owner
 stryker-config.yml              @harness-owner
 stryker-config.yaml             @harness-owner
@@ -64,6 +67,4 @@ obj/                            @harness-owner
 # Product and architecture docs. Agents may propose changes; the owner approves them.
 /docs/product.md                @harness-owner
 /ARCHITECTURE.md                @harness-owner
-# Appended to every agent run's system prompt from the base commit.
-/CLAUDE.md                      @harness-owner
 /docs/adr/                      @harness-owner

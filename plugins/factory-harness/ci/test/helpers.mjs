@@ -11,6 +11,7 @@ export const GUARDRAIL_EXAMPLES = [
   'deploy/compose.yaml', 'src/Directory.Build.rsp', 'MSBuild.rsp', 'Directory.Solution.props', 'Directory.Solution.targets',
   'src/App/App.csproj.user', 'after.App.sln.targets', 'before.App.slnx.targets',
   'src/App/obj/App.csproj.x.props', 'build/Traversal.proj.user',
+  'CLAUDE.md', 'src/Tasks/CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md',
 ];
 
 // Files that are neither guardrails nor human-owned docs.

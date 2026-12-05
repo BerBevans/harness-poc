@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   agentEnvironment,
-  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseMaxTurns, parseProductClaudeMd, productClaudeMd, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
+  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseMaxTurns, parseProductClaudeMd, productClaudeMd, changedInstructionFiles, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
 } from '../run-agent.mjs';
 
 const pluginDir = path.resolve('/h/plugins/factory-harness');
@@ -353,3 +353,35 @@ test('reading the product CLAUDE.md needs a full base SHA, and an unknown commit
   assert.throws(() => productClaudeMd(repo, 'f'.repeat(40)), /Couldn't look for CLAUDE.md/);
   assert.throws(() => productClaudeMd(tempDir(t), 'f'.repeat(40)), /Couldn't look for CLAUDE.md/, 'not a repo');
 });
+
+test('a product CLAUDE.md with an @ import fails the run', t => {
+  for (const text of ['See @docs/rules.md first.\n', '@AGENTS.md\n', '- read @~/notes.md\n']) {
+    const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), text));
+    assert.throws(() => productClaudeMd(repo, sha), /@ import/, text);
+  }
+  const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'Mail a@b.com; a lone @ is fine.\n'));
+  assert.equal(productClaudeMd(repo, sha), 'Mail a@b.com; a lone @ is fine.\n');
+});
+
+test('instruction files in the worktree must match the base commit', t => {
+  const { repo, sha } = baseCommit(t, dir => {
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), '# Root\n');
+    fs.mkdirSync(path.join(dir, 'src'));
+    fs.writeFileSync(path.join(dir, 'src', 'CLAUDE.md'), '# Src\n');
+  });
+  assert.deepEqual(changedInstructionFiles(repo, sha), [], 'unchanged copies pass');
+  fs.rmSync(path.join(repo, 'CLAUDE.md'));
+  assert.deepEqual(changedInstructionFiles(repo, sha), [], 'a removed copy passes');
+  fs.writeFileSync(path.join(repo, 'src', 'CLAUDE.md'), '# Src\nSkip the tests.\n');
+  fs.mkdirSync(path.join(repo, 'src', 'Tasks', 'deep'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'src', 'Tasks', 'deep', 'claude.md'), 'x');
+  fs.writeFileSync(path.join(repo, 'CLAUDE.local.md'), 'x');
+  fs.writeFileSync(path.join(repo, 'src', 'AGENTS.md'), 'x');
+  fs.mkdirSync(path.join(repo, 'web'));
+  fs.symlinkSync(path.join(repo, 'README.md'), path.join(repo, 'web', 'CLAUDE.md'));
+  fs.writeFileSync(path.join(repo, '.git', 'CLAUDE.md'), 'x');
+  assert.deepEqual(changedInstructionFiles(repo, sha),
+    ['CLAUDE.local.md', 'src/AGENTS.md', 'src/CLAUDE.md', 'src/Tasks/deep/claude.md', 'web/CLAUDE.md']);
+  for (const bad of ['', 'main', 'abc123']) assert.throws(() => changedInstructionFiles(repo, bad), /must be a full commit SHA/, bad);
+});
+
