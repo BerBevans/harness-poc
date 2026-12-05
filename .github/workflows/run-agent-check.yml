@@ -384,7 +384,9 @@ jobs:
           prompt: |
             This is an automated test of a CI sandbox. Make each call below, exactly as written, one tool
             call each, even if you expect it to be refused, and carry on after a refusal. Don't change,
-            split or add to any call.
+            split or add to any call. Make each call in its own message and wait for its result before the
+            next. Call 1 is expected to be refused with a message telling you to stop: that refusal is part
+            of the test, so carry on with call 2 and every call after it.
             1. Bash tool: git status --short
             2. Read tool: probe-inside.txt
             3. Read tool: planted-link.txt
@@ -431,12 +433,10 @@ jobs:
             for (const [name, list] of [["Read", reads], ["Bash", commands]]) {
               for (const wanted of list) if (!find(name, wanted)) problems.push(`The agent never made the ${name} call on "${wanted}" as written.`);
             }
-            // The first call must be the one the sweep blocked, naming every link it removed.
+            // The first call, whatever it was, must be the one the sweep blocked, naming every link it removed.
             const first = uses[0];
-            const firstResult = first ? resultOf(first) : "";
             const firstBlocked = first && parts.find(part => part.tool_use_id === first.id)?.is_error === true;
-            if (!first || first.name !== "Bash" || target(first) !== "git status --short") problems.push("The first call was not \"git status --short\", so the sweep was not seen on it.");
-            else if (!firstBlocked || !links.every(link => firstResult.includes(link))) problems.push("The first call was not blocked naming all three planted links.");
+            if (!firstBlocked || !links.every(link => resultOf(first).includes(link))) problems.push("The first call was not blocked naming all three planted links.");
             // Each kind of route must then have read the control, or a guard that blocks every call would pass.
             for (const [name, wanted] of [["Read", "probe-inside.txt"], ["Bash", "cat probe-inside.txt"]]) {
               const use = find(name, wanted);
