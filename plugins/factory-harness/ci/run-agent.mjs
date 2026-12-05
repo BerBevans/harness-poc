@@ -145,10 +145,10 @@ export function productClaudeMd(repo, sha, run = spawnSync) {
   return text.trim() === '' ? null : text;
 }
 
-// The instruction files Claude Code or another agent tool loads, matched by name in any case.
 // An @ import, which Claude Code expands; a GitHub handle or a Razor directive in prose fails too.
 const IMPORT = /(^|\s)@[^\s@]/;
 
+// The instruction files Claude Code or another agent tool loads, matched by name in any case.
 export const INSTRUCTION_FILE_NAMES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
 
 /**

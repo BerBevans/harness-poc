@@ -26,7 +26,7 @@ A harness repo and a consumer repo exist from the first commit, all public on Gi
 | --- | --- | --- |
 | Code rules | NuGet package of Roslyn analysers, plus off-the-shelf analysers | `.editorconfig` severities |
 | Build defaults | Shared `Directory.Build.props` | Repo-level props |
-| Agent behaviour | Plugin marketplace with a harness plugin: hooks, skills, reviewer agent | `.claude/settings.json` and a short CLAUDE.md map, for my own sessions only: agent runs load no settings files, the harness passes in the product CLAUDE.md from the trusted commit, and a run fails if the worktree's instruction files differ from it |
+| Agent behaviour | Plugin marketplace with a harness plugin: hooks, skills, reviewer agent | `.claude/settings.json`, for my own sessions only (agent runs load no settings files), and a short CLAUDE.md map, which the harness passes to agent runs from the trusted commit; a run fails if any instruction file in the worktree differs from that commit |
 | CI | Composite GitHub Actions | Inputs from the calling workflow |
 
 Each consumer pins its harness version. The harness has its own tests, including a run against a sample consumer, and consumers upgrade deliberately rather than automatically.

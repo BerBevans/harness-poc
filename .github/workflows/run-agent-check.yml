@@ -20,6 +20,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
+      # run-agent checks the worktree's instruction files against base-sha, so it needs a checkout.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -29,7 +34,6 @@ jobs:
       - uses: BerBevans/harness-poc/actions/run-agent@main
         with:
           base-sha: ${{ github.sha }}
-          # No checkout here, so there is no CLAUDE.md to read.
           product-claude-md: false
           prompt: Reply with the single word ready, and do nothing else.
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
