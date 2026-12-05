@@ -141,16 +141,19 @@ export function productClaudeMd(repo, sha, run = spawnSync) {
     throw new Error(`CLAUDE.md at ${sha} is ${size} bytes, over the ${PRODUCT_CLAUDE_MD_LIMIT}-byte limit for agent runs. Shorten it.`);
   }
   if (text.includes('\0')) throw new Error(`CLAUDE.md at ${sha} holds a NUL byte, so it can't be passed to the agent.`);
-  if (/(^|\s)@[^\s@]/.test(text)) throw new Error(`CLAUDE.md at ${sha} has an @ import or mention, which would pull in a file the agent can edit. Remove it.`);
+  if (IMPORT.test(text)) throw new Error(`CLAUDE.md at ${sha} has an @ import or mention, which would pull in a file the agent can edit. Remove it.`);
   return text.trim() === '' ? null : text;
 }
 
 // The instruction files Claude Code or another agent tool loads, matched by name in any case.
+// An @ import, which Claude Code expands; a GitHub handle or a Razor directive in prose fails too.
+const IMPORT = /(^|\s)@[^\s@]/;
+
 export const INSTRUCTION_FILE_NAMES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
 
 /**
- * The worktree's instruction files that differ from the base commit or aren't in it, as
- * repo-relative paths. The walk doesn't follow links and skips .git. Claude Code loads a subfolder's
+ * The worktree's instruction files that differ from the base commit, aren't in it, or hold an @
+ * import, as repo-relative paths. The walk doesn't follow links and skips .git. Claude Code loads a subfolder's
  * CLAUDE.md as soon as the agent touches a file there, whatever --setting-sources says, so a copy
  * left on the branch by an earlier run, or written by code it built, would instruct this one.
  */
@@ -165,7 +168,8 @@ export function changedInstructionFiles(repo, sha, run = spawnSync) {
       const file = relative ? `${relative}/${entry.name}` : entry.name;
       if (entry.isDirectory()) { if (entry.name !== '.git') walk(file); continue; }
       if (!INSTRUCTION_FILE_NAMES.has(entry.name.toLowerCase())) continue;
-      if (!entry.isFile() || !committed.has(file) || fs.readFileSync(path.join(repo, file), 'utf8') !== readAtCommit(repo, sha, file, run)) changed.push(file);
+      const text = entry.isFile() && committed.has(file) ? fs.readFileSync(path.join(repo, file), 'utf8') : null;
+      if (text === null || text !== readAtCommit(repo, sha, file, run) || IMPORT.test(text)) changed.push(file);
     }
   };
   walk('');
@@ -403,7 +407,7 @@ await runIfMain(import.meta.url, async env => {
 
   const changed = changedInstructionFiles(process.cwd(), env.FACTORY_BASE_SHA);
   if (changed.length > 0) {
-    throw new Error(`The worktree's instruction files must match the base commit, which these don't: ${changed.join(', ')}. Claude Code would load them, so the agent can't start.`);
+    throw new Error(`The worktree's instruction files must match the base commit, and hold no @ import, which these don't: ${changed.join(', ')}. Claude Code would load them, so the agent can't start.`);
   }
   const instructions = parseProductClaudeMd(env.AGENT_PRODUCT_CLAUDE_MD) ? productClaudeMd(process.cwd(), env.FACTORY_BASE_SHA) : null;
   const instructionsLine = instructions

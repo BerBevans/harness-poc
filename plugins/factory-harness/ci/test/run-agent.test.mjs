@@ -355,7 +355,8 @@ test('reading the product CLAUDE.md needs a full base SHA, and an unknown commit
 });
 
 test('a product CLAUDE.md with an @ import fails the run', t => {
-  for (const text of ['See @docs/rules.md first.\n', '@AGENTS.md\n', '- read @~/notes.md\n']) {
+  // A GitHub handle fails too: accepted, since the failure is loud and a missed import isn't.
+  for (const text of ['See @docs/rules.md first.\n', '@AGENTS.md\n', '- read @~/notes.md\n', 'Ask @harness-owner.\n']) {
     const { repo, sha } = baseCommit(t, dir => fs.writeFileSync(path.join(dir, 'CLAUDE.md'), text));
     assert.throws(() => productClaudeMd(repo, sha), /@ import/, text);
   }
@@ -380,6 +381,8 @@ test('instruction files in the worktree must match the base commit', t => {
   fs.mkdirSync(path.join(repo, 'web'));
   fs.symlinkSync(path.join(repo, 'README.md'), path.join(repo, 'web', 'CLAUDE.md'));
   fs.writeFileSync(path.join(repo, '.git', 'CLAUDE.md'), 'x');
+  const imports = baseCommit(t, dir => { fs.mkdirSync(path.join(dir, 'src')); fs.writeFileSync(path.join(dir, 'src', 'CLAUDE.md'), 'See @notes.md\n'); });
+  assert.deepEqual(changedInstructionFiles(imports.repo, imports.sha), ['src/CLAUDE.md'], 'a committed subfolder copy with an import');
   assert.deepEqual(changedInstructionFiles(repo, sha),
     ['CLAUDE.local.md', 'src/AGENTS.md', 'src/CLAUDE.md', 'src/Tasks/deep/claude.md', 'web/CLAUDE.md']);
   for (const bad of ['', 'main', 'abc123']) assert.throws(() => changedInstructionFiles(repo, bad), /must be a full commit SHA/, bad);
