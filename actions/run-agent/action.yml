@@ -1,7 +1,9 @@
 name: Run agent
 description: >
   Runs one headless Claude Code agent with the factory-harness plugin loaded from this action's own
-  copy of the harness, so the plugin is the version the caller pinned in `uses:`. Installs a pinned
+  copy of the harness, so the plugin is the version the caller pinned in `uses:`. Needs the repo
+  checked out in the working folder with base-sha in its history, whatever product-claude-md says:
+  the run fails if an instruction file there differs from base-sha. Installs a pinned
   Claude Code, authenticates with a claude setup-token OAuth token, and fails the run at startup
   unless the plugin loaded. The transcript goes to a file, not the job log, which is public on a
   public repo. Deletes the event payload file before the agent starts, because it holds every

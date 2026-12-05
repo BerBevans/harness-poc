@@ -121,8 +121,10 @@ export const PRODUCT_CLAUDE_MD_LIMIT = 16 * 1024;
 /**
  * The product's CLAUDE.md as committed at `sha`, or null when there is none or it's blank. It's read
  * from the base commit, never the worktree, so nothing a run commits or plants changes what the next
- * run is told; --setting-sources '' keeps the worktree copy out. A link, a folder or a submodule by
- * that name, or a file over the limit, fails the run rather than being skipped.
+ * run is told. Claude Code may still load the worktree's own copies (a subfolder's on demand), so
+ * changedInstructionFiles fails the run first if any differs from the base commit. A link, a folder
+ * or a submodule by that name, a file over the limit, or an @ import (which would pull in a file the
+ * agent can edit) fails the run rather than being skipped.
  */
 export function productClaudeMd(repo, sha, run = spawnSync) {
   if (!COMMIT_SHA.test(sha ?? '')) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${sha}".`);
@@ -139,7 +141,39 @@ export function productClaudeMd(repo, sha, run = spawnSync) {
     throw new Error(`CLAUDE.md at ${sha} is ${size} bytes, over the ${PRODUCT_CLAUDE_MD_LIMIT}-byte limit for agent runs. Shorten it.`);
   }
   if (text.includes('\0')) throw new Error(`CLAUDE.md at ${sha} holds a NUL byte, so it can't be passed to the agent.`);
+  if (IMPORT.test(text)) throw new Error(`CLAUDE.md at ${sha} has an @ import or mention, which would pull in a file the agent can edit. Remove it.`);
   return text.trim() === '' ? null : text;
+}
+
+// An @ import, which Claude Code expands; a GitHub handle or a Razor directive in prose fails too.
+const IMPORT = /(^|\s)@[^\s@]/;
+
+// The instruction files Claude Code or another agent tool loads, matched by name in any case.
+export const INSTRUCTION_FILE_NAMES = new Set(['claude.md', 'claude.local.md', 'agents.md']);
+
+/**
+ * The worktree's instruction files that differ from the base commit, aren't in it, or hold an @
+ * import, as repo-relative paths. The walk doesn't follow links and skips .git. Claude Code loads a subfolder's
+ * CLAUDE.md as soon as the agent touches a file there, whatever --setting-sources says, so a copy
+ * left on the branch by an earlier run, or written by code it built, would instruct this one.
+ */
+export function changedInstructionFiles(repo, sha, run = spawnSync) {
+  if (!COMMIT_SHA.test(sha ?? '')) throw new Error(`FACTORY_BASE_SHA must be a full commit SHA, not "${sha}".`);
+  const listing = run('git', ['-C', repo, 'ls-tree', '-r', '-z', '--name-only', sha], { encoding: 'utf8', env: plumbingEnvironment() });
+  if (listing.status !== 0) throw new Error(`Couldn't list the files at ${sha}: ${(listing.stderr ?? '').trim()}`);
+  const committed = new Set(listing.stdout.split('\0').filter(Boolean));
+  const changed = [];
+  const walk = relative => {
+    for (const entry of fs.readdirSync(path.join(repo, relative), { withFileTypes: true })) {
+      const file = relative ? `${relative}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) { if (entry.name !== '.git') walk(file); continue; }
+      if (!INSTRUCTION_FILE_NAMES.has(entry.name.toLowerCase())) continue;
+      const text = entry.isFile() && committed.has(file) ? fs.readFileSync(path.join(repo, file), 'utf8') : null;
+      if (text === null || text !== readAtCommit(repo, sha, file, run) || IMPORT.test(text)) changed.push(file);
+    }
+  };
+  walk('');
+  return changed.sort();
 }
 
 /** Parses the turn cap. Throws unless it's a positive whole number. */
@@ -258,8 +292,8 @@ export function telemetryEnvironment(env) {
  * Claude Code's arguments. No --bare: bare mode ignores CLAUDE_CODE_OAUTH_TOKEN. An empty
  * --setting-sources loads no user, project or local settings file, so a checked-out
  * .claude/settings.json can't add hooks (which run with this step's environment), env values that
- * get past the telemetry strip, or allow rules that get past the fence. It also keeps out the
- * worktree's CLAUDE.md, so the product's instructions come only through `instructions`.
+ * get past the telemetry strip, or allow rules that get past the fence. It isn't documented to keep
+ * out the worktree's CLAUDE.md, so changedInstructionFiles makes any copy there match the base commit.
  */
 export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTools, deny, instructions }) {
   return [
@@ -371,6 +405,10 @@ await runIfMain(import.meta.url, async env => {
     if (fs.existsSync(env.GITHUB_EVENT_PATH)) throw new Error('The event payload file could not be deleted, so the agent can\'t start.');
   }
 
+  const changed = changedInstructionFiles(process.cwd(), env.FACTORY_BASE_SHA);
+  if (changed.length > 0) {
+    throw new Error(`The worktree's instruction files must match the base commit, and hold no @ import, which these don't: ${changed.join(', ')}. Claude Code would load them, so the agent can't start.`);
+  }
   const instructions = parseProductClaudeMd(env.AGENT_PRODUCT_CLAUDE_MD) ? productClaudeMd(process.cwd(), env.FACTORY_BASE_SHA) : null;
   const instructionsLine = instructions
     ? `Appended the product's CLAUDE.md from the base commit (${Buffer.byteLength(instructions, 'utf8')} bytes).`
