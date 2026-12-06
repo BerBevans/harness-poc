@@ -20,13 +20,13 @@ export const OVERRIDE_LABEL = 'size-override';
 // test/size-numbers.test.mjs fails if any of those drift from these.
 export const TARGET = 200;
 // Above this the check warns, and the implementer says so in the PR.
-export const ACCEPTABLE = 250;
-export const LIMIT = 300;
+export const ACCEPTABLE = 300;
+export const LIMIT = 400;
 // The most a spec may estimate and still be complete; above it the spec agent proposes a split.
 // Estimates have come in low, so it sits well below the limit.
 export const SPEC_AIM = 250;
 // Where the implementer stops with too-big, leaving room below the limit for the last commit and test fixes.
-export const IMPLEMENTER_STOP = 280;
+export const IMPLEMENTER_STOP = 380;
 
 const LARGEST_FILES_SHOWN = 10;
 

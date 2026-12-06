@@ -1,6 +1,6 @@
 name: PR size
 description: >
-  Fails a PR that changes more than 300 lines, added plus removed, unless its author is exempt (the
+  Fails a PR that changes more than 400 lines, added plus removed, unless its author is exempt (the
   listed people and Dependabot) or someone in override-user-ids applied the size-override label.
   Whitespace-only changes, the generated files a .NET repo commits, and the implementer's spec copy
   while it matches the issue's spec don't count. Call it from a

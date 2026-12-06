@@ -49,9 +49,9 @@ The project, startup project and migrations folder come from `.config/factory.js
 
 The PR size check counts added plus removed lines, leaving out blank lines, whitespace-only changes, `packages.lock.json`, EF Core's `Migrations/*.Designer.cs` and `*ModelSnapshot.cs`, and the spec copy. Run `factory lines` as the change grows.
 
-- Above 250 lines, carry on, and say so with the count in the PR description.
-- At 280 lines or more, stop: outcome `too-big`. Commit what works, and in your comment give the count, what's done, what's left, and a proposed split into issues that can each ship alone.
-- Above 300 lines the PR fails.
+- Above 300 lines, carry on, and say so with the count in the PR description.
+- At 380 lines or more, stop: outcome `too-big`. Commit what works, and in your comment give the count, what's done, what's left, and a proposed split into issues that can each ship alone.
+- Above 400 lines the PR fails.
 
 ## Stopping
 
@@ -74,7 +74,7 @@ Write exactly these three files under `.factory/run/`, and never commit them:
 1. `.factory/run/outcome.json`: `{ "outcome": "<outcome>" }`, where the outcome is one of:
    - `done`: every scenario is built and tested, and the build and tests pass.
    - `blocked`: you need an answer before going on, including a missing dependency, a guardrail change or a new package.
-   - `too-big`: the change reached 280 lines.
+   - `too-big`: the change reached 380 lines.
 2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits.
 3. `.factory/run/comment.md`: a comment for the owner, under 150 words.
 
@@ -95,7 +95,7 @@ Write exactly these three files under `.factory/run/`, and never commit them:
 
 ## Size
 
-<The count from `factory lines`, and a line on why if it's above 250.>
+<The count from `factory lines`, and a line on why if it's above 300.>
 ```
 
 Write "None." under a heading with nothing in it.

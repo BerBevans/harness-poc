@@ -41,7 +41,7 @@ GitHub Issues are the factory's intake. The spec author and the implementer are 
 
 1. **Refine the spec in the issue with a spec agent.** I start a round by applying `needs-spec`, or by commenting on an issue that has it. The spec agent rewrites the issue body as the current spec: a summary, Given/When/Then acceptance criteria and numbered open questions, with my original request kept in a collapsed section. It then comments with what changed. Each comment of mine starts another round.
 2. Decide at spec time which scenarios are visible to the implementer and which are holdouts. Holdout drafts never go in the issue. Until the test agent and the holdout job exist, every scenario is visible.
-3. **One issue, one PR.** The spec agent estimates the change's size. If it won't fit in about 250 changed lines, it proposes a split into smaller issues and stops, and I create them. The 300-line limit stays while I review the code.
+3. **One issue, one PR.** The spec agent estimates the change's size. If it won't fit in about 250 changed lines, it proposes a split into smaller issues and stops, and I create them. The 400-line limit leaves room above that aim.
 4. Apply the `ready` label as the Definition of Ready. It removes `needs-spec` and starts the implementer, either automatically through an Action or manually.
 5. Before the implementer starts, the workflow commits the spec, the issue body above the original request, to `docs/specs/<issue>-<slug>.md`, so the spec and code merge in the same PR. A resumed run rewrites it from the current body, so answers written into the spec reach the repo. The issue stays the conversation; the repo is the record. The guardrail path check fails a PR from anyone not exempt if its factory branch doesn't hold exactly one copy matching the issue's current spec, or if it changes anything else under `docs/specs/`.
 
@@ -57,7 +57,7 @@ The implementer behaves like a senior developer: it states its interpretation an
 - **Dependencies are checked first.** The implementer checks the code against the issue's "Depends on" issues (in its original request, passed to the implementer in its input) before anything else. If what it relies on isn't there, it ends `blocked` at once, names the dependency and commits nothing but the progress note. The prompt does this, not the workflow: a dependency marker with a trigger refusal was more machinery than one product needs.
 - **A stop partway through** means committing work in progress and a progress note in `.factory/progress.md`, so the resumed run doesn't start from scratch.
 - **Answers** are written back into the spec, not left only in the comment thread.
-- **A change that outgrows its spec:** counted as the PR size check counts, above 250 changed lines the implementer carries on and says so in the PR. At 280 it stops as it would at a blocking assumption: it opens the PR as a draft, comments the count and what's left, and the issue is split. The 20 lines below the 300 limit leave room for the last commit and test fixes. Specs still aim at 250, because estimates have come in low.
+- **A change that outgrows its spec:** counted as the PR size check counts, above 300 changed lines the implementer carries on and says so in the PR. At 380 it stops as it would at a blocking assumption: it opens the PR as a draft, comments the count and what's left, and either the issue is split or I take the size override and finish the work by hand. The 20 lines below the 400 limit leave room for the last commit and test fixes. Specs still aim at 250, because estimates have come in low.
 
 Work resumes only when I re-apply the `ready` label. A reply comment alone doesn't restart it, because a clarification may take several rounds. **A `blocked` run is answered through the spec agent:** I reply to the questions and add `needs-spec`, the spec agent writes the answers into the spec, and then I put `ready` back. The spec stays the one place the decisions live. The trigger therefore accepts comments from every factory App, not only the role's own, so the spec agent sees the implementer's questions.
 
@@ -65,7 +65,7 @@ Work resumes only when I re-apply the `ready` label. A reply comment alone doesn
 
 Autonomy is earned in phases on measured evidence, not granted up front.
 
-**Human code review.** I review the code at first. Every review comment becomes a rule, lint, test or doc; if it can't be encoded, the reason is recorded. I step back from code review once comments per change trend towards zero.
+**Human code review.** Every review comment becomes a rule, lint, test or doc; if it can't be encoded, the reason is recorded. I reviewed the code myself at first. For now a reviewing subagent in my sessions reads each PR's diff and I approve every merge; the reviewer agent takes that over once it's built, and I step back from approving the code once comments per change trend towards zero.
 
 **Reviewer agent.** It runs with fresh context and never sees the implementer's reasoning. Its authority grows in phases:
 
@@ -77,7 +77,7 @@ The gate between phases is measured against my review comments, not PRs, over a 
 
 **Deleted and weakened tests.** The reviewer agent's instructions require it to check every deleted test and every removed or loosened assertion, and to flag any the PR doesn't justify. Coverage catches deletions that lose coverage. The reviewer catches the rest, such as a deleted test whose code another test still covers.
 
-**PR size.** Aim for 200 changed lines; 250 is acceptable and 300 is a hard limit. Above the limit, a PR needs an override label with a justification, for changes that are large but still easy to review. The goal is coherent, reviewable PRs, not one change chopped into pieces to pass the check.
+**PR size.** Aim for 200 changed lines; 300 is acceptable and 400 is a hard limit. The limit keeps a change small enough for its reviewer to hold whole; it was 300 while I reviewed the code myself. Above the limit, a PR needs an override label with a justification, for changes that are large but still easy to review. The goal is coherent, reviewable PRs, not one change chopped into pieces to pass the check.
 
 Whitespace-only changes don't count towards the limit. The CI check accepts the override label only when I applied it, not an agent's App. The label is `size-override`. Only the generated files a .NET repo commits are left out of the count: `packages.lock.json`, and `*.Designer.cs` and `*ModelSnapshot.cs` inside a `Migrations/` folder. Everything else counts, docs included, because every excluded name is somewhere an agent could put bulk. The one other exclusion is the spec copy, `docs/specs/<issue>-<slug>.md` on a `factory/issue-<issue>` branch, and only while its content matches the issue's current spec exactly. The check reads the issue to compare. A copy that differs counts in full, so it can't hide bulk; without the exclusion a spec of about 80 lines would take a third of the budget.
 
@@ -95,7 +95,7 @@ New packages are gated by policy and objective checks, not by the judgement of t
 - **Package source mapping** in `nuget.config` restricts packages to nuget.org, closing off dependency confusion. `nuget.config` is a guardrail too.
 - **Lock files with locked-mode restores in CI** stop transitive dependencies changing unnoticed.
 - **NuGet Audit** runs at restore and includes transitive packages; with warnings as errors, a known-vulnerable version fails the build.
-- **New packages need me; version bumps don't.** A new package ID is a line in `Directory.Packages.props`, a guardrail file, so only my PRs and Dependabot's can add one, and Dependabot only bumps versions. Version overrides are off in the product's `Directory.Build.props`, and the suppression scan fails the known routes from other project files: a version on a reference, a `PackageVersion` or `PackageDownload` item, a versioned SDK, central management or restore settings, each also through a task's output in a target, a project reference or solution entry that isn't a `.csproj`, and the XML and MSBuild tricks found so far that would hide these from a line scan. A line scan can't follow everything MSBuild can compute, so a committed DLL with a `HintPath` reference, or a target that fetches a package itself (an `Exec` or `DownloadFile` task), is not caught; my review of every agent PR is the backstop there. A `package-approved` label was planned instead, but the guardrail already does the job, so it was never built.
+- **New packages need me; version bumps don't.** A new package ID is a line in `Directory.Packages.props`, a guardrail file, so only my PRs and Dependabot's can add one, and Dependabot only bumps versions. Version overrides are off in the product's `Directory.Build.props`, and the suppression scan fails the known routes from other project files: a version on a reference, a `PackageVersion` or `PackageDownload` item, a versioned SDK, central management or restore settings, each also through a task's output in a target, a project reference or solution entry that isn't a `.csproj`, and the XML and MSBuild tricks found so far that would hide these from a line scan. A line scan can't follow everything MSBuild can compute, so a committed DLL with a `HintPath` reference, or a target that fetches a package itself (an `Exec` or `DownloadFile` task), is not caught; the review of every agent PR is the backstop there. A `package-approved` label was planned instead, but the guardrail already does the job, so it was never built.
 
 The approval flow:
 
@@ -212,7 +212,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 
 - `done`: the PR is ready for review, and the comment summarises the change and the non-blocking assumptions.
 - `blocked`: a draft PR, and the comment asks the questions with recommendations.
-- `too-big`, at 280 changed lines: a draft PR, and the comment gives the count, what's done, what's left and a proposed split.
+- `too-big`, at 380 changed lines: a draft PR, and the comment gives the count, what's done, what's left and a proposed split.
 - No valid outcome, or the turn cap reached: a draft PR if there are commits, and a fixed failure comment written by the workflow.
 
 `ready` is removed every time. On every ending but `done` the agent has committed `.factory/progress.md` for the resumed run. The workflow runs the tests once after the agent exits and turns a `done` with failing tests into a draft. When the PR already exists, its draft state follows the latest run both ways: a `done` with passing tests marks an earlier draft ready, and any other ending turns a ready PR back into a draft, so a draft always means the work isn't ready.
@@ -237,7 +237,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 
 - [x] Add the veto phase between advise and merge? Agreed.
 - [x] Value of N for the reviewer agent's gate? 30 comments for veto, 60 for merge, no significant misses.
-- [x] A PR size limit? 200 target, 300 hard limit, override label.
+- [x] A PR size limit? 200 target, 400 hard limit (300 until December 2026), override label.
 - [x] Counting rules for the size check? Whitespace excluded; only I can apply the override.
 - [x] Where holdout scenarios live? A private repo, written by a separate test agent.
 - [x] What resumes a stopped implementer? Re-applying `ready`.
