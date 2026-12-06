@@ -14,7 +14,7 @@ const read = file => fs.readFileSync(repoRoot + file, 'utf8');
 const STATEMENTS = {
   'docs/decisions.md': [
     `If it won't fit in about ${SPEC_AIM} changed lines, it proposes a split`,
-    `The ${LIMIT}-line limit stays`,
+    `The ${LIMIT}-line limit leaves room above that aim.`,
     `above ${ACCEPTABLE} changed lines the implementer carries on and says so in the PR`,
     `At ${IMPLEMENTER_STOP} it stops`,
     `The ${LIMIT - IMPLEMENTER_STOP} lines below the ${LIMIT} limit`,

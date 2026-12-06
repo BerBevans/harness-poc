@@ -36,7 +36,7 @@ test('missing, extra or malformed files are a problem', t => {
     [{ 'outcome.json': 'not json' }, /isn't valid JSON/],
     [{ 'outcome.json': '{ "outcome": "done", "estimatedLines": 1 }' }, /the outcome isn't one of/],
     [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": "lots" }' }, /isn't a whole number/],
-    [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 251 }' }, /complete at about 251 lines, over the 250-line target, so the outcome must be split/],
+    [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 251 }' }, /complete at about 251 lines, over the 250-line aim, so the outcome must be split/],
     [{ 'spec.md': '  \n' }, /spec is empty/],
     [{ 'comment.md': 'x'.repeat(4001) }, /comment is empty or over 4000/],
     [{ 'spec.md': 'Spec\n<!-- /factory:original-request -->' }, /original request markers/],

@@ -34,7 +34,7 @@ Run in a login shell so `~/.profile` applies. The build tests need .NET, and ins
 ## Gotchas
 
 - This repo doesn't enable its own plugin: it would block the guardrail work done here.
-- Harness PRs keep to the 300-line limit by hand (this repo doesn't run the size check): added plus removed lines, blank ones left out.
+- Harness PRs keep to the factory's limit (`LIMIT` in `plugins/factory-harness/ci/pr-size.mjs`) by hand (this repo doesn't run the size check): added plus removed lines, blank ones left out.
 - The runner rewrites `$RUNNER_TEMP/_github_workflow/event.json` before every step, so `run-agent.mjs` deletes it in the agent's own step.
 - `Run-agent check` has a concurrency group that keeps one queued run. To run it repeatedly, start each run after the previous one finishes.
 - Claude Code (2.1.310) sends `OTEL_EXPORTER_OTLP_HEADERS` without URL-decoding, though it decodes `OTEL_RESOURCE_ATTRIBUTES`. `run-agent` decodes the headers, and the telemetry check job uses a `%20` header to prove it. A refused export fails silently.

@@ -88,7 +88,7 @@ export function readOutputs(dir, secretValues) {
   if (!OUTCOMES.includes(parsed?.outcome)) return { problem: `the outcome isn't one of ${OUTCOMES.join(', ')}` };
   if (!Number.isInteger(parsed.estimatedLines) || parsed.estimatedLines < 0) return { problem: 'the size estimate isn\'t a whole number' };
   if (parsed.outcome === 'complete' && parsed.estimatedLines > MAX_COMPLETE_LINES) {
-    return { problem: `it marked the spec complete at about ${parsed.estimatedLines} lines, over the ${MAX_COMPLETE_LINES}-line target, so the outcome must be split` };
+    return { problem: `it marked the spec complete at about ${parsed.estimatedLines} lines, over the ${MAX_COMPLETE_LINES}-line aim, so the outcome must be split` };
   }
 
   const spec = read('spec.md').trim();

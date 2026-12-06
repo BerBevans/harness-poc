@@ -36,25 +36,25 @@ async function runCheck({ files, issueBody = BODY, ref = 'factory/issue-35', hea
 }
 
 test('the spec copy is left out while it matches the issue\'s spec', async () => {
-  const { result } = await runCheck({ files: [code(250), copyOf(SPEC)] });
+  const { result } = await runCheck({ files: [code(350), copyOf(SPEC)] });
   assert.equal(result.passed, true);
-  assert.match(result.lines[0], /^250 changed lines, not counting whitespace, leaving out the spec copy, which matches the issue\./);
+  assert.match(result.lines[0], /^::warning::350 changed lines, not counting whitespace, leaving out the spec copy, which matches the issue\./);
 });
 
 test('line endings and trailing blank lines don\'t stop a match', async () => {
-  const { result } = await runCheck({ files: [code(250), copyOf(`${SPEC.replace(/\n/g, '\r\n')}\r\n\r\n`)] });
+  const { result } = await runCheck({ files: [code(350), copyOf(`${SPEC.replace(/\n/g, '\r\n')}\r\n\r\n`)] });
   assert.equal(result.passed, true);
 });
 
 test('a copy that differs from the spec by one line counts in full', async () => {
-  const { result } = await runCheck({ files: [code(250), copyOf(`${SPEC}\nvar hidden = 1;`)] });
+  const { result } = await runCheck({ files: [code(350), copyOf(`${SPEC}\nvar hidden = 1;`)] });
   assert.equal(result.passed, false);
-  assert.match(result.lines[0], /^::error::332 changed lines/);
+  assert.match(result.lines[0], /^::error::432 changed lines/);
 });
 
 test('the copy counts on any branch but the issue\'s factory branch in this repo', async () => {
   for (const options of [{ ref: 'feature/storage' }, { ref: 'factory/issue-36' }, { headRepository: 'someone/product' }]) {
-    const { result, urls } = await runCheck({ files: [code(250), copyOf(SPEC)], ...options });
+    const { result, urls } = await runCheck({ files: [code(350), copyOf(SPEC)], ...options });
     assert.equal(result.passed, false, JSON.stringify(options));
     assert.equal(urls.some(url => url.includes('/issues/35')), false, 'the issue isn\'t read for a branch that can\'t hold the copy');
   }
@@ -62,18 +62,18 @@ test('the copy counts on any branch but the issue\'s factory branch in this repo
 
 test('only docs/specs/<issue>-<slug>.md can be the copy', async () => {
   for (const filename of ['docs/specs/36-storage.md', 'docs/specs/35-storage.cs', 'src/docs/specs/35-storage.md', 'docs/specs/35-Storage.md']) {
-    const { result } = await runCheck({ files: [code(250), copyOf(SPEC, filename)] });
+    const { result } = await runCheck({ files: [code(350), copyOf(SPEC, filename)] });
     assert.equal(result.passed, false, filename);
   }
 });
 
 test('a copy that already exists on the target branch counts', async () => {
-  const { result } = await runCheck({ files: [code(250), copyOf(SPEC, COPY, 'modified')] });
+  const { result } = await runCheck({ files: [code(350), copyOf(SPEC, COPY, 'modified')] });
   assert.equal(result.passed, false);
 });
 
 test('an issue the spec agent hasn\'t written has no spec to match', async () => {
-  const { result } = await runCheck({ files: [code(250), copyOf(SPEC)], issueBody: SPEC });
+  const { result } = await runCheck({ files: [code(350), copyOf(SPEC)], issueBody: SPEC });
   assert.equal(result.passed, false);
 });
 
