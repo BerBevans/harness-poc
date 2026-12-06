@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { parseRequest } from '../dotnet.mjs';
-import { ACCEPTABLE, LIMIT } from '../pr-size.mjs';
+import { ACCEPTABLE, IMPLEMENTER_STOP, LIMIT } from '../pr-size.mjs';
 import { PROGRESS_NOTE_PATH, PROGRESS_STATUSES } from '../../hooks/lib/next-step.mjs';
 
 const prompt = fs.readFileSync(new URL('../../prompts/implementer.md', import.meta.url), 'utf8');
@@ -21,7 +21,9 @@ test('the progress note is the one the Stop hook accepts', () => {
 test('the size rules match the PR size check', () => {
   assert.ok(prompt.includes(`Above ${ACCEPTABLE} lines, carry on`));
   assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`));
-  assert.ok(prompt.includes('At 280 lines or more, stop'));
+  assert.ok(prompt.includes(`At ${IMPLEMENTER_STOP} lines or more, stop`));
+  assert.ok(prompt.includes(`the change reached ${IMPLEMENTER_STOP} lines`));
+  assert.ok(prompt.includes(`a line on why if it's above ${ACCEPTABLE}`));
 });
 
 test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {

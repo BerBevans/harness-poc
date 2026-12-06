@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
+import { SPEC_AIM } from './pr-size.mjs';
 import { composeBody as composeIssueBody, END, START } from './lib/spec-body.mjs';
 
 export const OUTCOMES = ['questions', 'complete', 'split'];
@@ -20,7 +21,7 @@ const MAX_SPEC = 50000;
 const MAX_COMMENT = 4000;
 const MAX_ISSUE_BODY = 65536;
 // The PR size target. A spec estimated above it can't be complete: it must be split instead.
-export const MAX_COMPLETE_LINES = 250;
+export const MAX_COMPLETE_LINES = SPEC_AIM;
 
 // Shapes of common credentials, for secrets whose values this step doesn't know.
 const SECRET_SHAPES = [
