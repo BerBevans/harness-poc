@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { LIMIT } from '../pr-size.mjs';
 import { MAX_COMPLETE_LINES, OUTCOMES, composeBody, failureComment, findSecrets, knownSecrets, originalRequest, readOutputs, run } from '../spec-post.mjs';
 
 const TOKEN = 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz';
@@ -178,4 +179,6 @@ test('the spec agent\'s prompt names the files and outcomes this script reads', 
   for (const name of ['input.md', 'spec.md', 'comment.md', 'outcome.json']) assert.ok(prompt.includes(`.factory/run/${name}`), name);
   for (const outcome of OUTCOMES) assert.ok(prompt.includes(`\`${outcome}\``), outcome);
   assert.ok(prompt.includes(`Above ${MAX_COMPLETE_LINES} lines, the outcome is \`split\``), 'the size target');
+  assert.ok(prompt.includes(`the PR should stay under ${MAX_COMPLETE_LINES} lines`), 'the size aim');
+  assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`), 'the hard limit');
 });
