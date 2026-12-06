@@ -316,12 +316,14 @@ permissions:
   contents: read
   issues: read
 
-concurrency:
-  group: implement-${{ github.event.issue.number }}
-  cancel-in-progress: false
-
 jobs:
   implement:
+    # Only ready starts a job, so other labels never take a place in the queue below, where a newer
+    # pending run replaces an older one.
+    if: github.event.label.name == 'ready'
+    concurrency:
+      group: implement-${{ github.event.issue.number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
