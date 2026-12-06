@@ -1,7 +1,8 @@
 name: Implementer
 description: >
   Runs one implementer run on an issue the owner labelled `ready`. Call it from a workflow triggered
-  by issues (labeled), with a concurrency group per issue and permissions of contents read and issues
+  by issues (labeled), in a job that runs only on the ready label and holds the concurrency group per
+  issue (so other labels never displace a queued run), with permissions of contents read and issues
   read; don't check the repo out first, because this action does, with full history and no
   credentials. The workflow prepares factory/issue-<issue> (resuming it and merging main in, or
   starting it from main) and commits the spec copy; the agent works with no GitHub token and builds
