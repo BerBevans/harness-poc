@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildArguments, CHECKS_SCRIPT, splitChecks, startCommit, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
+import { buildArguments, CHECKS_SCRIPT, createStopDependencies, splitChecks, startCommit, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
 import { FORMAT_BUDGET_SECONDS, formatFiles } from '../format-on-commit.mjs';
 import { FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT } from '../../ci/dotnet.mjs';
 import { decideStop } from '../verify-before-stop.mjs';
@@ -113,6 +113,27 @@ test('the run starts from the start commit when the caller gives one, else from 
   assert.equal(startCommit({ FACTORY_BASE_SHA: 'base', FACTORY_START_SHA: 'merge' }), 'merge');
   assert.equal(startCommit({ FACTORY_BASE_SHA: 'base' }), 'base');
   assert.equal(startCommit({ FACTORY_BASE_SHA: 'base', FACTORY_START_SHA: '' }), 'base');
+});
+
+test('a review at a merge commit is unchanged from where it started, though not from its base', () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'stop-start-'));
+  const git = (...args) => spawnSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args], { encoding: 'utf8' }).stdout.trim();
+  git('init', '-q', '-b', 'main');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a');
+  git('add', '.');
+  git('commit', '-qm', 'base');
+  git('switch', '-qc', 'pr');
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'b');
+  git('add', '.');
+  git('commit', '-qm', 'change');
+  git('switch', '-q', 'main');
+  git('merge', '-q', '--no-ff', '-m', 'merge', 'pr');
+  fs.mkdirSync(path.join(repo, '.factory/run'), { recursive: true });
+  fs.writeFileSync(path.join(repo, '.factory/run/review.md'), 'No findings.');
+  const [base, merge] = [git('rev-parse', 'HEAD^1'), git('rev-parse', 'HEAD')];
+  assert.equal(createStopDependencies({ FACTORY_BASE_SHA: base, FACTORY_START_SHA: merge }).unchangedFromBase(repo), true);
+  assert.equal(createStopDependencies({ FACTORY_BASE_SHA: base }).unchangedFromBase(repo), false);
+  fs.rmSync(repo, { recursive: true });
 });
 
 test('the worktree is unchanged from the base only at the base commit, with nothing but factory files changed', () => {

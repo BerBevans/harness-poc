@@ -34,7 +34,7 @@ Every denial ends with what to do instead. With `FACTORY_ISSUE` set by the workf
 ## The Stop hook
 
 1. Allow if `stop_hook_active` is set, so it never refuses twice in a row.
-2. Allow without building if the worktree is still the run's base commit (`FACTORY_BASE_SHA`), apart from files under `.factory/`: the agent changed nothing, and CI checks the base. A spec round never builds.
+2. Allow without building if the worktree is still the commit the run started from, apart from files under `.factory/`: the agent changed nothing, and CI checks that commit. The start is `FACTORY_START_SHA` when the caller gives one, else the base commit (`FACTORY_BASE_SHA`). A spec round never builds, and nor does a review, which starts from a PR's merge commit while its base is the first parent.
 3. Allow if there is no solution at the repo root. Block if there is more than one, so an added decoy can't choose what gets checked (`App.slnx` beside `App.sln` is fine: the `.slnx` wins). This applies to local sessions too, and the format hook stops formatting in such a repo.
 4. Allow without building if the working tree matches the last green run. The fingerprint covers `HEAD`, the uncommitted diff and untracked files, and is stored under `${CLAUDE_PLUGIN_DATA}`.
 5. Build with warnings as errors, then run the `*.UnitTests` and `*.ArchitectureTests` projects. A test project that reports no tests counts as failing: it was skipped, or its tests were filtered out. The count is read from VSTest's English console summary (`Total tests: N`), so a move to Microsoft.Testing.Platform or a non-English UI culture would block every Stop until the match is updated.

@@ -37,7 +37,7 @@ Write `.factory/run/review.md`: your findings, numbered, most important first. E
 
 - The severity is one of `blocking` (must change before merging), `should-fix` (should change, but merging first is defensible) or `nit` (a small improvement).
 - The area is one of `security`, `correctness`, `tests`, `compatibility`, `spec`, `design` or `readability`.
-- Then the place, as `path:line` from the repo root, if the finding has one, and the finding. Further lines of the same finding are indented.
+- Then the place, as `path:line` from the repo root, if the finding has one, and the finding. Further lines of the same finding are indented, code blocks included.
 
 If you find nothing worth changing, write exactly `No findings.` and nothing else. Write nothing else in the file: no summary, no praise and no list of what you checked.
 

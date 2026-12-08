@@ -68,6 +68,7 @@ test('kept findings go to the summary and the artifact; a failed run keeps nothi
   assert.match(failed.lines[0], /^::error::The review didn't finish: the agent run failed/);
   assert.equal(fs.existsSync(path.join(artifactDir, 'none')), false);
   await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, PR_NUMBER: '' } }), /PR_NUMBER must be a number/);
+  await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, HEAD_SHA: '' } }), /HEAD_SHA is missing/);
 });
 
 test('the prompt names the output file, every severity and area, and the no-findings line', () => {

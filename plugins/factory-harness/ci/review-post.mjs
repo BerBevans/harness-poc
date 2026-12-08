@@ -56,6 +56,9 @@ export async function run({ dir, artifactDir, env }) {
   for (const name of ['PR_NUMBER', 'ISSUE_NUMBER']) {
     if (!/^\d+$/.test(env[name] ?? '')) throw new Error(`${name} must be a number, not "${env[name]}".`);
   }
+  for (const name of ['HEAD_SHA', 'BASE_SHA']) {
+    if (!env[name]) throw new Error(`${name} is missing, so the findings couldn't be matched to the PR.`);
+  }
   const heading = `## Reviewer's findings on PR #${env.PR_NUMBER} (issue #${env.ISSUE_NUMBER}) at ${env.GITHUB_SHA}`;
   const result = env.AGENT_OUTCOME === 'success'
     ? readReview(dir, knownSecrets(env.SECRET_VALUES))

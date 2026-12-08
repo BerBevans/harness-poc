@@ -21,7 +21,8 @@
 // Usage: node run-agent.mjs <tool folder> <transcript file>
 // Environment: AGENT_PROMPT, PLUGIN_DIR, AGENT_MAX_TURNS, AGENT_ALLOWED_TOOLS (one rule per line),
 // optional AGENT_MODEL, AGENT_ROLE, AGENT_OTEL_ENDPOINT and AGENT_OTEL_HEADERS, plus
-// CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), which pass through. The run
+// CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), and FACTORY_START_SHA (optional,
+// the commit the run starts from when it isn't the base, for the Stop hook), which pass through. The run
 // sets FACTORY_DOTNET=container, so the hooks build and test only in the container.
 // AGENT_PRODUCT_CLAUDE_MD (true, the default, or false) appends the product's CLAUDE.md, read from
 // the base commit in the current folder, to the system prompt.
