@@ -1,0 +1,51 @@
+name: Fix notice
+description: >
+  Posts the fix loop's notice on the issue (ci/fix-notice.mjs) when the fix-trigger action's notify
+  output is true: the loop has used its attempts, or Build failed in a job it doesn't take, so it's over
+  to the owner. The text is fixed. Run it in its own job, not named Fix (the trigger counts those as
+  attempts) and outside the implementer's concurrency group. It needs no checkout.
+
+inputs:
+  issue:
+    description: The fix-trigger action's issue output.
+    required: true
+  head:
+    description: The fix-trigger action's head output.
+    required: true
+  notice:
+    description: The fix-trigger action's notice output, cap or other-job.
+    required: true
+  build-run-id:
+    description: The failed Build run, github.event.workflow_run.id.
+    required: true
+  build-run-attempt:
+    description: Its attempt, github.event.workflow_run.run_attempt.
+    required: true
+  app-client-id:
+    description: The implementer App's Client ID. The notice posts as the App, with Issues write.
+    required: true
+  app-private-key:
+    description: The implementer App's private key.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Create the implementer App's token
+      id: token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        permission-issues: write
+
+    - name: Post the notice
+      shell: bash
+      env:
+        FIX_ISSUE: ${{ inputs.issue }}
+        FIX_HEAD: ${{ inputs.head }}
+        FIX_NOTICE: ${{ inputs.notice }}
+        BUILD_RUN_ID: ${{ inputs.build-run-id }}
+        BUILD_RUN_ATTEMPT: ${{ inputs.build-run-attempt }}
+        GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/fix-notice.mjs"

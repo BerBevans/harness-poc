@@ -42,13 +42,14 @@
 // requests read), GITHUB_OUTPUT. The recheck also reads FIX_ISSUE, FIX_HEAD, BUILD_RUN_ID and
 // BUILD_RUN_ATTEMPT.
 // Writes run=true, issue=<n>, pr=<number> and head=<sha> to GITHUB_OUTPUT when a fix run should start,
-// else run=false.
+// else run=false, with notify=true, notice=cap|other-job, issue and head when the owner should be told
+// (see fix-notice.mjs).
 
 import fs from 'node:fs';
 import { fetchComments, sizeApproved } from './factory-trigger.mjs';
 import { fetchIssueEvents } from './lib/override-label.mjs';
 import { getJson, parseUserIds, runIfMain } from './lib/pull-request.mjs';
-import { readRunMarker } from './lib/run-marker.mjs';
+import { readNoticeHead, readRunMarker } from './lib/run-marker.mjs';
 
 export const MAX_FIX_RUNS = 2;
 const READY_LABEL = 'ready';
@@ -94,11 +95,15 @@ export function parseFixJobs(text) {
   return names;
 }
 
+/** The failed jobs a fix run doesn't take. */
+export const otherFailedJobs = (jobs, fixJobs) =>
+  jobs.filter(job => JOB_FAILED.includes(job.conclusion) && !fixJobs.includes(job.name)).map(job => job.name);
+
 /** Checks the failed Build attempt's jobs. Returns a reason to skip, or null when every failed job is one a fix run takes. */
 export function failedJobsProblem(jobs, fixJobs) {
   const failed = jobs.filter(job => JOB_FAILED.includes(job.conclusion)).map(job => job.name);
   if (failed.length === 0) return 'no job failed in that Build attempt.';
-  const others = failed.filter(name => !fixJobs.includes(name));
+  const others = otherFailedJobs(jobs, fixJobs);
   if (others.length > 0) return `${others.map(name => `"${name}"`).join(', ')} failed, which a fix run doesn't take: that's for the owner.`;
   return null;
 }
@@ -168,8 +173,14 @@ export function decideFix({ issue, number, head, ownerUserIds, pulls, comments, 
   if (!since) return skip(`No owner has applied ${READY_LABEL} to #${number}.`);
   const { attempts, heads } = pastAttempts({ runs: issueRuns(runs, number, since), jobsByRun, currentRunId, currentAttempt });
   if (heads.has(head)) return skip(`${head} has already had a fix run.`);
-  if (attempts >= MAX_FIX_RUNS) return skip(`#${number} has had ${attempts} fix attempts since ${READY_LABEL} was last applied, the most allowed.`);
+  if (attempts >= MAX_FIX_RUNS) return { ...skip(`#${number} has had ${attempts} fix attempts since ${READY_LABEL} was last applied, the most allowed.`), notice: 'cap' };
   return { run: true, reason: `Build failed on PR #${pr.number} at ${head}: fix attempt ${attempts + 1} of ${MAX_FIX_RUNS}.`, pr: pr.number };
+}
+
+/** True when the implementer App has already posted the fix loop's notice for this head. */
+export function noticePosted(comments, appSlug, head) {
+  const login = `${appSlug}[bot]`;
+  return comments.some(comment => comment.user?.type === 'Bot' && comment.user?.login === login && readNoticeHead(comment.body) === head);
 }
 
 /** This workflow's runs on workflow_run events created since `since`. Throws past what the API returns. */
@@ -222,7 +233,8 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
   const build = await getJson(`${repoUrl}/actions/runs/${event.runId}/attempts/${event.attempt}/jobs?per_page=100`, api.token, fetchImpl);
   if ((build.total_count ?? 0) > (build.jobs ?? []).length) throw new Error(`Build run ${event.runId} has more jobs than one page holds, so its failures can't all be read.`);
   const jobsProblem = failedJobsProblem(build.jobs ?? [], fixJobs);
-  if (jobsProblem) return stop(jobsProblem);
+  const otherJobs = otherFailedJobs(build.jobs ?? [], fixJobs).length > 0;
+  if (jobsProblem && !otherJobs) return stop(jobsProblem);
   const owner = api.repository.split('/')[0];
   const [issue, pulls, comments, events, current] = await Promise.all([
     getJson(`${repoUrl}/issues/${event.issue}`, api.token, fetchImpl),
@@ -238,7 +250,19 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
   const decision = decideFix({
     issue, number: event.issue, head: event.head, ownerUserIds, pulls, comments, events, runs, jobsByRun, appSlug, currentRunId, currentAttempt,
   });
-  if (!decision.run) return stop(decision.reason);
+  if (otherJobs || !decision.run) {
+    // The owner hears when the loop stops on what would otherwise have been its turn: a done push whose
+    // Build failed in a job it doesn't take, or the cap. Once per head.
+    const notice = otherJobs ? ((decision.run || decision.notice) ? 'other-job' : null) : (decision.notice ?? null);
+    const reason = otherJobs ? jobsProblem : decision.reason;
+    if (!notice) return stop(reason);
+    if (noticePosted(comments, appSlug, event.head)) return stop(`${reason} The owner already has a notice for ${event.head}.`);
+    return {
+      passed: true,
+      lines: [`Not starting: ${reason} Posting a notice for the owner.`],
+      outputs: { run: 'false', notify: 'true', notice, issue: String(event.issue), head: event.head },
+    };
+  }
   return {
     passed: true,
     lines: [decision.reason],

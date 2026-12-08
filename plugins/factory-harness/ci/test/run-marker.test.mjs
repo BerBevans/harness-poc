@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { holdsMarker, readRunMarker, runMarker, withMarker } from '../lib/run-marker.mjs';
+import { holdsMarker, noticeMarker, readNoticeHead, readRunMarker, runMarker, withMarker } from '../lib/run-marker.mjs';
 
 const SHA = 'b'.repeat(40);
 
@@ -39,4 +39,15 @@ test('a bad kind, outcome or head is refused when writing', () => {
 test('anything that looks like a marker is spotted, however it is spaced or cased', () => {
   for (const text of ['<!-- factory-run', '<!--factory-run', '<!--\n  FACTORY-RUN kind=fix -->']) assert.equal(holdsMarker(text), true, text);
   assert.equal(holdsMarker('A factory run finished.'), false);
+});
+
+test('a notice marker names its head, is no run marker, and counts as a marker the agent can\'t write', () => {
+  const body = `Over to you.\n\n${noticeMarker(SHA)}`;
+  assert.equal(readNoticeHead(body), SHA);
+  assert.equal(readRunMarker(body), null);
+  assert.equal(readNoticeHead(withMarker('x', { kind: 'fix', outcome: 'done', head: SHA })), null);
+  assert.equal(readNoticeHead(`${noticeMarker(SHA)}\nmore`), null);
+  assert.ok(holdsMarker('<!-- factory-fix-notice head=x -->'));
+  assert.ok(holdsMarker('<!--FACTORY-anything'));
+  assert.throws(() => noticeMarker('main'), /isn't a commit SHA/);
 });
