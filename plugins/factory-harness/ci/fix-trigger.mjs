@@ -177,6 +177,17 @@ export function decideFix({ issue, number, head, ownerUserIds, pulls, comments, 
   return { run: true, reason: `Build failed on PR #${pr.number} at ${head}: fix attempt ${attempts + 1} of ${MAX_FIX_RUNS}.`, pr: pr.number };
 }
 
+/**
+ * The notice the owner should get when the loop doesn't run, or null. A failure in another job counts
+ * only where the loop would otherwise have run or stopped at the cap: every other stop (blocked, not
+ * the implementer's push, no owner ready, a head already tried) is the owner's already.
+ */
+export function noticeFor({ otherJobs, decision }) {
+  const loopsTurn = decision.run || decision.notice === 'cap';
+  if (otherJobs) return loopsTurn ? 'other-job' : null;
+  return decision.notice === 'cap' ? 'cap' : null;
+}
+
 /** True when the implementer App has already posted the fix loop's notice for this head. */
 export function noticePosted(comments, appSlug, head) {
   const login = `${appSlug}[bot]`;
@@ -253,7 +264,7 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
   if (otherJobs || !decision.run) {
     // The owner hears when the loop stops on what would otherwise have been its turn: a done push whose
     // Build failed in a job it doesn't take, or the cap. Once per head.
-    const notice = otherJobs ? ((decision.run || decision.notice) ? 'other-job' : null) : (decision.notice ?? null);
+    const notice = noticeFor({ otherJobs, decision });
     const reason = otherJobs ? jobsProblem : decision.reason;
     if (!notice) return stop(reason);
     if (noticePosted(comments, appSlug, event.head)) return stop(`${reason} The owner already has a notice for ${event.head}.`);
