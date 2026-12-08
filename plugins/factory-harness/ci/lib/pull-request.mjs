@@ -98,12 +98,17 @@ export function checkedAuthor(opener, sender, exemptUserIds) {
   return sender ?? { login: 'an unknown sender', id: null, type: 'User' };
 }
 
-/** Formats a GitHub Actions error annotation, so it shows against the file (and line) in the PR. */
+/**
+ * Formats a GitHub Actions error annotation, so it shows against the file (and line) in the PR, or
+ * against the run when path is null. A line break of any kind in the message is escaped, so the
+ * message can't start a workflow command of its own.
+ */
 export function annotation(path, message, line) {
-  const escapeProperty = text => String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
-    .replace(/:/g, '%3A').replace(/,/g, '%2C');
+  const escapeData = text => String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  const escapeProperty = text => escapeData(text).replace(/:/g, '%3A').replace(/,/g, '%2C');
+  if (path === null) return `::error::${escapeData(message)}`;
   const location = line === undefined ? '' : `,line=${line}`;
-  return `::error file=${escapeProperty(path)}${location}::${message.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`;
+  return `::error file=${escapeProperty(path)}${location}::${escapeData(message)}`;
 }
 
 /** Runs `check` when `moduleUrl` is the script node was started with. Fails closed on any error. */

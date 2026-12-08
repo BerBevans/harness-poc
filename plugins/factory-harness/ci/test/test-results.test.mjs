@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { evaluate, parseTrx } from '../test-results.mjs';
+import { evaluate, MESSAGE_LIMIT, NAME_LIMIT, parseTrx } from '../test-results.mjs';
 
 // A TRX file shaped like the one VSTest writes, with the misleading counters it really produces:
 // notExecuted="0" even though a test was skipped.
@@ -30,8 +30,8 @@ const UNIT = record('App.UnitTests');
 test('parses each result with its outcome and assembly, ignoring the counters', () => {
   const results = parseTrx(trx('App.UnitTests', [['App.UnitTests.A.Works', 'Passed'], ['App.UnitTests.A.Later', 'NotExecuted']]));
   assert.deepEqual(results, [
-    { name: 'App.UnitTests.A.Works', outcome: 'Passed', assembly: 'app.unittests' },
-    { name: 'App.UnitTests.A.Later', outcome: 'NotExecuted', assembly: 'app.unittests' },
+    { name: 'App.UnitTests.A.Works', outcome: 'Passed', assembly: 'app.unittests', message: '', location: null },
+    { name: 'App.UnitTests.A.Later', outcome: 'NotExecuted', assembly: 'app.unittests', message: '', location: null },
   ]);
 });
 
@@ -94,4 +94,82 @@ test('every convention name is accepted', () => {
 
 test('no records is an error, not a pass', () => {
   assert.equal(evaluate({ records: [], results: [] }).passed, false);
+});
+
+// A failed result as VSTest writes it: the assertion message and stack trace inside the result.
+function failedTrx({ message, stackTrace }) {
+  return trx('App.UnitTests', [['App.UnitTests.A.Works', 'Passed']]).replace('</Results>',
+    `    <UnitTestResult executionId="e9" testId="t9" testName="App.UnitTests.A.Adds" computerName="ci" outcome="Failed">
+      <Output>
+        <ErrorInfo>
+          <Message>${message}</Message>
+          <StackTrace>${stackTrace}</StackTrace>
+        </ErrorInfo>
+      </Output>
+    </UnitTestResult>
+  </Results>`).replace('</TestDefinitions>',
+    `    <UnitTest name="App.UnitTests.A.Adds" storage="/repo/tests/App.UnitTests/bin/Release/net10.0/app.unittests.dll" id="t9" />
+  </TestDefinitions>`);
+}
+
+const FRAMES = [
+  '   at App.UnitTests.A.Adds() in /repo/tests/App.UnitTests/ATests.cs:line 12',
+  '   at System.RuntimeMethodHandle.InvokeMethod(Object target)',
+].join('\n');
+
+test('a failure is annotated at its test line, with the assertion message', () => {
+  const results = parseTrx(failedTrx({ message: 'Assert.Equal() Failure: Values differ\nExpected: 2\nActual:   1', stackTrace: FRAMES }), '/repo');
+  assert.deepEqual(results.map(r => [r.name, r.outcome]), [['App.UnitTests.A.Works', 'Passed'], ['App.UnitTests.A.Adds', 'Failed']]);
+  const failure = results[1];
+  assert.equal(failure.message, 'Assert.Equal() Failure: Values differ\nExpected: 2\nActual:   1');
+  assert.deepEqual(failure.location, { file: 'tests/App.UnitTests/ATests.cs', line: 12 });
+
+  const { passed, lines } = evaluate({ records: [UNIT], results });
+  assert.equal(passed, false);
+  assert.equal(lines[0], "::error file=tests/App.UnitTests/ATests.cs,line=12::App.UnitTests.A.Adds didn't pass: its outcome was Failed.%0AAssert.Equal() Failure: Values differ%0AExpected: 2%0AActual:   1");
+});
+
+test('a message is decoded, cut to its limit, and kept on one annotation line', () => {
+  const long = `&lt;tag&gt; ${'x'.repeat(MESSAGE_LIMIT)}`;
+  const [, failure] = parseTrx(failedTrx({ message: long, stackTrace: FRAMES }), '/repo');
+  assert.equal(failure.message, `<tag> ${'x'.repeat(MESSAGE_LIMIT - 6)}...`);
+  const { lines } = evaluate({ records: [UNIT], results: [failure] });
+  assert.equal(lines[0].split('\n').length, 1);
+});
+
+test('a failure with no frame in the repo is annotated without a file', () => {
+  const outside = '   at Lib.Thing.Run() in /elsewhere/Lib/Thing.cs:line 3\n   at Other.Frame()';
+  const [, failure] = parseTrx(failedTrx({ message: 'boom: 100%', stackTrace: outside }), '/repo');
+  assert.equal(failure.location, null);
+  const { lines } = evaluate({ records: [UNIT], results: [failure] });
+  assert.equal(lines[0], "::error::App.UnitTests.A.Adds didn't pass: its outcome was Failed.%0Aboom: 100%25");
+});
+
+test('a path that only starts like the repo is not in it', () => {
+  const sibling = '   at App.UnitTests.A.Adds() in /repo-other/tests/ATests.cs:line 4';
+  const [, failure] = parseTrx(failedTrx({ message: 'm', stackTrace: sibling }), '/repo');
+  assert.equal(failure.location, null);
+});
+
+test('a failure with no message or stack trace still fails, named by its outcome', () => {
+  const results = parseTrx(trx('App.UnitTests', [['App.UnitTests.A.X', 'Failed']]), '/repo');
+  assert.deepEqual([results[0].message, results[0].location], ['', null]);
+  assert.equal(evaluate({ records: [UNIT], results }).lines[0], "::error::App.UnitTests.A.X didn't pass: its outcome was Failed.");
+});
+
+test('a lone carriage return in a message is escaped, so it can\'t start a workflow command', () => {
+  for (const stackTrace of [FRAMES, '   at Elsewhere()']) {
+    const [, failure] = parseTrx(failedTrx({ message: 'x&#13;::add-mask::y', stackTrace }), '/repo');
+    failure.message = 'x\r::add-mask::y';
+    const [line] = evaluate({ records: [UNIT], results: [failure] }).lines;
+    assert.doesNotMatch(line, /\r/);
+    assert.match(line, /x%0D::add-mask::y$/);
+  }
+});
+
+test('a long test name, as a theory\'s arguments make, is cut short', () => {
+  const name = `App.UnitTests.A.Adds(text: ${'y'.repeat(NAME_LIMIT)})`;
+  const results = parseTrx(trx('App.UnitTests', [[name, 'Failed']]), '/repo');
+  const [line] = evaluate({ records: [UNIT], results }).lines;
+  assert.equal(line, `::error::${name.slice(0, NAME_LIMIT)}... didn't pass: its outcome was Failed.`);
 });
