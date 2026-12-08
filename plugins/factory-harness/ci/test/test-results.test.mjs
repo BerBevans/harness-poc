@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { evaluate, MESSAGE_LIMIT, parseTrx } from '../test-results.mjs';
+import { evaluate, MESSAGE_LIMIT, NAME_LIMIT, parseTrx } from '../test-results.mjs';
 
 // A TRX file shaped like the one VSTest writes, with the misleading counters it really produces:
 // notExecuted="0" even though a test was skipped.
@@ -155,4 +155,21 @@ test('a failure with no message or stack trace still fails, named by its outcome
   const results = parseTrx(trx('App.UnitTests', [['App.UnitTests.A.X', 'Failed']]), '/repo');
   assert.deepEqual([results[0].message, results[0].location], ['', null]);
   assert.equal(evaluate({ records: [UNIT], results }).lines[0], "::error::App.UnitTests.A.X didn't pass: its outcome was Failed.");
+});
+
+test('a lone carriage return in a message is escaped, so it can\'t start a workflow command', () => {
+  for (const stackTrace of [FRAMES, '   at Elsewhere()']) {
+    const [, failure] = parseTrx(failedTrx({ message: 'x&#13;::add-mask::y', stackTrace }), '/repo');
+    failure.message = 'x\r::add-mask::y';
+    const [line] = evaluate({ records: [UNIT], results: [failure] }).lines;
+    assert.doesNotMatch(line, /\r/);
+    assert.match(line, /x%0D::add-mask::y$/);
+  }
+});
+
+test('a long test name, as a theory\'s arguments make, is cut short', () => {
+  const name = `App.UnitTests.A.Adds(text: ${'y'.repeat(NAME_LIMIT)})`;
+  const results = parseTrx(trx('App.UnitTests', [[name, 'Failed']]), '/repo');
+  const [line] = evaluate({ records: [UNIT], results }).lines;
+  assert.equal(line, `::error::${name.slice(0, NAME_LIMIT)}... didn't pass: its outcome was Failed.`);
 });

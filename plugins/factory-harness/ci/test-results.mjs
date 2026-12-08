@@ -32,8 +32,11 @@ function attributes(tag) {
 // The assembly name from a test's storage path: "/repo/bin/Release/net10.0/app.unittests.dll" -> "app.unittests".
 const assemblyOf = storage => path.basename(storage.replace(/\\/g, '/')).replace(/\.(dll|exe)$/i, '').toLowerCase();
 
-// A failure's message is written by the code under test, so it's cut short before it reaches an annotation.
+// A failure's message and a test's name are written by the code under test (a theory's name holds
+// its arguments), so both are cut short before they reach an annotation.
 export const MESSAGE_LIMIT = 500;
+export const NAME_LIMIT = 200;
+const cut = (text, limit) => (text.length > limit ? `${text.slice(0, limit)}...` : text);
 
 const elementText = (xml, name) => {
   const match = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
@@ -68,7 +71,7 @@ export function parseTrx(xml, repoRoot = process.cwd()) {
       name: testName,
       outcome,
       assembly: assemblyById.get(testId) ?? '',
-      message: message.length > MESSAGE_LIMIT ? `${message.slice(0, MESSAGE_LIMIT)}...` : message,
+      message: cut(message, MESSAGE_LIMIT),
       location: failureLocation(elementText(body, 'StackTrace'), repoRoot),
     };
   });
@@ -87,11 +90,11 @@ const relative = record => path.relative(process.cwd(), record.path);
 
 // One annotation per test that didn't pass, at the failing line when the stack trace names one.
 function describeFailure(result) {
-  const outcome = `${result.name} didn't pass: its outcome was ${result.outcome || 'missing'}.`;
+  const outcome = `${cut(result.name, NAME_LIMIT)} didn't pass: its outcome was ${result.outcome || 'missing'}.`;
   const text = result.message ? `${outcome}\n${result.message}` : outcome;
   return result.location
     ? annotation(result.location.file, text, result.location.line)
-    : `::error::${text.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`;
+    : annotation(null, text);
 }
 
 /** Decides the check. Returns { passed, lines }. */
