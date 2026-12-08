@@ -1,5 +1,5 @@
 // Builds and tests a copy of samples/consumer with coverage, the way the build-and-test action
-// does, then checks what it measured and the coverage ratchet. Needs the .NET SDK.
+// does, then checks what it measured and the coverage check. Needs the .NET SDK.
 //   node --test "build/test/*.test.mjs"
 
 import { after, before, describe, test } from 'node:test';
@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRecords } from '../../plugins/factory-harness/ci/build-settings-report.mjs';
-import { compare, measure, unmeasuredResult } from '../../plugins/factory-harness/ci/coverage.mjs';
+import { FORMAT, compare, measure, unmeasuredResult } from '../../plugins/factory-harness/ci/coverage.mjs';
 import { runTests } from '../../plugins/factory-harness/ci/run-tests.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../../', import.meta.url));
@@ -65,7 +65,7 @@ describe('coverage measurement', { timeout: 600_000 }, () => {
 
   after(() => fs.rmSync(repo, { recursive: true, force: true }));
 
-  test('measures only product code, and deleting a test fails the ratchet', () => {
+  test('measures only product code by repo path, and deleting a test fails the loss check', () => {
     writeFile('tests/Consumer.UnitTests/SignTests.cs', signTests([['Positive', 1, 'positive'], ['NotPositive', 0, 'not positive']]));
     const { figure, unmeasured } = measureCoverage();
     assert.deepEqual(unmeasured, []);
@@ -79,10 +79,13 @@ describe('coverage measurement', { timeout: 600_000 }, () => {
     writeFile('tests/Consumer.UnitTests/SignTests.cs', signTests([['NotPositive', 0, 'not positive']]));
     const current = measureCoverage().figure;
     assert.deepEqual(current.core.lines, { covered: 3, valid: 4 });
-    const result = compare({ current, baseline: figure });
+    const changes = { lines: new Map(), missing: new Set() };
+    const result = compare({ current: { format: FORMAT, ...current }, baseline: { format: FORMAT, ...figure }, changes, touched: new Set(['tests/Consumer.UnitTests/SignTests.cs']) });
     assert.equal(result.passed, false);
-    assert.match(result.lines.join('\n'), /Core code line coverage fell by 25\.00 percentage points/);
-    assert.match(result.lines.join('\n'), /Core code branch coverage fell by/);
+    // The positive return lost its coverage, and the if above it one of its two branches.
+    assert.match(result.lines.join('\n'), /Core code: 2 lines the PR didn't touch lost coverage/);
+    assert.match(result.lines.join('\n'), /file=src\/Consumer\/Sign\.cs,line=\d+::Covered on the target branch, and no longer covered\./);
+    assert.match(result.lines.join('\n'), /file=src\/Consumer\/Sign\.cs,line=\d+::2 branches covered on the target branch, 1 now\./);
   });
 
   test('adapter code counts integration tests only, and integration tests add nothing to core code', () => {
