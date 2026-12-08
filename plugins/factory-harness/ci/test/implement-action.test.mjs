@@ -104,6 +104,8 @@ test('mode fix rechecks the issue in place of the ready trigger, and only a know
   assert.match(decide, /fix\) node "\$ci\/fix-trigger\.mjs" recheck ;;/);
   assert.match(decide, /\*\) echo "::error::mode must be implement or fix/);
   assert.equal(envValue(decide, 'FIX_HEAD'), '${{ inputs.fix-head }}');
+  assert.equal(envValue(decide, 'BUILD_RUN_ID'), '${{ inputs.build-run-id }}');
+  assert.equal(envValue(decide, 'BUILD_RUN_ATTEMPT'), '${{ inputs.build-run-attempt }}');
   assert.equal(envValue(step('Prepare the branch'), 'FACTORY_SIZE_APPROVED'), '${{ steps.trigger.outputs.size-approved }}', 'both modes give the size approval');
 });
 

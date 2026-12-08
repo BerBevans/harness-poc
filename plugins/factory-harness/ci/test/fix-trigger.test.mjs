@@ -212,14 +212,16 @@ test('a runs list past what the API returns fails closed', async () => {
 test('the fix job rechecks the issue and PR just before it acts', async () => {
   const API = 'https://api.example.test';
   const base = `${API}/repos/${REPO}`;
+  const BUILD_DONE = '2026-12-08T11:00:00Z';
   const answer = (issue, pulls, events = []) => async url => {
     const json = url === `${base}/issues/4` ? issue
       : url.startsWith(`${base}/pulls?`) ? pulls
-      : url.startsWith(`${base}/issues/4/events`) ? events : undefined;
+      : url.startsWith(`${base}/issues/4/events`) ? events
+      : url === `${base}/actions/runs/5/attempts/2` ? { updated_at: BUILD_DONE } : undefined;
     return json === undefined ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => json };
   };
   const env = {
-    GITHUB_RUN_ATTEMPT: '1', FIX_ISSUE: '4', FIX_HEAD: HEAD, OWNER_USER_IDS: '1',
+    GITHUB_RUN_ATTEMPT: '1', FIX_ISSUE: '4', FIX_HEAD: HEAD, OWNER_USER_IDS: '1', BUILD_RUN_ID: '5', BUILD_RUN_ATTEMPT: '2',
     GITHUB_API_URL: API, GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: 't',
   };
   const open = { number: 4, state: 'open', user: OWNER, labels: [] };
@@ -242,6 +244,12 @@ test('the fix job rechecks the issue and PR just before it acts', async () => {
     assert.deepEqual(result.outputs, { run: 'false' }, String(reason));
     assert.match(result.lines[0], reason);
   }
+  const readyEvent = at => ({ id: 2, event: 'labeled', label: { name: 'ready' }, actor: OWNER, created_at: at });
+  const late = await recheck({ env, fetchImpl: answer(open, pr, [readyEvent('2026-12-08T11:05:00Z')]) });
+  assert.deepEqual(late.outputs, { run: 'false' });
+  assert.match(late.lines[0], /applied ready to #4 after Build failed/);
+  assert.equal((await recheck({ env, fetchImpl: answer(open, pr, [readyEvent(READY_AT)]) })).outputs.run, 'true', 'a ready from before the failure is the one the decision counted from');
+  await assert.rejects(recheck({ env: { ...env, BUILD_RUN_ATTEMPT: '0' }, fetchImpl: answer(open, pr) }), /must name the failed Build attempt/);
   await assert.rejects(recheck({ env: { ...env, FIX_HEAD: 'main' }, fetchImpl: answer(open, pr) }), /FIX_HEAD must be a commit SHA/);
   await assert.rejects(recheck({ env: { ...env, FIX_ISSUE: '' }, fetchImpl: answer(open, pr) }), /FIX_ISSUE must be an issue number/);
 });

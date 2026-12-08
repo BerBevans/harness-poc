@@ -1,16 +1,16 @@
 // Carries out an implementer run's plan (written by implement-plan.mjs) with the implementer App's
 // token: pushes the checked commit, creates or updates the PR, comments on the issue and, on an
-// implement run, removes `ready`. It posts nothing the plan doesn't hold, and makes no other issue call: the token could
-// edit the spec in the issue body, so a test pins the requests this script makes.
+// implement run, removes `ready`. It posts nothing the plan doesn't hold, and makes no other issue
+// call: the token could edit the spec in the issue body, so a test pins the requests this script makes.
 //
 // The push never reads the checkout's git config, which the agent's code could have written: a
 // url.<x>.insteadOf there would send the token elsewhere. It pushes from a new bare repo that borrows
 // the checkout's objects, to a URL built from the Actions environment, and never force-pushes, so a
 // resumed run (which merged main into the branch) must build on the branch as it is.
 //
-// A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and an implement run's
-// `ready` is removed whatever happens (a fix run leaves the label alone), unless FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before
-// touching anything.
+// A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and an
+// implement run's `ready` is removed whatever happens (a fix run leaves the label alone), unless
+// FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before touching anything.
 //
 // Usage: node implement-post.mjs <plan file>
 // Every comment it posts ends with a run marker (lib/run-marker.mjs) saying the run's kind, outcome and
