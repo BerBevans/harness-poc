@@ -4,9 +4,11 @@ description: >
   any project's settings are weaker than the factory requires, then fails if any project in the
   solution wasn't checked. Then runs every test project, and fails unless every test ran and
   passed and every test project follows the naming convention. Then measures coverage as two
-  figures, core code from unit tests and *.Adapters projects from integration tests: on a push,
-  stores it as the branch's baseline, and on a PR, fails if it fell below the target branch's,
-  unless someone in override-user-ids applied the coverage-override label. On a push or a run by
+  groups, core code from unit tests and *.Adapters projects from integration tests: on a push,
+  stores it, line by line, as the branch's baseline, and on a PR, fails if under 90% of the lines
+  the PR changed (80% of their branches) are covered, or if code the PR didn't touch lost coverage
+  against the target branch's baseline, unless someone in override-user-ids applied the
+  coverage-override label. On a push or a run by
   hand, a solution with no projects yet skips the build and stores an empty figure, so a new repo
   can store its first baseline; a PR with no projects still fails. Call it from a workflow
   triggered by pull_request (including labeled and unlabeled) and push, never pull_request_target:
@@ -21,13 +23,13 @@ inputs:
     default: Release
   override-user-ids:
     description: >
-      Numeric GitHub user IDs whose coverage-override label lets a coverage drop pass. Usually just
+      Numeric GitHub user IDs whose coverage-override label lets a coverage failure pass. Usually just
       the repo owner. Not logins, which can be renamed and then taken.
     required: true
   github-token:
     description: >
-      Token that can read the repo's workflow runs and artifacts (actions read) and the PR's issue
-      events (issues read, pull-requests read).
+      Token that can read the repo's workflow runs and artifacts (actions read), its commits and
+      comparisons (contents read), and the PR's issue events (issues read, pull-requests read).
     default: ${{ github.token }}
   baseline-retention-days:
     description: How long a push run's coverage baseline is kept. A PR fails if it has expired.
@@ -117,12 +119,17 @@ runs:
         run-id: ${{ steps.baseline.outputs.run-id }}
         github-token: ${{ inputs.github-token }}
 
-    - name: Check coverage didn't fall
+    - name: Check the changed lines' coverage and losses
       if: github.event_name == 'pull_request'
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OVERRIDE_USER_IDS: ${{ inputs.override-user-ids }}
       run: |
+        # The changed lines are read for GITHUB_SHA, so the coverage must be of that commit.
+        if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+          echo "::error::The checkout isn't the PR's merge commit ($GITHUB_SHA), so the changed lines wouldn't match the coverage. Use actions/checkout's default ref."
+          exit 1
+        fi
         node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/coverage.mjs" compare \
           "$RUNNER_TEMP/coverage.json" "$RUNNER_TEMP/coverage-baseline/coverage.json"

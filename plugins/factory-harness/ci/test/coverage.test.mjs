@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { FORMAT, compare, figure, findBaseline, measure, parseCobertura, rate, repoPath, unmeasuredResult } from '../coverage.mjs';
+import { FORMAT, compare, figure, findBaseline, measure, parseCobertura, rate, readChanges, repoPath, unmeasuredResult } from '../coverage.mjs';
 
 // A Cobertura report shaped like the one the Microsoft collector writes, with each line listed
 // under its method and again under its class.
@@ -117,45 +117,115 @@ test('code with no branches is fully branch-covered', () => {
   assert.equal(rate({ covered: 0, valid: 0 }), 100);
 });
 
-const both = (core, adapters = null) => ({ core, adapters });
+// A group's figure from its lines, given as { file: { line: [covered, branches covered, branches] } }.
+const group = files => {
+  const all = Object.values(files).flatMap(lines => Object.values(lines));
+  const sum = index => all.reduce((total, line) => total + line[index], 0);
+  return { lines: { covered: sum(0), valid: all.length }, branches: { covered: sum(1), valid: sum(2) }, files };
+};
+const figures = (core, adapters = null) => ({ format: FORMAT, core, adapters, commit: 'b'.repeat(40) });
+const changes = (lines = {}, missing = []) =>
+  ({ lines: new Map(Object.entries(lines).map(([file, added]) => [file, new Set(added)])), missing: new Set(missing) });
+// Ten covered lines in src/A.cs, then the given lines.
+const tenCovered = (extra = {}) => ({ 'src/A.cs': { ...Object.fromEntries(Array.from({ length: 10 }, (_, i) => [i + 1, [1, 0, 0]])), ...extra } });
+const check = ({ now, before = figures(group(now)), changed, touched = new Set() }) =>
+  compare({ current: figures(group(now)), baseline: before, changes: changed, touched });
 
-test('holds when coverage is level, higher, or within 0.1 points', () => {
-  assert.equal(compare({ current: both(fig([80, 100], [5, 10])), baseline: both(fig([80, 100], [5, 10])) }).passed, true);
-  assert.equal(compare({ current: both(fig([90, 100])), baseline: both(fig([80, 100])) }).passed, true);
-  assert.equal(compare({ current: both(fig([7999, 10000])), baseline: both(fig([80, 100])) }).passed, true);
-});
+test('changed lines pass at 90% covered, and each one short of it is named when they fail', () => {
+  const lines = Array.from({ length: 10 }, (_, i) => i + 1);
+  assert.equal(check({ now: tenCovered({ 10: [0, 0, 0] }), changed: changes({ 'src/A.cs': lines }) }).passed, true);
 
-test('fails when either figure falls by more than 0.1 points', () => {
-  const core = compare({ current: both(fig([79, 100])), baseline: both(fig([80, 100])) });
-  assert.equal(core.passed, false);
-  assert.equal(core.lines[0], '::error::Core code line coverage fell by 1.00 percentage points.');
-  assert.match(core.lines.at(-1), /restore any test you deleted or weakened/);
-
-  const adapters = compare({
-    current: both(fig([80, 100]), fig([8, 10], [4, 10])),
-    baseline: both(fig([80, 100]), fig([8, 10], [5, 10])),
-  });
-  assert.deepEqual(adapters.lines.slice(0, 5), [
-    '::error::Adapter code branch coverage fell by 10.00 percentage points.',
-    'Core code, this PR: line 80.00% (80/100), branch 100.00% (0/0).',
-    'Core code, target branch: line 80.00% (80/100), branch 100.00% (0/0).',
-    'Adapter code, this PR: line 80.00% (8/10), branch 40.00% (4/10).',
-    'Adapter code, target branch: line 80.00% (8/10), branch 50.00% (5/10).',
+  const failed = check({ now: tenCovered({ 9: [0, 0, 0], 10: [0, 0, 0] }), changed: changes({ 'src/A.cs': lines }) });
+  assert.equal(failed.passed, false);
+  assert.deepEqual(failed.lines.slice(0, 3), [
+    '::error::Core code: 80.00% of the changed lines are covered, below 90%.',
+    "::error file=src/A.cs,line=9::This changed line isn't covered.",
+    "::error file=src/A.cs,line=10::This changed line isn't covered.",
   ]);
+  assert.match(failed.lines.join('\n'), /Changed lines: line 80\.00% \(8\/10\)/);
+  assert.match(failed.lines.at(-1), /Add tests that reach the lines this PR adds or changes/);
 });
 
-test('the first adapter project has nothing to compare with, so it passes', () => {
-  const result = compare({ current: both(fig([80, 100]), fig([1, 10])), baseline: both(fig([80, 100])) });
-  assert.equal(result.passed, true);
-  assert.ok(result.lines.includes("Adapter code, target branch: none yet, so there's nothing to compare with."));
+test('changed lines need 80% of their branches covered', () => {
+  const changed = changes({ 'src/A.cs': [1, 2] });
+  assert.equal(check({ now: { 'src/A.cs': { 1: [1, 3, 4], 2: [1, 1, 1] } }, changed }).passed, true);
+  const failed = check({ now: { 'src/A.cs': { 1: [1, 2, 4], 2: [1, 1, 1] } }, changed });
+  assert.equal(failed.lines[0], '::error::Core code: 60.00% of the changed branches are covered, below 80%.');
+  assert.equal(failed.lines[1], '::error file=src/A.cs,line=1::2 of 4 branches on this changed line are covered.');
 });
 
-test('removing the last adapter project passes', () => {
-  assert.equal(compare({ current: both(fig([80, 100])), baseline: both(fig([80, 100]), fig([9, 10])) }).passed, true);
+test('only measured lines count: tests, comments and unchanged code don\'t', () => {
+  const changed = changes({ 'tests/ATests.cs': [1, 2], 'src/A.cs': [40] });
+  const result = check({ now: { 'src/A.cs': { 1: [0, 0, 0] } }, changed });
+  assert.equal(result.passed, true, result.lines.join('\n'));
 });
 
-test('a baseline in the old single-figure format is an error, not a pass', () => {
-  assert.throws(() => compare({ current: both(fig([80, 100])), baseline: fig([80, 100]) }), /older format/);
+test('each group is judged on its own changed lines', () => {
+  const current = figures(group(tenCovered()), group({ 'src/D.cs': { 1: [0, 0, 0] } }));
+  const result = compare({ current, baseline: current, changes: changes({ 'src/A.cs': [1], 'src/D.cs': [1] }), touched: new Set() });
+  assert.deepEqual(result.lines.filter(line => line.startsWith('::error::')),
+    ['::error::Adapter code: 0.00% of the changed lines are covered, below 90%.']);
+});
+
+test('a line or branch covered on the target branch that lost coverage in an untouched file fails', () => {
+  const before = figures(group({ 'src/B.cs': { 5: [1, 0, 0], 6: [1, 2, 2], 7: [1, 0, 0], 8: [0, 0, 1] } }));
+  const now = { 'src/B.cs': { 5: [0, 0, 0], 6: [1, 1, 2], 8: [0, 0, 1] } };
+  const failed = check({ now, before, changed: changes() });
+  assert.equal(failed.passed, false);
+  assert.deepEqual(failed.lines.slice(0, 4), [
+    "::error::Core code: 3 lines the PR didn't touch lost coverage.",
+    '::error file=src/B.cs,line=5::Covered on the target branch, and no longer covered.',
+    '::error file=src/B.cs,line=6::2 branches covered on the target branch, 1 now.',
+    '::error file=src/B.cs,line=7::Covered on the target branch, and no longer measured.',
+  ]);
+  assert.match(failed.lines.at(-1), /restore any test you deleted or weakened/);
+
+  assert.equal(check({ now, before, changed: changes(), touched: new Set(['src/B.cs']) }).passed, true, 'a touched file is left to patch coverage');
+});
+
+test('a baseline without per-line data still checks changed lines, and warns that losses weren\'t checked', () => {
+  const old = { core: fig([10, 10]), adapters: null, commit: 'b'.repeat(40) };
+  const held = compare({ current: figures(group(tenCovered())), baseline: old, changes: changes({ 'src/A.cs': [1] }), touched: null });
+  assert.equal(held.passed, true);
+  assert.match(held.lines.join('\n'), /::warning::The target branch's coverage has no per-line data yet, so losses weren't checked/);
+
+  const short = compare({ current: figures(group({ 'src/A.cs': { 1: [0, 0, 0] } })), baseline: old, changes: changes({ 'src/A.cs': [1] }), touched: null });
+  assert.equal(short.passed, false);
+});
+
+test('a measured file whose diff GitHub left out is an error, not a pass', () => {
+  assert.throws(() => check({ now: tenCovered(), changed: changes({}, ['src/A.cs']) }), /GitHub left out the diff for src\/A\.cs/);
+  assert.equal(check({ now: tenCovered(), changed: changes({}, ['logo.png']) }).passed, true);
+});
+
+test('a baseline in a newer format is refused rather than read as an older one', () => {
+  assert.throws(() => check({ now: tenCovered(), before: { ...figures(null), format: FORMAT + 1 }, changed: changes() }), /newer format \(3\)/);
+});
+
+test('a current-format baseline without per-line data is an error, not a skipped check', () => {
+  assert.throws(() => check({ now: tenCovered(), before: figures(fig([10, 10])), changed: changes() }), /has no per-line data\. Rerun the build workflow/);
+});
+
+test('the changes come from the merge commit\'s first parent, and losses from the baseline\'s commit', async () => {
+  const urls = [];
+  const fetchImpl = async url => {
+    urls.push(url);
+    const body = url.includes('/commits/') ? { parents: [{ sha: 'p1' }, { sha: 'p2' }] }
+      : { status: 'ahead', files: [{ filename: 'src/A.cs', status: 'modified', patch: '@@ -1 +1,2 @@\n a\n+b' }, { filename: 'src/N.cs', previous_filename: 'src/O.cs', status: 'renamed', patch: '' }] };
+    return { ok: true, status: 200, json: async () => body };
+  };
+  const api = { apiUrl: 'https://api.test', repository: 'o/r', token: 't', head: 'm', fetchImpl };
+  const { changes: read, touched } = await readChanges({ ...api, baseline: figures(null) });
+  assert.deepEqual([...read.lines.get('src/A.cs')], [2]);
+  assert.deepEqual([...touched].sort(), ['src/A.cs', 'src/N.cs', 'src/O.cs']);
+  assert.deepEqual(urls, ['https://api.test/repos/o/r/commits/m', 'https://api.test/repos/o/r/compare/p1...m', `https://api.test/repos/o/r/compare/${'b'.repeat(40)}...m`]);
+
+  const behind = async url => ({ ok: true, status: 200, json: async () => (url.includes('/commits/') ? { parents: [{ sha: 'p1' }] } : { status: url.includes('p1...') ? 'ahead' : 'diverged', files: [] }) });
+  await assert.rejects(readChanges({ ...api, fetchImpl: behind, baseline: figures(null) }), /diverged.*start a fresh run.*Re-running reuses the same commit/);
+
+  urls.length = 0;
+  assert.equal((await readChanges({ ...api, baseline: { core: null, adapters: null, commit: 'b' } })).touched, null);
+  assert.equal(urls.length, 2, 'an old baseline needs no second comparison');
 });
 
 // A fake API serving the given runs and artifacts, recording the URLs it was asked for.
@@ -204,10 +274,12 @@ const HEAD = 'e'.repeat(40);
 const approval = { id: 1, user: { login: 'owner', id: 1001 }, state: 'APPROVED', commit_id: HEAD, submitted_at: '2026-10-20T09:00:00Z' };
 
 // Runs `coverage.mjs compare` as the action does, against a local server standing in for the
-// GitHub API, which serves the PR's issue events.
-async function runCompare(t, { current, baseline, events = [], reviews = [approval], overrideUserIds = '1001', author = { id: 2002 } }) {
+// GitHub API: the merge commit, the comparisons, and the PR's issue events and reviews.
+async function runCompare(t, { current, baseline, files = [], events = [], reviews = [approval], overrideUserIds = '1001', author = { id: 2002 } }) {
   const server = http.createServer((request, response) => {
     response.setHeader('Content-Type', 'application/json');
+    if (request.url.includes('/commits/')) return response.end(JSON.stringify({ parents: [{ sha: 'p1' }] }));
+    if (request.url.includes('/compare/')) return response.end(JSON.stringify({ status: 'ahead', files }));
     const items = request.url.includes('/reviews') ? reviews : events;
     response.end(JSON.stringify(request.url.includes('page=1') ? items : []));
   });
@@ -223,6 +295,7 @@ async function runCompare(t, { current, baseline, events = [], reviews = [approv
       GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`,
       GITHUB_REPOSITORY: 'o/r',
       GITHUB_TOKEN: 't',
+      GITHUB_SHA: 'merge',
       GITHUB_EVENT_PATH: write('event.json', { pull_request: { number: 7, user: author, head: { sha: HEAD, ref: 'fix-coverage', repo: { full_name: 'o/r' } } } }),
       OVERRIDE_USER_IDS: overrideUserIds,
     },
@@ -235,29 +308,32 @@ async function runCompare(t, { current, baseline, events = [], reviews = [approv
 
 const labeled = (login, id) => ({ id: 1, event: 'labeled', actor: { login, id }, label: { name: 'coverage-override' }, created_at: '2026-10-20T10:00:00Z' });
 
-test('a drop passes with the owner\'s coverage-override label, and fails without it', async t => {
-  const drop = { current: both(fig([79, 100])), baseline: both(fig([80, 100])) };
-  const approved = await runCompare(t, { ...drop, events: [labeled('owner', 1001)] });
+test('a shortfall passes with the owner\'s coverage-override label, and fails without it', async t => {
+  const short = {
+    current: figures(group({ 'src/A.cs': { 1: [0, 0, 0] } })), baseline: figures(null),
+    files: [{ filename: 'src/A.cs', status: 'added', patch: '@@ -0,0 +1 @@\n+x' }],
+  };
+  const approved = await runCompare(t, { ...short, events: [labeled('owner', 1001)] });
   assert.equal(approved.status, 0, approved.output);
-  assert.match(approved.output, /::warning::Core code line coverage fell by 1\.00/);
+  assert.match(approved.output, /::warning::Core code: 0\.00% of the changed lines are covered/);
   assert.match(approved.output, /Accepted, because owner applied coverage-override\./);
 
-  const unapproved = await runCompare(t, { ...drop, events: [labeled('owner', 1001)], reviews: [] });
+  const unapproved = await runCompare(t, { ...short, events: [labeled('owner', 1001)], reviews: [] });
   assert.notEqual(unapproved.status, 0);
   assert.match(unapproved.output, /doesn't approve this commit \(eeeeeee\)/);
 
-  const own = await runCompare(t, { ...drop, events: [labeled('owner', 1001)], reviews: [], author: { id: 1001 } });
+  const own = await runCompare(t, { ...short, events: [labeled('owner', 1001)], reviews: [], author: { id: 1001 } });
   assert.equal(own.status, 0, own.output);
 
-  const agent = await runCompare(t, { ...drop, events: [labeled('factory-agent[bot]', 2002)] });
+  const agent = await runCompare(t, { ...short, events: [labeled('factory-agent[bot]', 2002)] });
   assert.equal(agent.status, 1, agent.output);
   assert.match(agent.output, /only the repo owner's override counts/);
 
-  assert.equal((await runCompare(t, drop)).status, 1);
+  assert.equal((await runCompare(t, short)).status, 1);
 });
 
 test('missing override user IDs fail the step even when coverage held', async t => {
-  const result = await runCompare(t, { current: both(fig([80, 100])), baseline: both(fig([80, 100])), overrideUserIds: '' });
+  const result = await runCompare(t, { current: figures(group(tenCovered())), baseline: figures(null), overrideUserIds: '' });
   assert.equal(result.status, 1);
   assert.match(result.output, /OVERRIDE_USER_IDS is empty/);
 });

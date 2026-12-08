@@ -26,10 +26,11 @@ test('any other event is an error, so a PR with no projects still fails', () => 
 });
 
 test("the first PR against an empty figure has nothing to compare with, so it passes", () => {
-  const current = { core: { lines: { covered: 1, valid: 10 }, branches: { covered: 0, valid: 2 } }, adapters: null };
-  const result = compare({ current, baseline: emptyFigure('abc') });
+  const current = { core: { lines: { covered: 1, valid: 1 }, branches: { covered: 0, valid: 0 }, files: { 'src/A.cs': { 1: [1, 0, 0] } } }, adapters: null };
+  const changes = { lines: new Map([['src/A.cs', new Set([1])]]), missing: new Set() };
+  const result = compare({ current, baseline: emptyFigure('abc'), changes, touched: new Set(['src/A.cs']) });
   assert.equal(result.passed, true, result.lines.join('\n'));
-  assert.match(result.lines.join('\n'), /Core code, target branch: none yet/);
+  assert.doesNotMatch(result.lines.join('\n'), /losses weren't checked/, 'an empty figure has the current format');
 });
 
 function run(t, solutionXml, eventName) {
