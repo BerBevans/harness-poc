@@ -1,7 +1,8 @@
 // The coverage ratchet, on two figures: core code measured from unit tests, and *.Adapters
 // projects measured from integration tests. Each figure's line and branch coverage must not fall
 // more than 0.1 percentage points below the latest successful build of the target branch. Runs of
-// the build workflow on that branch store their figure as an artifact; a PR run downloads it.
+// the build workflow on that branch store their figure as an artifact; a PR run downloads it. The
+// figure also keeps each line's coverage, by repo path, for a check of the lines a PR changes.
 //
 // Usage:
 //   node coverage.mjs measure <build-settings report folder> <test results folder> <figure file>
@@ -21,6 +22,8 @@ import { annotation, getJson, parseUserIds, runIfMain } from './lib/pull-request
 export const BASELINE_ARTIFACT = 'coverage-baseline';
 export const ALLOWED_DROP = 0.1;
 export const OVERRIDE_LABEL = 'coverage-override';
+// A figure without this format has no per-line data.
+export const FORMAT = 2;
 
 const FIX =
   'Coverage fell below the target branch. Add tests for the code this PR changes, and restore any ' +
@@ -67,8 +70,18 @@ export function parseCobertura(xml, assemblies) {
   return lines;
 }
 
+/** A report's file path relative to the repo root, with / separators. Throws for a path outside it. */
+export function repoPath(file, root) {
+  const relative = path.relative(root, path.resolve(root, file));
+  if (relative === '' || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw new Error(`A coverage report names ${file}, outside the repo at ${root}.`);
+  }
+  return relative.split(path.sep).join('/');
+}
+
 /**
- * Merges lines from every report into one figure. A line is covered if any test project covered
+ * Merges lines from every report into one figure: totals, and each line as [covered (0 or 1),
+ * branches covered, branches] by file and line number. A line is covered if any test project covered
  * it. A report only says how many of a line's branches were covered, not which, so a line's
  * branch count is the best any one report managed. That understates coverage when two projects
  * cover different branches of a line, but it does so the same way for the PR and the baseline.
@@ -79,15 +92,19 @@ export function figure(lines) {
     const key = `${entry.file}\n${entry.line}`;
     const seen = byLine.get(key);
     byLine.set(key, seen ? {
+      ...seen,
       hits: Math.max(seen.hits, entry.hits),
       branchesCovered: Math.max(seen.branchesCovered, entry.branchesCovered),
       branches: Math.max(seen.branches, entry.branches),
     } : entry);
   }
   const merged = [...byLine.values()];
+  const files = {};
+  for (const l of merged) (files[l.file] ??= {})[l.line] = [l.hits > 0 ? 1 : 0, l.branchesCovered, l.branches];
   return {
     lines: { covered: merged.filter(l => l.hits > 0).length, valid: merged.length },
     branches: { covered: merged.reduce((sum, l) => sum + l.branchesCovered, 0), valid: merged.reduce((sum, l) => sum + l.branches, 0) },
+    files,
   };
 }
 
@@ -109,14 +126,15 @@ function readReports(results, testRecord) {
 
 /**
  * Measures each group's coverage from its own kind of test project, as run-tests.mjs lays the
- * results out. Returns the figure, with null for a group that has no projects, and the projects no
- * test of the right kind loaded: a project no test loads is left out of the reports, not counted
- * as 0%, so adding an untested project would otherwise leave the figure alone.
+ * results out. Returns the figure, stamped with its format, with null for a group that has no
+ * projects, and the projects no test of the right kind loaded: a project no test loads is left out
+ * of the reports, not counted as 0%, so adding an untested project would otherwise leave the figure
+ * alone.
  */
-export function measure({ records, results }) {
+export function measure({ records, results, root }) {
   const product = records.filter(r => !r.isTestProject);
   if (product.length === 0) throw new Error('No build-settings records for product projects, so there is nothing to measure.');
-  const figures = {};
+  const figures = { format: FORMAT };
   const unmeasured = [];
   for (const group of GROUPS) {
     const members = product.filter(group.isMember);
@@ -129,7 +147,7 @@ export function measure({ records, results }) {
     const reported = new Set(reports.flatMap(reportedAssemblies));
     unmeasured.push(...members.filter(r => !reported.has(r.assemblyName.toLowerCase())).map(r => ({ ...r, group })));
     const assemblies = new Set(members.map(r => r.assemblyName.toLowerCase()));
-    figures[group.key] = figure(reports.flatMap(xml => parseCobertura(xml, assemblies)));
+    figures[group.key] = figure(reports.flatMap(xml => parseCobertura(xml, assemblies)).map(l => ({ ...l, file: repoPath(l.file, root) })));
   }
   return { figure: figures, unmeasured };
 }
@@ -208,10 +226,10 @@ const readFigure = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 await runIfMain(import.meta.url, async env => {
   const [mode, ...args] = process.argv.slice(2);
   if (mode === 'measure' && args.length === 3) {
-    const { figure: result, unmeasured } = measure({ records: readRecords(args[0]), results: args[1] });
+    const { figure: result, unmeasured } = measure({ records: readRecords(args[0]), results: args[1], root: env.GITHUB_WORKSPACE ?? process.cwd() });
     const failed = unmeasuredResult(unmeasured);
     if (failed) return failed;
-    fs.writeFileSync(args[2], JSON.stringify({ ...result, commit: env.GITHUB_SHA }, null, 2));
+    fs.writeFileSync(args[2], JSON.stringify({ ...result, commit: env.GITHUB_SHA }));
     return { passed: true, lines: [`Coverage: ${describeFigure(result)}.`] };
   }
   if (mode === 'find-baseline' && args.length === 0) {

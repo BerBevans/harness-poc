@@ -41,7 +41,7 @@ function measureCoverage() {
     runDotnet: args => { const run = dotnet(...args); outputs.push(run.stdout + run.stderr); return run; },
   });
   assert.equal(tested.passed, true, outputs.join('\n'));
-  return measure({ records, results: resultsDir });
+  return measure({ records, results: resultsDir, root: repo });
 }
 
 const signTests = tests => [
@@ -74,6 +74,7 @@ describe('coverage measurement', { timeout: 600_000 }, () => {
     assert.equal(figure.core.branches.covered, figure.core.branches.valid);
     assert.ok(figure.core.branches.valid > 0);
     assert.equal(figure.adapters, null);
+    assert.deepEqual(Object.keys(figure.core.files).sort(), ['src/Consumer/Calculator.cs', 'src/Consumer/Sign.cs']);
 
     writeFile('tests/Consumer.UnitTests/SignTests.cs', signTests([['NotPositive', 0, 'not positive']]));
     const current = measureCoverage().figure;
