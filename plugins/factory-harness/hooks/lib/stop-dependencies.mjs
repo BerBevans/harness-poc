@@ -113,12 +113,19 @@ export function unchangedFromBase(root, baseSha, git = (args => run('git', ['-C'
   return status.ok && status.stdout.split('\n').filter(Boolean).every(line => line.slice(3).startsWith('.factory/'));
 }
 
+/**
+ * The commit the run started from: FACTORY_START_SHA when the caller gives one, else the base. A
+ * reviewer starts from a PR's merge commit, while its trusted base (the instructions and the image
+ * pin) is the merge commit's first parent, so without this every review would build the PR.
+ */
+export const startCommit = env => env.FACTORY_START_SHA || env.FACTORY_BASE_SHA;
+
 export function createStopDependencies(env) {
   const dotnet = dotnetRunner(env);
   return {
     env,
     sweep: () => sweepBeforeCall(env),
-    unchangedFromBase: root => unchangedFromBase(root, env.FACTORY_BASE_SHA),
+    unchangedFromBase: root => unchangedFromBase(root, startCommit(env)),
     repoRoot: directory => (directory ? gitLines(directory, ['rev-parse', '--show-toplevel'])[0] ?? null : null),
     findSolution,
     fingerprint,
