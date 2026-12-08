@@ -46,7 +46,7 @@ export function describeAnnotation(annotation) {
   if (!message.trim() || EXIT_CODE.test(message)) return null;
   const file = cut(oneLine(annotation.path), PATH_LIMIT);
   const line = Number.isInteger(annotation.start_line) ? annotation.start_line : '?';
-  const where = file && file !== NO_FILE ? `${file}:${line}` : '(no file)';
+  const where = file.trim() && file !== NO_FILE ? `${file}:${line}` : '(no file)';
   return `${where} - ${message}`;
 }
 
@@ -59,20 +59,21 @@ export function buildInput({ jobs, annotationsByJob, runUrl }) {
   const failed = jobs.filter(job => FAILED.includes(job.conclusion));
   // A fix run with nothing to fix would only spend a run.
   if (failed.length === 0) throw new Error('No job failed in that Build attempt, so there is nothing to fix.');
-  let shown = 0;
-  let left = 0;
+  // Every job's annotations worth showing, failures first within each job.
+  const perJob = failed.map(job => byLevel(annotationsByJob.get(job.id) ?? [])
+    .map(annotation => ({ level: annotation.annotation_level, line: describeAnnotation(annotation) }))
+    .filter(entry => entry.line));
+  // The cap counts across jobs, so failures are chosen first across all of them, and only then the
+  // rest: one job's warnings can't push out another job's failed test.
+  const all = perJob.flat();
+  const chosen = new Set([...all.filter(e => e.level === 'failure'), ...all.filter(e => e.level !== 'failure')].slice(0, MAX_ANNOTATIONS));
   const lines = [];
-  for (const job of failed) {
+  failed.forEach((job, i) => {
     const steps = (job.steps ?? []).filter(step => FAILED.includes(step.conclusion)).map(step => oneLine(step.name));
     lines.push(`Job "${oneLine(job.name)}" ended ${job.conclusion}${steps.length ? `; failed steps: ${steps.map(name => `"${name}"`).join(', ')}` : ''}.`);
-    for (const annotation of byLevel(annotationsByJob.get(job.id) ?? [])) {
-      const line = describeAnnotation(annotation);
-      if (!line) continue;
-      if (shown >= MAX_ANNOTATIONS) { left += 1; continue; }
-      lines.push(`- ${line}`);
-      shown += 1;
-    }
-  }
+    for (const entry of perJob[i]) if (chosen.has(entry)) lines.push(`- ${entry.line}`);
+  });
+  const left = all.length - chosen.size;
   if (left > 0) lines.push(`(${left} more annotations left out.)`);
   let body = lines.join('\n');
   if (body.length > MAX_INPUT) body = `${body.slice(0, MAX_INPUT)}\n(cut at ${MAX_INPUT} characters)`;
@@ -112,7 +113,7 @@ export async function run({ outputFile, env, fetchImpl = fetch }) {
   const { jobs, annotationsByJob } = await fetchFailures({
     apiUrl: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, runId: env.BUILD_RUN_ID, attempt: env.BUILD_RUN_ATTEMPT, fetchImpl,
   });
-  const runUrl = `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${env.GITHUB_REPOSITORY}/actions/runs/${env.BUILD_RUN_ID}`;
+  const runUrl = `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${env.GITHUB_REPOSITORY}/actions/runs/${env.BUILD_RUN_ID}/attempts/${env.BUILD_RUN_ATTEMPT}`;
   fs.mkdirSync(path.dirname(outputFile), { recursive: true });
   fs.writeFileSync(outputFile, buildInput({ jobs, annotationsByJob, runUrl }));
   const failed = jobs.filter(job => FAILED.includes(job.conclusion)).length;
