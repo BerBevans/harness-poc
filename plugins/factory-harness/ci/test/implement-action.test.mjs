@@ -81,6 +81,8 @@ test('the checks between the agent and the plan stop the run, and posting runs w
   assert.equal(envValue(post, 'PLAN_OUTCOME'), '${{ steps.prep.outputs.prepared == \'false\' && steps.prep.outcome || steps.plan.outcome }}');
   assert.match(step('Prepare the branch'), /branch-prep\.mjs" "\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
   assert.match(post, /PLAN_FILE="\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
+  // The post step has no default kind: the fix loop counts its cap from kind=fix markers.
+  assert.equal(envValue(post, 'FACTORY_RUN_KIND'), 'implement');
 });
 
 test('the model and turn cap default to the design\'s Sonnet and 60', () => {

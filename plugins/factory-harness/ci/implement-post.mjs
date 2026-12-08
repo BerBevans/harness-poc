@@ -9,10 +9,16 @@
 // resumed run (which merged main into the branch) must build on the branch as it is.
 //
 // A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and `ready` is
-// removed whatever happens.
+// removed whatever happens, unless FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before
+// touching anything.
 //
 // Usage: node implement-post.mjs <plan file>
-// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, PLAN_OUTCOME (the plan step's outcome), GITHUB_API_URL, GITHUB_GRAPHQL_URL,
+// Every comment it posts ends with a run marker (lib/run-marker.mjs) saying the run's kind, outcome and
+// pushed commit, for the fix loop's trigger to read.
+//
+// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, FACTORY_RUN_KIND (implement or fix, required:
+// a default could let a fix run pass for an implementer run and slip past the fix loop's cap),
+// PLAN_OUTCOME (the plan step's outcome), GITHUB_API_URL, GITHUB_GRAPHQL_URL,
 // GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the implementer App's: contents, pull requests
 // and issues write).
 
@@ -23,6 +29,7 @@ import path from 'node:path';
 import { COMMIT_SHA, plumbingEnvironment } from './dotnet.mjs';
 import { OUTCOMES, failureComment } from './implement-plan.mjs';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
+import { RUN_KINDS, withMarker } from './lib/run-marker.mjs';
 import { GIT_SETTINGS } from './run-agent.mjs';
 
 export const READY_LABEL = 'ready';
@@ -145,7 +152,7 @@ export async function draftOpenPull(client, branch) {
   return `PR #${existing.number} is now a draft.`;
 }
 
-async function post({ planFile, env, client, issue, push }) {
+async function post({ planFile, env, client, issue, push, kind }) {
   if (!env.FACTORY_REPO || !path.isAbsolute(env.FACTORY_REPO)) throw new Error('FACTORY_REPO must be the absolute path of the checkout.');
   const branch = branchName(issue);
   let plan;
@@ -154,7 +161,7 @@ async function post({ planFile, env, client, issue, push }) {
     if (env.PLAN_OUTCOME !== 'success') throw new Error('The plan step didn\'t succeed.');
     plan = readPlan(planFile, issue);
   } catch {
-    await client.comment(issue, failureComment('the step that checks its work failed, so there was nothing safe to post', false));
+    await client.comment(issue, withMarker(failureComment('the step that checks its work failed, so there was nothing safe to post', false), { kind, outcome: null, head: null }));
     const drafted = await draftOpenPull(client, branch);
     return { passed: false, lines: ['::error::No valid plan, so only a failure comment was posted.', ...(drafted ? [drafted] : [])] };
   }
@@ -167,10 +174,10 @@ async function post({ planFile, env, client, issue, push }) {
     const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : await draftOpenPull(client, branch);
     if (updated) lines.push(updated);
   } catch (error) {
-    await client.comment(issue, POSTING_FAILED);
+    await client.comment(issue, withMarker(POSTING_FAILED, { kind, outcome: null, head: null }));
     throw error;
   }
-  await client.comment(issue, plan.comment);
+  await client.comment(issue, withMarker(plan.comment, { kind, outcome: plan.outcome, head: plan.push ? plan.head : null }));
   lines.push('Commented on the issue.');
   return { passed: plan.outcome !== null, lines };
 }
@@ -179,13 +186,15 @@ async function post({ planFile, env, client, issue, push }) {
 export async function run({ planFile, env, fetchImpl = fetch, push = pushBranch }) {
   if (!/^\d+$/.test(env.FACTORY_ISSUE ?? '')) throw new Error(`FACTORY_ISSUE must be an issue number, not "${env.FACTORY_ISSUE}".`);
   const issue = Number(env.FACTORY_ISSUE);
+  const kind = env.FACTORY_RUN_KIND;
+  if (!RUN_KINDS.includes(kind)) throw new Error(`FACTORY_RUN_KIND must be one of ${RUN_KINDS.join(', ')}, not "${kind}".`);
   const client = githubClient({
     apiUrl: env.GITHUB_API_URL, graphqlUrl: env.GITHUB_GRAPHQL_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl,
   });
   let result;
   let failure;
   try {
-    result = await post({ planFile, env, client, issue, push });
+    result = await post({ planFile, env, client, issue, push, kind });
   } catch (error) {
     failure = error;
   }

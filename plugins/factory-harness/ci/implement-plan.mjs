@@ -24,6 +24,7 @@ import { COMMIT_SHA } from './dotnet.mjs';
 import { normalisePath } from '../hooks/lib/paths.mjs';
 import { guardrailPathsTouched } from './guardrail-paths.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
+import { holdsMarker } from './lib/run-marker.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 
@@ -98,6 +99,8 @@ export function readOutputs(repo) {
   const comment = files['comment.md'].trim();
   if (!prBody || prBody.length > MAX_PR_BODY) return { problem: `the PR description is empty or over ${MAX_PR_BODY} characters` };
   if (!comment || comment.length > MAX_COMMENT) return { problem: `the comment is empty or over ${MAX_COMMENT} characters` };
+  // Only the post step writes a run marker: one in the agent's text could pass for it.
+  if (holdsMarker(comment)) return { problem: 'the comment holds a factory run marker, which only the workflow writes' };
   return { outcome: parsed.outcome, prBody, comment };
 }
 
