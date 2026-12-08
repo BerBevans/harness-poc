@@ -346,3 +346,43 @@ jobs:
 - **The model and turn cap default to Sonnet and 60,** as the design says. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
 - **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
 - **The implementer App needs Contents, Pull requests and Issues read and write.** The action asks its token for exactly those.
+
+## The reviewer
+
+The `review` action reviews a factory PR against its issue's spec. It's in the advise phase: the findings go to the job summary and an artifact, never to the PR, so they can't anchor the owner's own review before the two are compared. It writes nothing to GitHub, so it needs no App yet.
+
+```yaml
+name: Review
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+
+permissions:
+  contents: read
+  issues: read
+
+concurrency:
+  group: review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: startsWith(github.head_ref, 'factory/issue-') && !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: <owner>/harness-poc/actions/review@v0.17.4
+        with:
+          owner-user-ids: <your numeric user ID>
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+```
+
+- **Only factory PRs are reviewed:** a `factory/issue-<n>` branch in this repo, not a draft, for an issue the owner opened. `ci/review-input.mjs` checks the event again, so a workflow without the job's `if` reviews nothing else, and fails a factory PR whose issue has no spec or wasn't opened by the owner. It refuses `pull_request_target`, which would otherwise review the target branch's last commit as if it were the PR.
+- **The workflow file comes from the PR,** as on any `pull_request` event, and the job holds the Claude token. That is safe only while no factory App can change a workflow: the implementer App has no Workflows permission, and `.github/` is a guardrail path. Keep it so, because the veto phase will rest on it.
+- **The change is the PR's merge commit against its first parent,** as for coverage. The checkout must be that merge commit, and the product's CLAUDE.md comes from the first parent. The run starts from the merge commit (`FACTORY_START_SHA`), so the Stop hook sees nothing changed and never builds the PR.
+- **It judges against the issue's spec as it is now,** read from the API into `.factory/run/input.md`, never against the copy the implementer committed, and it doesn't get the PR's description. It starts from an empty `.factory/run/`, so the PR can't plant its findings.
+- **Its instructions are `prompts/reviewer.md`.** It can read the checkout, run `git diff`, `git log` and `git show`, and write only under `.factory/run/`. It runs on Opus by default, with a cap of 40 turns.
+- **`ci/review-post.mjs` checks the findings before keeping them:** only `review.md` beside the input, a plain file, holding nothing but numbered findings that open with a severity and an area in brackets, or exactly `No findings.`, and no secret value or credential shape, as for the spec agent. A failed or capped run, or a failed check, fails the job and keeps nothing. The artifact's `review.json` records the PR's head, base and merge commits, so the findings can be matched to the owner's review of the same head.

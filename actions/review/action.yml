@@ -1,0 +1,95 @@
+name: Reviewer
+description: >
+  Reviews a factory PR against its issue's spec, in the advise phase: the findings go to the job
+  summary and an artifact for the owner's session, never to the PR. Call it from a workflow
+  triggered by pull_request (opened, reopened, ready_for_review, synchronize), never
+  pull_request_target, with a concurrency group per PR and permissions of contents read and issues
+  read; don't check the repo out first, because this action does, without credentials. Only
+  factory/issue-<n> branches in this repo that aren't drafts are reviewed. The agent holds no GitHub
+  token and can only read the checkout and write its findings.
+
+inputs:
+  owner-user-ids:
+    description: Numeric GitHub user IDs of the owner, comma-separated. Only issues they opened are reviewed.
+    required: true
+  claude-code-oauth-token:
+    description: Token from claude setup-token, so usage stays within the subscription.
+    required: true
+  model:
+    description: The model for the review.
+    default: opus
+  max-turns:
+    description: The most turns the review may take. A review that reaches it fails.
+    default: '40'
+  otel-endpoint:
+    description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
+    default: ''
+  otel-headers:
+    description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    # With no ref, a pull_request event checks out the PR's merge commit.
+    - uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+
+    - name: Decide whether to review
+      id: trigger
+      shell: bash
+      env:
+        OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/review-input.mjs" .factory/run/input.md
+
+    - name: Run the reviewer
+      id: agent
+      if: steps.trigger.outputs.run == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_MODEL: ${{ inputs.model }}
+        AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+        AGENT_ROLE: reviewer
+        AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_ALLOWED_TOOLS: |
+          Read(./**)
+          Edit(./.factory/run/**)
+          Bash(git diff *)
+          Bash(git log *)
+          Bash(git show *)
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        FACTORY_BASE_SHA: ${{ steps.trigger.outputs.base-sha }}
+        # The run starts from the merge commit, so the Stop hook sees nothing changed and builds nothing.
+        FACTORY_START_SHA: ${{ github.sha }}
+      run: |
+        plugin="$(cd "$GITHUB_ACTION_PATH/../../plugins/factory-harness" && pwd)"
+        AGENT_PROMPT="$(cat "$plugin/prompts/reviewer.md")" PLUGIN_DIR="$plugin" \
+          node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    - name: Check and keep the findings
+      if: steps.trigger.outputs.run == 'true'
+      shell: bash
+      env:
+        AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        PR_NUMBER: ${{ steps.trigger.outputs.pr }}
+        ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
+        HEAD_SHA: ${{ steps.trigger.outputs.head-sha }}
+        BASE_SHA: ${{ steps.trigger.outputs.base-sha }}
+        SECRET_VALUES: |
+          ${{ inputs.claude-code-oauth-token }}
+          ${{ inputs.otel-headers }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/review-post.mjs" .factory/run "$RUNNER_TEMP/review"
+
+    # Runs only when the findings passed their check, since a failed step skips it.
+    - uses: actions/upload-artifact@v7
+      if: steps.trigger.outputs.run == 'true'
+      with:
+        name: review-pr-${{ steps.trigger.outputs.pr }}-${{ github.sha }}
+        path: ${{ runner.temp }}/review/
+        retention-days: 90

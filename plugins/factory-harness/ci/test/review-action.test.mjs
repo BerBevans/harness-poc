@@ -1,0 +1,44 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+const ACTION = fs.readFileSync(path.join(ROOT, 'actions/review/action.yml'), 'utf8');
+const steps = ACTION.split(/\n    - /).slice(1).map(text => ({ name: (text.match(/^(?:name|uses): (.+)$/m) ?? [])[1], text }));
+const step = name => {
+  const found = steps.find(s => s.name === name);
+  assert.ok(found, `no step "${name}"`);
+  return found.text;
+};
+
+test('the reviewer can only read the checkout, use read-only git and write its run folder', () => {
+  const block = step('Run the reviewer').match(/AGENT_ALLOWED_TOOLS: \|\n((?: {10}.+\n)+)/)[1];
+  assert.deepEqual(block.trim().split('\n').map(line => line.trim()),
+    ['Read(./**)', 'Edit(./.factory/run/**)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)']);
+});
+
+test('the fixture probe runs the reviewer with the action\'s rules', () => {
+  const probe = fs.readFileSync(path.join(ROOT, '.github/workflows/run-agent-check.yml'), 'utf8');
+  const job = probe.slice(probe.indexOf('  reviewer-fixtures:'));
+  const rules = text => text.match(/^( *)AGENT_ALLOWED_TOOLS: \|\n((?:\1  .+\n)+)/m)[2].trim().split('\n').map(line => line.trim());
+  assert.deepEqual(rules(job), rules(step('Run the reviewer')));
+});
+
+test('the checkout is the merge commit with history and no credentials, and no step gets a write token', () => {
+  const checkout = step('actions/checkout@v7');
+  assert.match(checkout, /persist-credentials: false\n\s+fetch-depth: 0/);
+  assert.doesNotMatch(checkout, /ref:/, 'no ref, so a pull_request event checks out the merge commit');
+  assert.doesNotMatch(ACTION, /create-github-app-token|app-private-key|pull_request_target:/);
+  assert.match(step('Decide whether to review'), /GITHUB_TOKEN: \$\{\{ github\.token \}\}/);
+  assert.doesNotMatch(step('Run the reviewer'), /GITHUB_TOKEN/);
+});
+
+test('the agent runs on the first parent\'s instructions, and the findings are checked before they are kept', () => {
+  assert.match(step('Run the reviewer'), /FACTORY_BASE_SHA: \$\{\{ steps\.trigger\.outputs\.base-sha \}\}/);
+  assert.match(step('Run the reviewer'), /FACTORY_START_SHA: \$\{\{ github\.sha \}\}/, 'the Stop hook builds nothing in a review');
+  const names = steps.map(s => s.name);
+  assert.ok(names.indexOf('Check and keep the findings') < names.indexOf('actions/upload-artifact@v7'));
+  assert.match(step('actions/upload-artifact@v7'), /if: steps\.trigger\.outputs\.run == 'true'\n/, 'skipped when the check fails');
+});

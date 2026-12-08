@@ -23,7 +23,7 @@ test('no inline node -e script in the workflow holds a single quote, which would
   const openings = WORKFLOW.split("node --input-type=module -e '\n").slice(1);
   // Every inline script the workflow has; a changed opener must not leave the test checking none.
   assert.equal(openings.length, (WORKFLOW.match(/node [^\n]*-e '?$/gm) ?? []).length, 'a script opens some other way');
-  assert.equal(openings.length, 6, 'the workflow has six inline scripts; update the count with a new one');
+  assert.equal(openings.length, 8, 'the workflow has eight inline scripts; update the count with a new one');
   const scripts = openings.map(rest => {
     const [script, after] = rest.split(/\n\s*'\n/);
     assert.notEqual(after, undefined, 'a script has no line closing its quote');
