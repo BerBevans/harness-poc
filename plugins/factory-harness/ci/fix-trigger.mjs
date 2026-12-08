@@ -20,8 +20,13 @@
 //
 // The workflow must also:
 // - run this in a job before the fix job, which needs it and runs only on run=true;
-// - hold one concurrency group per branch for the whole run, shared with the implementer, so a second
-//   decision waits for the first run's fix job and sees it;
+// - hold a concurrency group of its own per branch for the whole run, so a second decision waits for the
+//   first run's fix job and sees it. Never the implementer's group: every Build completion starts a
+//   run, and a new pending run in a group cancels the older pending one, which could be the owner's
+//   queued `ready` run;
+// - have the fix job alone also hold the implementer's group, so only a run that decided yes waits
+//   with it, and have the fix job check again that the issue hasn't got `ready` before it does
+//   anything, since the owner could apply it while the job waits;
 // - refuse a fix job whose GITHUB_RUN_ATTEMPT is above 1: "Re-run failed jobs" reuses this job's
 //   outputs without deciding again.
 //
