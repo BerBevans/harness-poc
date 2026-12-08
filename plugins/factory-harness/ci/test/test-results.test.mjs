@@ -160,7 +160,7 @@ test('a failure with no message or stack trace still fails, named by its outcome
 test('a lone carriage return in a message is escaped, so it can\'t start a workflow command', () => {
   for (const stackTrace of [FRAMES, '   at Elsewhere()']) {
     const [, failure] = parseTrx(failedTrx({ message: 'x&#13;::add-mask::y', stackTrace }), '/repo');
-    failure.message = 'x\r::add-mask::y';
+    assert.equal(failure.message, 'x\r::add-mask::y', 'the parse yields a real carriage return');
     const [line] = evaluate({ records: [UNIT], results: [failure] }).lines;
     assert.doesNotMatch(line, /\r/);
     assert.match(line, /x%0D::add-mask::y$/);
@@ -172,4 +172,9 @@ test('a long test name, as a theory\'s arguments make, is cut short', () => {
   const results = parseTrx(trx('App.UnitTests', [[name, 'Failed']]), '/repo');
   const [line] = evaluate({ records: [UNIT], results }).lines;
   assert.equal(line, `::error::${name.slice(0, NAME_LIMIT)}... didn't pass: its outcome was Failed.`);
+});
+
+test('numeric character references are decoded, but an escaped one stays as written', () => {
+  const [, failure] = parseTrx(failedTrx({ message: 'a&#xA;b&#10;c &amp;#xA; &#x110000; &#XD;', stackTrace: FRAMES }), '/repo');
+  assert.equal(failure.message, 'a\nb\nc &#xA; &#x110000; \r'.trim());
 });

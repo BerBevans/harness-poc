@@ -22,7 +22,13 @@ const NAMING_FIX =
   'Test projects must be named *.UnitTests, *.ArchitectureTests, *.IntegrationTests or *.UiTests, ' +
   'so the Stop hook and CI know when to run them.';
 
-const decode = text => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+// Numeric references first and &amp; last, so "&amp;#xA;" stays the text "&#xA;". VSTest writes line
+// breaks in messages and theory names as &#xD; and &#xA;. An out-of-range number is left as written.
+const codePoint = (text, number) => (number <= 0x10ffff ? String.fromCodePoint(number) : text);
+const decode = text => text
+  .replace(/&#x([0-9a-f]+);/gi, (match, hex) => codePoint(match, parseInt(hex, 16)))
+  .replace(/&#(\d+);/g, (match, digits) => codePoint(match, Number(digits)))
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
   .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
 
 function attributes(tag) {
