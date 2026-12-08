@@ -12,10 +12,21 @@
 // - no fix run since the owner last applied `ready` has had that commit, and fewer than MAX_FIX_RUNS
 //   attempts have run in all.
 //
-// Attempts are counted from this workflow's own runs, not from comments, so a fix run that posted
-// nothing (cancelled, timed out, failed its integrity check) still counts, and so does every re-run
-// attempt. A workflow_run job's own head is main's commit, so each run's name carries the PR's head:
-// the workflow must set run-name to FIX_RUN_NAME's format.
+// Attempts are counted from this workflow's own runs, not from comments: every attempt of a job named
+// FIX_JOB_NAME that a runner started, so a fix run that posted nothing (cancelled, timed out, failed its
+// integrity check) still counts, and so does every re-run. Runs whose fix job was skipped (Build passed,
+// or this trigger said no) don't. A workflow_run job's own head is main's commit, so each run's name
+// carries the PR's head: the workflow must set run-name to FIX_RUN_NAME's format.
+//
+// The workflow must also:
+// - run this in a job before the fix job, which needs it and runs only on run=true;
+// - hold one concurrency group per branch for the whole run, shared with the implementer, so a second
+//   decision waits for the first run's fix job and sees it;
+// - refuse a fix job whose GITHUB_RUN_ATTEMPT is above 1: "Re-run failed jobs" reuses this job's
+//   outputs without deciding again.
+//
+// Known limits: a Build that fails before the implementer's comment is posted finds no marker and
+// starts nothing; a flaky failure at a head that has also passed still starts a fix run.
 //
 // Usage: node fix-trigger.mjs
 // Environment: FACTORY_FIX_LOOP, OWNER_USER_IDS, IMPLEMENTER_APP_SLUG, GITHUB_EVENT_NAME,
@@ -35,7 +46,11 @@ const READY_LABEL = 'ready';
 const BRANCH = /^factory\/issue-(\d+)$/;
 const SHA = /^[0-9a-f]{40}$/;
 const PAGE_SIZE = 100;
-const MAX_PAGES = 30;
+// The runs list returns at most 1,000 results for a filtered search, then empty pages.
+const MAX_RUNS = 1000;
+
+/** The fix job's name in the workflow: only its attempts count. */
+export const FIX_JOB_NAME = 'Fix';
 
 /** The run name the fix workflow must use: `run-name: Fix ${{ ...head_branch }} at ${{ ...head_sha }}`. */
 export const FIX_RUN_NAME = /^Fix factory\/issue-(\d+) at ([0-9a-f]{40})$/;
@@ -45,7 +60,10 @@ const hasLabel = (issue, label) => (issue.labels ?? []).some(l => (l.name ?? l).
 
 /** Checks the event alone. Returns { run: false, reason }, or { run: true, issue, head }. */
 export function decideEvent({ event, repository, loopSetting }) {
-  if (String(loopSetting ?? '').trim().toLowerCase() === 'off') return skip('The fix loop is switched off (FACTORY_FIX_LOOP=off).');
+  const setting = String(loopSetting ?? '').trim().toLowerCase();
+  // A kill switch fails loudly on a typo, rather than leaving the loop on.
+  if (!['', 'on', 'off'].includes(setting)) throw new Error(`FACTORY_FIX_LOOP must be on, off or unset, not "${loopSetting}".`);
+  if (setting === 'off') return skip('The fix loop is switched off (FACTORY_FIX_LOOP=off).');
   const run = event.workflow_run;
   if (!run) return skip('The event has no workflow run.');
   if (run.conclusion !== 'failure') return skip(`Build ended ${run.conclusion}, not failure.`);
@@ -73,28 +91,39 @@ export function latestMarker(comments, appSlug) {
   return markers.at(-1) ?? null;
 }
 
+/** The runs of this workflow named for the issue since `since`, each once. */
+export function issueRuns(runs, issue, since) {
+  const seen = new Set();
+  return runs.filter(run => {
+    const name = String(run.display_title ?? '').match(FIX_RUN_NAME);
+    if (!name || Number(name[1]) !== issue || run.created_at < since || seen.has(run.id)) return false;
+    seen.add(run.id);
+    return true;
+  });
+}
+
 /**
- * The fix attempts this issue has had since `since`: every run of this workflow named for the issue,
- * each attempt of a re-run counted, plus this run's earlier attempts. Returns { attempts, heads }.
+ * The fix attempts the issue's runs have had: each attempt of a FIX_JOB_NAME job a runner started,
+ * any conclusion, leaving out this run's current attempt. jobsByRun maps a run id to its jobs, every
+ * attempt included. Returns { attempts, heads }, the heads those attempts were on.
  */
-export function pastAttempts({ runs, issue, since, currentRunId, currentAttempt }) {
-  let attempts = currentAttempt - 1;
+export function pastAttempts({ runs, jobsByRun, currentRunId, currentAttempt }) {
+  let attempts = 0;
   const heads = new Set();
   for (const run of runs) {
-    const name = String(run.display_title ?? '').match(FIX_RUN_NAME);
-    if (!name || Number(name[1]) !== issue || run.created_at < since) continue;
-    if (run.id === currentRunId) {
-      if (currentAttempt > 1) heads.add(name[2]);
-      continue;
+    const head = String(run.display_title).match(FIX_RUN_NAME)[2];
+    for (const job of jobsByRun.get(run.id) ?? []) {
+      if (job.name !== FIX_JOB_NAME || job.conclusion === 'skipped' || (job.steps ?? []).length === 0) continue;
+      if (run.id === currentRunId && job.run_attempt >= currentAttempt) continue;
+      attempts += 1;
+      heads.add(head);
     }
-    attempts += Math.max(1, Number(run.run_attempt) || 1);
-    heads.add(name[2]);
   }
   return { attempts, heads };
 }
 
 /** Decides from what the API said. Returns { run, reason }. */
-export function decideFix({ issue, number, head, ownerUserIds, pulls, comments, events, runs, appSlug, currentRunId, currentAttempt }) {
+export function decideFix({ issue, number, head, ownerUserIds, pulls, comments, events, runs, jobsByRun, appSlug, currentRunId, currentAttempt }) {
   if (!ownerUserIds.includes(issue.user?.id)) return skip(`#${number} was opened by ${issue.user?.login}, not the owner.`);
   if (issue.state !== 'open') return skip(`#${number} is ${issue.state}.`);
   if (hasLabel(issue, READY_LABEL)) return skip(`#${number} has ${READY_LABEL}, so an implementer run is due anyway.`);
@@ -109,24 +138,37 @@ export function decideFix({ issue, number, head, ownerUserIds, pulls, comments, 
 
   const since = lastReadyAt(events, ownerUserIds);
   if (!since) return skip(`No owner has applied ${READY_LABEL} to #${number}.`);
-  const { attempts, heads } = pastAttempts({ runs, issue: number, since, currentRunId, currentAttempt });
+  const { attempts, heads } = pastAttempts({ runs: issueRuns(runs, number, since), jobsByRun, currentRunId, currentAttempt });
   if (heads.has(head)) return skip(`${head} has already had a fix run.`);
   if (attempts >= MAX_FIX_RUNS) return skip(`#${number} has had ${attempts} fix attempts since ${READY_LABEL} was last applied, the most allowed.`);
   return { run: true, reason: `Build failed on PR #${pr.number} at ${head}: fix attempt ${attempts + 1} of ${MAX_FIX_RUNS}.`, pr: pr.number };
 }
 
-/** This workflow's runs on workflow_run events created since `since`, newest first. */
+/** This workflow's runs on workflow_run events created since `since`. Throws past what the API returns. */
 export async function fetchFixRuns({ apiUrl, repository, token, fetchImpl, workflowId, since }) {
   const runs = [];
   const created = encodeURIComponent(`>=${since}`);
-  for (let page = 1; page <= MAX_PAGES; page++) {
-    const { workflow_runs: batch = [] } = await getJson(
+  for (let page = 1; ; page++) {
+    if (page > MAX_RUNS / PAGE_SIZE) throw new Error(`The fix workflow has more than ${MAX_RUNS} runs since ${since}, more than the API lists, so attempts can't be counted.`);
+    const { total_count: total = 0, workflow_runs: batch = [] } = await getJson(
       `${apiUrl}/repos/${repository}/actions/workflows/${workflowId}/runs?event=workflow_run&created=${created}&per_page=${PAGE_SIZE}&page=${page}`,
       token, fetchImpl);
+    if (total > MAX_RUNS) throw new Error(`The fix workflow has ${total} runs since ${since}, more than the API lists, so attempts can't be counted.`);
     runs.push(...batch);
     if (batch.length < PAGE_SIZE) return runs;
   }
-  throw new Error(`The fix workflow has more than ${PAGE_SIZE * MAX_PAGES} runs since ${since}, so attempts can't be counted.`);
+}
+
+/** Each run's jobs, every attempt included. */
+export async function fetchJobs({ apiUrl, repository, token, fetchImpl, runs }) {
+  const jobsByRun = new Map();
+  for (const run of runs) {
+    const { total_count: total = 0, jobs = [] } = await getJson(
+      `${apiUrl}/repos/${repository}/actions/runs/${run.id}/jobs?filter=all&per_page=${PAGE_SIZE}`, token, fetchImpl);
+    if (total > jobs.length) throw new Error(`Run ${run.id} has more than ${PAGE_SIZE} jobs, so its fix attempts can't be counted.`);
+    jobsByRun.set(run.id, jobs);
+  }
+  return jobsByRun;
 }
 
 /** Decides from the Actions environment. Resolves to { passed, lines, outputs }. */
@@ -153,12 +195,14 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
     getJson(`${repoUrl}/pulls?state=open&head=${encodeURIComponent(`${owner}:factory/issue-${event.issue}`)}`, api.token, fetchImpl),
     fetchComments({ ...api, number: event.issue }),
     fetchIssueEvents({ ...api, number: event.issue }),
+    // This run: its workflow id finds the other runs, and its earlier attempts count too.
     getJson(`${repoUrl}/actions/runs/${currentRunId}`, api.token, fetchImpl),
   ]);
   const since = lastReadyAt(events, ownerUserIds);
-  const runs = since ? await fetchFixRuns({ ...api, workflowId: current.workflow_id, since }) : [];
+  const runs = since ? issueRuns([current, ...await fetchFixRuns({ ...api, workflowId: current.workflow_id, since })], event.issue, since) : [];
+  const jobsByRun = await fetchJobs({ ...api, runs });
   const decision = decideFix({
-    issue, number: event.issue, head: event.head, ownerUserIds, pulls, comments, events, runs, appSlug, currentRunId, currentAttempt,
+    issue, number: event.issue, head: event.head, ownerUserIds, pulls, comments, events, runs, jobsByRun, appSlug, currentRunId, currentAttempt,
   });
   if (!decision.run) return stop(decision.reason);
   return {

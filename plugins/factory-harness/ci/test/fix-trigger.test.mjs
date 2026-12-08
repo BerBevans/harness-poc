@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_FIX_RUNS, decideEvent, decideFix, lastReadyAt, latestMarker, pastAttempts, run } from '../fix-trigger.mjs';
+import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, issueRuns, lastReadyAt, latestMarker, pastAttempts, run } from '../fix-trigger.mjs';
 import { withMarker } from '../lib/run-marker.mjs';
 
 const OWNER = { id: 1, login: 'owner', type: 'User' };
@@ -28,7 +28,8 @@ test('the event must be a failed Build on a factory branch PR in this repo', () 
     [{ head_repository: { full_name: 'fork/product' } }, /from fork\/product, not this repo/],
   ]) assert.match(decide(overrides).reason, reason);
   for (const setting of ['off', ' OFF ']) assert.match(decide({}, setting).reason, /switched off/);
-  assert.equal(decide({}, 'on').run, true);
+  for (const setting of ['on', '', undefined]) assert.equal(decide({}, setting).run, true);
+  for (const typo of ['of', 'false', '0', 'disabled']) assert.throws(() => decide({}, typo), /FACTORY_FIX_LOOP must be on, off or unset/);
   assert.throws(() => decide({ head_sha: 'main' }), /isn't a commit SHA/);
 });
 
@@ -59,19 +60,38 @@ test('only the implementer App\'s comments carry a marker that counts', () => {
 const fixRun = (id, head, overrides = {}) => ({
   id, display_title: `Fix factory/issue-4 at ${head}`, run_attempt: 1, created_at: '2026-12-08T10:30:00Z', ...overrides,
 });
+// A job as the jobs API lists it: a runner started it when it has steps.
+const job = (attempt, conclusion = 'failure', overrides = {}) =>
+  ({ name: FIX_JOB_NAME, run_attempt: attempt, conclusion, steps: [{ name: 'Set up job' }], ...overrides });
+const jobs = entries => new Map(entries);
 
-test('attempts count every run named for the issue since ready, re-runs included, but not this one', () => {
+test('only the issue\'s runs since ready count, each once', () => {
   const runs = [
-    fixRun(11, OLD, { run_attempt: 2 }),
+    fixRun(11, OLD), fixRun(11, OLD),
     fixRun(12, HEAD, { created_at: '2026-12-08T09:30:00Z' }),
     fixRun(13, OLD, { display_title: `Fix factory/issue-5 at ${OLD}` }),
     fixRun(14, OLD, { display_title: 'Something else' }),
-    fixRun(99, HEAD),
   ];
-  assert.deepEqual(pastAttempts({ runs, issue: 4, since: READY_AT, currentRunId: 99, currentAttempt: 1 }), { attempts: 2, heads: new Set([OLD]) });
-  const rerun = pastAttempts({ runs, issue: 4, since: READY_AT, currentRunId: 99, currentAttempt: 3 });
-  assert.equal(rerun.attempts, 4);
-  assert.ok(rerun.heads.has(HEAD), 'a re-run of this run has already tried its head');
+  assert.deepEqual(issueRuns(runs, 4, READY_AT).map(r => r.id), [11]);
+});
+
+test('an attempt is a fix job a runner started, any conclusion, re-runs included', () => {
+  const runs = [fixRun(11, OLD), fixRun(12, HEAD), fixRun(13, HEAD), fixRun(14, HEAD), fixRun(99, HEAD)];
+  const counted = pastAttempts({
+    runs,
+    jobsByRun: jobs([
+      [11, [job(1, 'success'), job(2, 'cancelled'), job(1, 'success', { name: 'Decide' })]],
+      [12, [job(1, 'skipped')]],
+      [13, [job(1, 'cancelled', { steps: [] })]],
+      [14, [job(1, 'skipped', { name: 'Decide' })]],
+      [99, [job(1, null)]],
+    ]),
+    currentRunId: 99,
+    currentAttempt: 1,
+  });
+  assert.deepEqual(counted, { attempts: 2, heads: new Set([OLD]) }, 'skipped, never started and this attempt don\'t count');
+  const rerun = pastAttempts({ runs: [fixRun(99, HEAD)], jobsByRun: jobs([[99, [job(1), job(2, null)]]]), currentRunId: 99, currentAttempt: 2 });
+  assert.deepEqual(rerun, { attempts: 1, heads: new Set([HEAD]) }, 'a re-run of this run has already tried its head');
 });
 
 const facts = overrides => ({
@@ -83,6 +103,7 @@ const facts = overrides => ({
   comments: [{ user: APP_USER, body: withMarker('Done.', { kind: 'implement', outcome: 'done', head: HEAD }) }],
   events: [{ event: 'labeled', label: { name: 'ready' }, actor: OWNER, created_at: READY_AT }],
   runs: [],
+  jobsByRun: new Map(),
   appSlug: APP,
   currentRunId: 99,
   currentAttempt: 1,
@@ -94,6 +115,7 @@ test('a failed Build on the implementer\'s done head starts a fix run', () => {
   const afterFix = facts({
     comments: [{ user: APP_USER, body: withMarker('Fixed.', { kind: 'fix', outcome: 'done', head: HEAD }) }],
     runs: [fixRun(11, OLD)],
+    jobsByRun: jobs([[11, [job(1)]]]),
   });
   assert.match(decideFix(afterFix).reason, /fix attempt 2 of 2/);
 });
@@ -112,10 +134,10 @@ test('each guard stops the run', () => {
     [{ comments: marker('blocked', HEAD) }, /ended blocked/],
     [{ comments: marker('too-big', HEAD) }, /ended too-big/],
     [{ events: [] }, /No owner has applied ready/],
-    [{ runs: [fixRun(11, HEAD)] }, /already had a fix run/],
-    [{ currentAttempt: 2, runs: [fixRun(99, HEAD)] }, /already had a fix run/],
-    [{ runs: [fixRun(11, OLD), fixRun(12, 'e'.repeat(40))] }, /2 fix attempts since ready was last applied/],
-    [{ runs: [fixRun(11, OLD, { run_attempt: 2 })] }, /2 fix attempts/],
+    [{ runs: [fixRun(11, HEAD)], jobsByRun: jobs([[11, [job(1)]]]) }, /already had a fix run/],
+    [{ currentAttempt: 2, runs: [fixRun(99, HEAD)], jobsByRun: jobs([[99, [job(1), job(2, null)]]]) }, /already had a fix run/],
+    [{ runs: [fixRun(11, OLD), fixRun(12, 'e'.repeat(40))], jobsByRun: jobs([[11, [job(1)]], [12, [job(1)]]]) }, /2 fix attempts since ready was last applied/],
+    [{ runs: [fixRun(11, OLD)], jobsByRun: jobs([[11, [job(1), job(2)]]]) }, /2 fix attempts/],
   ]) {
     const decision = decideFix(facts(overrides));
     assert.equal(decision.run, false, String(reason));
@@ -125,7 +147,12 @@ test('each guard stops the run', () => {
 
 test('runs before the owner last applied ready don\'t count, so ready resets the cap', () => {
   const before = { created_at: '2026-12-08T09:59:59Z' };
-  assert.equal(decideFix(facts({ runs: [fixRun(11, OLD, before), fixRun(12, HEAD, before)] })).run, true);
+  assert.equal(decideFix(facts({ runs: [fixRun(11, OLD, before), fixRun(12, HEAD, before)], jobsByRun: jobs([[11, [job(1)]], [12, [job(1)]]]) })).run, true);
+});
+
+test('runs whose fix job was skipped, as on a passing or label-triggered Build, cost nothing', () => {
+  const skipped = [11, 12, 13].map(id => [id, [job(1, 'skipped')]]);
+  assert.equal(decideFix(facts({ runs: [fixRun(11, HEAD), fixRun(12, HEAD), fixRun(13, OLD)], jobsByRun: jobs(skipped) })).run, true);
 });
 
 test('the script reads the API and writes its outputs', async () => {
@@ -137,8 +164,10 @@ test('the script reads the API and writes its outputs', async () => {
     [`${base}/pulls?state=open&head=acme%3Afactory%2Fissue-4`]: [{ number: 30, head: { sha: HEAD } }],
     [`${base}/issues/4/comments?per_page=100&page=1`]: facts().comments,
     [`${base}/issues/4/events?per_page=100&page=1`]: facts().events.map(e => ({ ...e, id: 1 })),
-    [`${base}/actions/runs/99`]: { workflow_id: 7 },
-    [`${base}/actions/workflows/7/runs?event=workflow_run&created=%3E%3D2026-12-08T10%3A00%3A00Z&per_page=100&page=1`]: { workflow_runs: [fixRun(99, HEAD)] },
+    [`${base}/actions/runs/99`]: { ...fixRun(99, HEAD), workflow_id: 7 },
+    [`${base}/actions/workflows/7/runs?event=workflow_run&created=%3E%3D2026-12-08T10%3A00%3A00Z&per_page=100&page=1`]: { total_count: 2, workflow_runs: [fixRun(99, HEAD), fixRun(11, OLD)] },
+    [`${base}/actions/runs/99/jobs?filter=all&per_page=100`]: { total_count: 1, jobs: [job(1, null)] },
+    [`${base}/actions/runs/11/jobs?filter=all&per_page=100`]: { total_count: 2, jobs: [job(1, 'skipped', { name: 'Decide' }), job(1)] },
   };
   const fetchImpl = async url => {
     requests.push(url);
@@ -151,6 +180,7 @@ test('the script reads the API and writes its outputs', async () => {
   };
   const result = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
   assert.deepEqual(result.outputs, { run: 'true', issue: '4', pr: '30', head: HEAD });
+  assert.match(result.lines[0], /fix attempt 2 of 2/);
   assert.equal(requests.length, Object.keys(answers).length);
 
   const skipped = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun({ conclusion: 'success' }) }) });
@@ -159,4 +189,15 @@ test('the script reads the API and writes its outputs', async () => {
   await assert.rejects(run({ env: { ...env, GITHUB_EVENT_NAME: 'pull_request' }, fetchImpl }), /must run on workflow_run/);
   await assert.rejects(run({ env: { ...env, IMPLEMENTER_APP_SLUG: `${APP}[bot]` }, fetchImpl }), /IMPLEMENTER_APP_SLUG must be/);
   await assert.rejects(run({ env: { ...env, GITHUB_RUN_ATTEMPT: '' }, fetchImpl }), /GITHUB_RUN_ATTEMPT must be set/);
+});
+
+test('a runs list past what the API returns fails closed', async () => {
+  const fetchImpl = async url => ({
+    ok: true, status: 200,
+    json: async () => (url.includes('/workflows/') ? { total_count: 1001, workflow_runs: [] } : {}),
+  });
+  const { fetchFixRuns } = await import('../fix-trigger.mjs');
+  await assert.rejects(fetchFixRuns({ apiUrl: 'https://a', repository: REPO, token: 't', fetchImpl, workflowId: 7, since: READY_AT }), /1001 runs/);
+  const full = async () => ({ ok: true, status: 200, json: async () => ({ workflow_runs: Array.from({ length: 100 }, (_, i) => fixRun(i, OLD)) }) });
+  await assert.rejects(fetchFixRuns({ apiUrl: 'https://a', repository: REPO, token: 't', fetchImpl: full, workflowId: 7, since: READY_AT }), /more than 1000 runs/);
 });
