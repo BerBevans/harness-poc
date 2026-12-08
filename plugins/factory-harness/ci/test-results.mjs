@@ -22,8 +22,16 @@ const NAMING_FIX =
   'Test projects must be named *.UnitTests, *.ArchitectureTests, *.IntegrationTests or *.UiTests, ' +
   'so the Stop hook and CI know when to run them.';
 
-const decode = text => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
-  .replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+// One pass, so nothing a reference decodes to is decoded again: "&amp;#xA;" and "&#38;lt;" stay as the
+// text "&#xA;" and "&lt;". VSTest writes line breaks in messages and theory names as &#xD; and &#xA;.
+// An out-of-range number is left as written.
+const NAMED = { lt: '<', gt: '>', quot: '"', apos: "'", amp: '&' };
+const codePoint = (text, number) => (number <= 0x10ffff ? String.fromCodePoint(number) : text);
+const decode = text => text.replace(/&(#x[0-9a-f]+|#\d+|lt|gt|quot|apos|amp);/gi, (match, name) => {
+  if (/^#x/i.test(name)) return codePoint(match, parseInt(name.slice(2), 16));
+  if (name.startsWith('#')) return codePoint(match, Number(name.slice(1)));
+  return NAMED[name] ?? match;
+});
 
 function attributes(tag) {
   return Object.fromEntries([...tag.matchAll(/([\w:]+)="([^"]*)"/g)].map(([, name, value]) => [name, decode(value)]));
