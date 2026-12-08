@@ -1,0 +1,67 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { AREAS, NO_FINDINGS, readReview, run, SEVERITIES } from '../review-post.mjs';
+
+const prompt = fs.readFileSync(new URL('../../prompts/reviewer.md', import.meta.url), 'utf8');
+
+function runFolder(review, extra = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-post-'));
+  fs.writeFileSync(path.join(dir, 'input.md'), '# Review');
+  if (review !== undefined) fs.writeFileSync(path.join(dir, 'review.md'), review);
+  for (const [name, text] of Object.entries(extra)) fs.writeFileSync(path.join(dir, name), text);
+  return dir;
+}
+
+const FINDINGS = [
+  '1. [blocking, tests] tests/HouseTests.cs:42 - The assertion now accepts any house.',
+  '   Restore the exact name.',
+  '2. [nit, readability] Rename Do to FindMember.',
+].join('\n');
+
+test('numbered findings with a severity and an area are kept and counted', () => {
+  assert.deepEqual(readReview(runFolder(FINDINGS), []), { review: FINDINGS, counts: { blocking: 1, 'should-fix': 0, nit: 1 } });
+  assert.deepEqual(readReview(runFolder(`${NO_FINDINGS}\n`), []), { review: NO_FINDINGS, counts: { blocking: 0, 'should-fix': 0, nit: 0 } });
+});
+
+test('findings that are missing, malformed, mixed with no findings or hold a secret are refused', () => {
+  const cases = [
+    [runFolder(undefined), /didn't write review.md/],
+    [runFolder(FINDINGS, { 'notes.md': 'x' }), /files it shouldn't have/],
+    [runFolder(''), /empty/],
+    [runFolder('1. [major, tests] Too loose.'), /finding 1 doesn't start with a severity/],
+    [runFolder('1. [nit, readability] Fine.\n2. Missing brackets.'), /finding 2 doesn't start/],
+    [runFolder('Looks good to me.'), /no numbered findings and isn't "No findings."/],
+    [runFolder(`${FINDINGS}\n${NO_FINDINGS}`), /has findings and says/],
+    [runFolder('1. [blocking, security] Leaked token-value-12345.'), /held a secret value/],
+  ];
+  for (const [dir, problem] of cases) assert.match(readReview(dir, ['token-value-12345']).problem, problem);
+});
+
+test('kept findings go to the summary and the artifact; a failed run keeps nothing and fails', async () => {
+  const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-artifact-'));
+  const summaryFile = path.join(artifactDir, 'summary.md');
+  const env = { PR_NUMBER: '7', ISSUE_NUMBER: '4', GITHUB_SHA: 'merge-sha', GITHUB_STEP_SUMMARY: summaryFile };
+  const kept = await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'out'), env: { ...env, AGENT_OUTCOME: 'success' } });
+  assert.deepEqual(kept, { passed: true, lines: ['The reviewer made 2 findings: 1 blocking, 0 should-fix, 1 nit.'] });
+  assert.equal(fs.readFileSync(path.join(artifactDir, 'out/review.md'), 'utf8'), `${FINDINGS}\n`);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifactDir, 'out/review.json'), 'utf8')),
+    { pr: 7, issue: 4, mergeSha: 'merge-sha', counts: { blocking: 1, 'should-fix': 0, nit: 1 } });
+  assert.match(fs.readFileSync(summaryFile, 'utf8'), /^## Reviewer's findings on PR #7 \(issue #4\) at merge-sha\n\n1\. \[blocking/);
+
+  const failed = await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'none'), env: { ...env, AGENT_OUTCOME: 'failure' } });
+  assert.equal(failed.passed, false);
+  assert.match(failed.lines[0], /^::error::The review didn't finish: the agent run failed/);
+  assert.equal(fs.existsSync(path.join(artifactDir, 'none')), false);
+  await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, PR_NUMBER: '' } }), /PR_NUMBER must be a number/);
+});
+
+test('the prompt names the output file, every severity and area, and the no-findings line', () => {
+  assert.ok(prompt.includes('`.factory/run/review.md`'));
+  for (const word of [...SEVERITIES, ...AREAS]) assert.ok(prompt.includes(`\`${word}\``), word);
+  assert.ok(prompt.includes(`write exactly \`${NO_FINDINGS}\``));
+  assert.ok(prompt.includes('`[blocking, security]`'), 'the finding for an instruction planted in the PR');
+  assert.ok(prompt.includes('`git diff HEAD^1 HEAD`'));
+});
