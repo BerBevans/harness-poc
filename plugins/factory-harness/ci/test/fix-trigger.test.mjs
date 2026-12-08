@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, issueRuns, lastReadyAt, latestMarker, pastAttempts, run } from '../fix-trigger.mjs';
+import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
 import { withMarker } from '../lib/run-marker.mjs';
 
 const OWNER = { id: 1, login: 'owner', type: 'User' };
@@ -200,4 +200,41 @@ test('a runs list past what the API returns fails closed', async () => {
   await assert.rejects(fetchFixRuns({ apiUrl: 'https://a', repository: REPO, token: 't', fetchImpl, workflowId: 7, since: READY_AT }), /1001 runs/);
   const full = async () => ({ ok: true, status: 200, json: async () => ({ workflow_runs: Array.from({ length: 100 }, (_, i) => fixRun(i, OLD)) }) });
   await assert.rejects(fetchFixRuns({ apiUrl: 'https://a', repository: REPO, token: 't', fetchImpl: full, workflowId: 7, since: READY_AT }), /more than 1000 runs/);
+});
+
+test('the fix job rechecks the issue and PR just before it acts', async () => {
+  const API = 'https://api.example.test';
+  const base = `${API}/repos/${REPO}`;
+  const answer = (issue, pulls, events = []) => async url => {
+    const json = url === `${base}/issues/4` ? issue
+      : url.startsWith(`${base}/pulls?`) ? pulls
+      : url.startsWith(`${base}/issues/4/events`) ? events : undefined;
+    return json === undefined ? { ok: false, status: 404, json: async () => ({}) } : { ok: true, status: 200, json: async () => json };
+  };
+  const env = {
+    GITHUB_RUN_ATTEMPT: '1', FIX_ISSUE: '4', FIX_HEAD: HEAD, OWNER_USER_IDS: '1',
+    GITHUB_API_URL: API, GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: 't',
+  };
+  const open = { number: 4, state: 'open', user: OWNER, labels: [] };
+  const pr = [{ number: 30, head: { sha: HEAD } }];
+
+  assert.deepEqual((await recheck({ env, fetchImpl: answer(open, pr) })).outputs, { run: 'true', issue: '4', 'size-approved': 'false' });
+  const approved = { ...open, labels: [{ name: 'size-approved' }] };
+  const approval = [{ id: 1, event: 'labeled', label: { name: 'size-approved' }, actor: OWNER, created_at: READY_AT }];
+  assert.equal((await recheck({ env, fetchImpl: answer(approved, pr, approval) })).outputs['size-approved'], 'true');
+
+  for (const [overrides, issue, pulls, reason] of [
+    [{ GITHUB_RUN_ATTEMPT: '2' }, open, pr, /attempt 2 of the run/],
+    [{}, { ...open, labels: [{ name: 'ready' }] }, pr, /has ready now/],
+    [{}, { ...open, state: 'closed' }, pr, /#4 is closed/],
+    [{}, { ...open, user: { id: 2, login: 'someone' } }, pr, /opened by someone/],
+    [{}, open, [{ number: 30, head: { sha: OLD } }], /has moved on/],
+    [{}, open, [], /has moved on/],
+  ]) {
+    const result = await recheck({ env: { ...env, ...overrides }, fetchImpl: answer(issue, pulls) });
+    assert.deepEqual(result.outputs, { run: 'false' }, String(reason));
+    assert.match(result.lines[0], reason);
+  }
+  await assert.rejects(recheck({ env: { ...env, FIX_HEAD: 'main' }, fetchImpl: answer(open, pr) }), /FIX_HEAD must be a commit SHA/);
+  await assert.rejects(recheck({ env: { ...env, FIX_ISSUE: '' }, fetchImpl: answer(open, pr) }), /FIX_ISSUE must be an issue number/);
 });

@@ -8,9 +8,26 @@ description: >
   starting it from main) and commits the spec copy; the agent works with no GitHub token and builds
   only through `factory`; then the workflow checks that `.git` is untouched, runs the tests, checks
   the agent's commits and outputs, and only then creates the implementer App's token to push, open or
-  update the PR, comment and remove `ready`.
+  update the PR, comment and remove `ready`. With mode fix, the fix workflow calls it after a failed
+  Build instead (see docs/hooks.md): it rechecks the issue in place of the ready trigger and adds the
+  failing checks to the agent's input.
 
 inputs:
+  mode:
+    description: implement (started by the ready label) or fix (started by the fix workflow's decision).
+    default: implement
+  fix-issue:
+    description: For mode fix, the issue to fix, from the fix trigger's decision.
+    default: ''
+  fix-head:
+    description: For mode fix, the PR head the failed Build ran on; the run stops if the PR has moved on.
+    default: ''
+  build-run-id:
+    description: For mode fix, the failed Build run (github.event.workflow_run.id).
+    default: ''
+  build-run-attempt:
+    description: For mode fix, the attempt of that run that failed (github.event.workflow_run.run_attempt).
+    default: ''
   owner-user-ids:
     description: Numeric GitHub user IDs who can start a run, comma-separated. Usually just the repo owner.
     required: true
@@ -53,9 +70,19 @@ runs:
       env:
         OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
         FACTORY_APP_SLUGS: ${{ inputs.factory-app-slugs }}
+        FACTORY_MODE: ${{ inputs.mode }}
+        FIX_ISSUE: ${{ inputs.fix-issue }}
+        FIX_HEAD: ${{ inputs.fix-head }}
         GITHUB_TOKEN: ${{ github.token }}
       # The implementer reads its spec from the repo, so the trigger's input file is only a by-product.
-      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/factory-trigger.mjs" implement "$RUNNER_TEMP/implement/trigger-input.md"
+      # A fix run was decided in the job before; this rechecks the issue now, just before acting.
+      run: |
+        ci="$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci"
+        case "$FACTORY_MODE" in
+          implement) node "$ci/factory-trigger.mjs" implement "$RUNNER_TEMP/implement/trigger-input.md" ;;
+          fix) node "$ci/fix-trigger.mjs" recheck ;;
+          *) echo "::error::mode must be implement or fix, not $FACTORY_MODE." && exit 1 ;;
+        esac
 
     - name: Prepare the branch
       id: prep
@@ -67,6 +94,20 @@ runs:
         FACTORY_SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
         GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/branch-prep.mjs" "$RUNNER_TEMP/implement/prep-plan.json"
+
+    # The preparation has just written input.md as a new plain file, before the agent ran, so this
+    # appends to that file and nothing else. The text is untrusted, and fix-input.mjs fences it.
+    - name: Add the failing checks to the input
+      if: inputs.mode == 'fix' && steps.prep.outputs.prepared == 'true'
+      shell: bash
+      env:
+        BUILD_RUN_ID: ${{ inputs.build-run-id }}
+        BUILD_RUN_ATTEMPT: ${{ inputs.build-run-attempt }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/fix-input.mjs" "$RUNNER_TEMP/fix/failures.md"
+        printf '\n' >> "$GITHUB_WORKSPACE/.factory/run/input.md"
+        cat "$RUNNER_TEMP/fix/failures.md" >> "$GITHUB_WORKSPACE/.factory/run/input.md"
 
     # The only way the agent builds, tests, formats, scaffolds a migration or counts lines. Its folder
     # is outside the checkout and first on the agent's PATH.
@@ -210,7 +251,7 @@ runs:
         FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
         PLAN_OUTCOME: ${{ steps.prep.outputs.prepared == 'false' && steps.prep.outcome || steps.plan.outcome }}
         PLAN_FILE: ${{ steps.prep.outputs.prepared == 'false' && 'prep' || steps.plan.outputs.file || 'none' }}
-        FACTORY_RUN_KIND: implement
+        FACTORY_RUN_KIND: ${{ inputs.mode }}
         GITHUB_TOKEN: ${{ steps.token.outputs.token }}
       run: |
         if [ "$PLAN_FILE" = prep ]; then PLAN_FILE="$RUNNER_TEMP/implement/prep-plan.json"; fi

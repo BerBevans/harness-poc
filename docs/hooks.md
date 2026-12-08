@@ -346,9 +346,86 @@ jobs:
 - **The model and turn cap default to Sonnet and 60,** as the design says. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
 - **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
 - **Every comment the post step writes ends with a run marker,** `<!-- factory-run kind=implement outcome=done head=<sha> -->`: the run's kind, its outcome (`failed` when it didn't end validly) and the commit it pushed (`none` when it pushed nothing, or when the post step failed after pushing, so the loop never acts on that commit). Only the comment's last line counts, and the plan step refuses an agent comment holding anything like a marker, so the agent can't forge one. The fix loop's trigger reads it to tell whether the implementer pushed the PR's head and ended `done`.
-- **`ci/fix-trigger.mjs` decides whether a failed Build starts a fix run** (the action that runs one comes later). It runs on `workflow_run`, so from main's copy of the workflow, and starts one only when Build failed on a pull request from `factory/issue-<n>` in the repo; the issue is open, the owner's, and without `ready`; its one open PR's head is the commit Build failed on; and the implementer App's latest run marker says it pushed that commit and ended `done`. Attempts are counted from the fix workflow's own runs since the owner last applied `ready`: every attempt of a job named `Fix` that a runner started, any conclusion, re-runs included, so a run that posted nothing still counts, while a run whose fix job was skipped (Build passed, or the trigger said no) doesn't. No commit gets two, and an issue gets at most 2 until the owner re-applies `ready`. It fails closed when the runs list passes the 1,000 results the API returns. A `workflow_run` job's own head is main's commit, so the workflow must name each run `Fix <branch> at <PR head>`; it must also run the decision in a job before `Fix`, hold a concurrency group of its own per branch for the whole run, give the `Fix` job alone the implementer's group as well and have it check again that the issue hasn't got `ready` before it acts, and refuse a `Fix` job re-run on its own ("Re-run failed jobs" reuses the decision). The whole run must never hold the implementer's group: every Build completion starts one, and a newly pending run cancels the pending one before it, which could be the owner's `ready` run. `FACTORY_FIX_LOOP` is `on`, `off` or unset; anything else fails the run. Known limits: a Build that fails before the implementer's comment is posted starts nothing, and a flaky failure at a head that also passed still starts a fix run.
-- **`ci/fix-input.mjs` writes a fix run's input** from the Build attempt that failed (not the latest, which a re-run may have changed): each failed job, its failed steps and its annotations, with failures chosen first across every job and warnings and notices only filling what's left of the cap (a failed test's message and line, an uncovered line, a surviving mutant), read through the API. The runner's own "Process completed with exit code" line is left out. The text, file paths included, is written by the branch's code and tests, so it is untrusted: every line break folds to " / " and control, zero-width and direction characters become spaces, so each annotation stays on one line; at most 40 annotations of 600 characters each, 16,000 characters in all, inside a fence longer than any backtick run in it, under a heading that says it is data, not instructions. GitHub keeps at most 10 error annotations per step and 50 per job, so the input says the list may be incomplete and points to `factory test`. It fails the step, rather than spend a fix run, when no job in that attempt failed, and fails closed when the attempt lists more jobs than one page holds.
 - **The implementer App needs Contents, Pull requests and Issues read and write.** The action asks its token for exactly those.
+
+## The fix loop
+
+When Build fails on the implementer's own finished push, the fix workflow sends the implementer back to the branch with the failures as input, at most twice per `ready` and once per commit. Only Build failures loop back: a compile error, a failed test, coverage or mutation testing. The size, guardrail path, spec copy and suppression checks still stop for the owner, because their way through is usually an override.
+
+```yaml
+name: Fix
+# A workflow_run job's own head is main's commit, so the run's name carries the PR's head for the
+# trigger to count attempts by. Keep this exact form.
+run-name: Fix ${{ github.event.workflow_run.head_branch }} at ${{ github.event.workflow_run.head_sha }}
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  checks: read
+  issues: read
+  pull-requests: read
+
+# One decision at a time per branch, so a second one sees the first run's Fix job. Never the
+# implementer's group: every Build completion starts a run here, and a newly pending run cancels the
+# one pending before it, which could be the owner's ready run.
+concurrency:
+  group: fix-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+      issue: ${{ steps.decide.outputs.issue }}
+      head: ${{ steps.decide.outputs.head }}
+    steps:
+      - id: decide
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.18.0
+        with:
+          owner-user-ids: <your numeric user ID>
+          implementer-app-slug: <the implementer App's slug>
+          loop: ${{ vars.FACTORY_FIX_LOOP }}
+
+  fix:
+    # The trigger counts attempts by this name.
+    name: Fix
+    needs: decide
+    if: needs.decide.outputs.run == 'true'
+    # The implementer's own group, so a fix run and a ready run never work on the branch at once.
+    concurrency:
+      group: implement-${{ needs.decide.outputs.issue }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: <owner>/harness-poc/actions/implement@v0.18.0
+        with:
+          mode: fix
+          fix-issue: ${{ needs.decide.outputs.issue }}
+          fix-head: ${{ needs.decide.outputs.head }}
+          build-run-id: ${{ github.event.workflow_run.id }}
+          build-run-attempt: ${{ github.event.workflow_run.run_attempt }}
+          owner-user-ids: <your numeric user ID>
+          factory-app-slugs: <every factory App's slug, comma-separated>
+          app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+```
+
+- **`ci/fix-trigger.mjs` decides whether a failed Build starts a fix run**. It runs on `workflow_run`, so from main's copy of the workflow, and starts one only when Build failed on a pull request from `factory/issue-<n>` in the repo; the issue is open, the owner's, and without `ready`; its one open PR's head is the commit Build failed on; and the implementer App's latest run marker says it pushed that commit and ended `done`. Attempts are counted from the fix workflow's own runs since the owner last applied `ready`: every attempt of a job named `Fix` that a runner started, any conclusion, re-runs included, so a run that posted nothing still counts, while a run whose fix job was skipped (Build passed, or the trigger said no) doesn't. No commit gets two, and an issue gets at most 2 until the owner re-applies `ready`. It fails closed when the runs list passes the 1,000 results the API returns. A `workflow_run` job's own head is main's commit, so the workflow must name each run `Fix <branch> at <PR head>`; it must also run the decision in a job before `Fix`, hold a concurrency group of its own per branch for the whole run, give the `Fix` job alone the implementer's group as well and have it check again that the issue hasn't got `ready` before it acts, and refuse a `Fix` job re-run on its own ("Re-run failed jobs" reuses the decision). The whole run must never hold the implementer's group: every Build completion starts one, and a newly pending run cancels the pending one before it, which could be the owner's `ready` run. `FACTORY_FIX_LOOP` is `on`, `off` or unset; anything else fails the run. Known limits: a Build that fails before the implementer's comment is posted starts nothing, and a flaky failure at a head that also passed still starts a fix run.
+- **The fix job checks again before it acts** (`fix-trigger.mjs recheck`, in place of the `ready` trigger): it stops on a re-run attempt, since "Re-run failed jobs" reuses the decision; when the issue has `ready`, since the owner may have applied it while the job waited; and when the PR has moved on from the commit Build failed on. Then it runs as an implementer run does, resuming the branch and merging main in.
+- **`ci/fix-input.mjs` writes a fix run's input** from the Build attempt that failed (not the latest, which a re-run may have changed): each failed job, its failed steps and its annotations, with failures chosen first across every job and warnings and notices only filling what's left of the cap (a failed test's message and line, an uncovered line, a surviving mutant), read through the API. The runner's own "Process completed with exit code" line is left out. The text, file paths included, is written by the branch's code and tests, so it is untrusted: every line break folds to " / " and control, zero-width and direction characters become spaces, so each annotation stays on one line; at most 40 annotations of 600 characters each, 16,000 characters in all, inside a fence longer than any backtick run in it, under a heading that says it is data, not instructions. GitHub keeps at most 10 error annotations per step and 50 per job, so the input says the list may be incomplete and points to `factory test`. It fails the step, rather than spend a fix run, when no job in that attempt failed, and fails closed when the attempt lists more jobs than one page holds.
+- **The fix job appends that input to `.factory/run/input.md`** just after the preparation wrote it, before the agent runs. The implementer's prompt treats it as a lead, not instructions, and tells it never to weaken or delete a test, an assertion or a check to get past a failure.
+- **Its comment ends with a `kind=fix` run marker,** so the next decision can tell a fix run's `done` from an implementer run's. A fix run that ends `done` with Build still failing is sent back once more if the cap allows; after that the PR waits for the owner, as a draft if its own tests failed.
 
 ## The reviewer
 

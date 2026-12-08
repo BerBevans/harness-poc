@@ -41,7 +41,7 @@ test('the checkout has full history and no credentials, and the token is created
   const order = steps.map(s => s.name);
   const at = name => order.indexOf(name);
   assert.deepEqual(order, [
-    'actions/checkout@v7', 'Decide whether to start a run', 'Prepare the branch', 'Write the factory command',
+    'actions/checkout@v7', 'Decide whether to start a run', 'Prepare the branch', 'Add the failing checks to the input', 'Write the factory command',
     'Pull the SDK image', 'Record the checkout\'s git state', 'Run the implementer', 'Check what the agent left',
     'Run the tests', 'Check what the test run left', 'Check the run and plan what to post',
     'Create the implementer App\'s token', 'Post the run',
@@ -81,8 +81,8 @@ test('the checks between the agent and the plan stop the run, and posting runs w
   assert.equal(envValue(post, 'PLAN_OUTCOME'), '${{ steps.prep.outputs.prepared == \'false\' && steps.prep.outcome || steps.plan.outcome }}');
   assert.match(step('Prepare the branch'), /branch-prep\.mjs" "\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
   assert.match(post, /PLAN_FILE="\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
-  // The post step has no default kind: the fix loop counts its cap from kind=fix markers.
-  assert.equal(envValue(post, 'FACTORY_RUN_KIND'), 'implement');
+  // The post step has no default kind: the marker says which mode ran.
+  assert.equal(envValue(post, 'FACTORY_RUN_KIND'), '${{ inputs.mode }}');
 });
 
 test('the model and turn cap default to the design\'s Sonnet and 60', () => {
@@ -94,4 +94,35 @@ test('every script the action runs exists', () => {
   const scripts = [...ACTION.matchAll(/plugins\/factory-harness\/ci\/([a-z-]+\.mjs)|\$plugin\/ci\/([a-z-]+\.mjs)/g)].map(m => m[1] ?? m[2]);
   assert.ok(scripts.length >= 9);
   for (const script of scripts) assert.ok(fs.existsSync(path.join(ROOT, 'plugins/factory-harness/ci', script)), script);
+});
+
+test('mode fix rechecks the issue in place of the ready trigger, and only a known mode runs', () => {
+  assert.match(ACTION, /^  mode:\n    description: .+\n    default: implement$/m);
+  const decide = step('Decide whether to start a run');
+  assert.match(decide, /implement\) node "\$ci\/factory-trigger\.mjs" implement /);
+  assert.match(decide, /fix\) node "\$ci\/fix-trigger\.mjs" recheck ;;/);
+  assert.match(decide, /\*\) echo "::error::mode must be implement or fix/);
+  assert.equal(envValue(decide, 'FIX_HEAD'), '${{ inputs.fix-head }}');
+  assert.equal(envValue(step('Prepare the branch'), 'FACTORY_SIZE_APPROVED'), '${{ steps.trigger.outputs.size-approved }}', 'both modes give the size approval');
+});
+
+test('a fix run adds the failed attempt\'s failures to the input the preparation just wrote, before the agent', () => {
+  const add = step('Add the failing checks to the input');
+  assert.equal(add.match(/^      if: (.+)$/m)?.[1], 'inputs.mode == \'fix\' && steps.prep.outputs.prepared == \'true\'');
+  assert.equal(envValue(add, 'BUILD_RUN_ID'), '${{ inputs.build-run-id }}');
+  assert.equal(envValue(add, 'BUILD_RUN_ATTEMPT'), '${{ inputs.build-run-attempt }}');
+  assert.match(add, /fix-input\.mjs" "\$RUNNER_TEMP\/fix\/failures\.md"\n/);
+  assert.match(add, /cat "\$RUNNER_TEMP\/fix\/failures\.md" >> "\$GITHUB_WORKSPACE\/\.factory\/run\/input\.md"/);
+  assert.doesNotMatch(add, /continue-on-error/, 'a fix run without its input mustn\'t reach the agent');
+  const order = steps.map(s => s.name);
+  assert.ok(order.indexOf('Add the failing checks to the input') < order.indexOf('Record the checkout\'s git state'));
+});
+
+test('the fix trigger action passes the script exactly the settings it reads', () => {
+  const fixAction = fs.readFileSync(path.join(ROOT, 'actions/fix-trigger/action.yml'), 'utf8');
+  assert.match(fixAction, /run: node "\$GITHUB_ACTION_PATH\/\.\.\/\.\.\/plugins\/factory-harness\/ci\/fix-trigger\.mjs"$/m);
+  for (const [name, value] of [['OWNER_USER_IDS', 'inputs.owner-user-ids'], ['IMPLEMENTER_APP_SLUG', 'inputs.implementer-app-slug'], ['FACTORY_FIX_LOOP', 'inputs.loop'], ['GITHUB_TOKEN', 'github.token']]) {
+    assert.match(fixAction, new RegExp(`^        ${name}: \\$\\{\\{ ${value.replace(/\./g, '\\.')} \\}\\}$`, 'm'), name);
+  }
+  for (const output of ['run', 'issue', 'pr', 'head']) assert.match(fixAction, new RegExp(`value: \\$\\{\\{ steps\\.decide\\.outputs\\.${output} \\}\\}`), output);
 });

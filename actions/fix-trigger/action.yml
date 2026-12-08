@@ -1,0 +1,44 @@
+name: Fix trigger
+description: >
+  Decides whether a failed Build on a factory PR starts a fix run (ci/fix-trigger.mjs). Call it from the
+  first job of a workflow triggered by workflow_run on Build completed, with permissions of actions,
+  issues and pull requests read; the fix job then needs this job and runs the implement action with
+  mode fix only when run is true. It needs no checkout: it reads only the API.
+
+inputs:
+  owner-user-ids:
+    description: Numeric GitHub user IDs of the owner, comma-separated.
+    required: true
+  implementer-app-slug:
+    description: The implementer App's slug, such as berbevans-factory-implementer. Only its comments' run markers count.
+    required: true
+  loop:
+    description: on, off or empty (on). Pass a repo variable, so the owner can switch the loop off without a PR.
+    default: ''
+
+outputs:
+  run:
+    description: true when a fix run should start.
+    value: ${{ steps.decide.outputs.run }}
+  issue:
+    description: The issue to fix.
+    value: ${{ steps.decide.outputs.issue }}
+  pr:
+    description: Its PR.
+    value: ${{ steps.decide.outputs.pr }}
+  head:
+    description: The PR head the failed Build ran on.
+    value: ${{ steps.decide.outputs.head }}
+
+runs:
+  using: composite
+  steps:
+    - name: Decide whether to start a fix run
+      id: decide
+      shell: bash
+      env:
+        OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+        IMPLEMENTER_APP_SLUG: ${{ inputs.implementer-app-slug }}
+        FACTORY_FIX_LOOP: ${{ inputs.loop }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/fix-trigger.mjs"
