@@ -12,12 +12,13 @@
 
 import fs from 'node:fs';
 import { listProjects } from './build-settings-report.mjs';
+import { FORMAT } from './coverage.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
 const ALLOWED_EVENTS = ['push', 'workflow_dispatch'];
 
 /** The figure a solution with no projects stores: no figure for either group. */
-export const emptyFigure = commit => ({ core: null, adapters: null, commit });
+export const emptyFigure = commit => ({ format: FORMAT, core: null, adapters: null, commit });
 
 /** Decides whether the build can be skipped. Returns { empty, lines }. */
 export function decide({ eventName, projects }) {

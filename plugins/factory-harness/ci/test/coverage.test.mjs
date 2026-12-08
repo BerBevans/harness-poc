@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { compare, figure, findBaseline, measure, parseCobertura, rate, unmeasuredResult } from '../coverage.mjs';
+import { compare, figure, findBaseline, measure, parseCobertura, rate, repoPath, unmeasuredResult } from '../coverage.mjs';
 
 // A Cobertura report shaped like the one the Microsoft collector writes, with each line listed
 // under its method and again under its class.
@@ -22,6 +22,7 @@ function cobertura(packages) {
 
 const fig = (lines, branches = [0, 0]) =>
   ({ lines: { covered: lines[0], valid: lines[1] }, branches: { covered: branches[0], valid: branches[1] } });
+const totals = f => ({ lines: f.lines, branches: f.branches });
 
 test('parses each class line once, with its branches, from the named assemblies only', () => {
   const xml = cobertura({
@@ -35,11 +36,17 @@ test('parses each class line once, with its branches, from the named assemblies 
   ]);
 });
 
-test('a line any test project covered counts as covered', () => {
+test('a line any test project covered counts as covered, and each line is kept', () => {
   const assemblies = new Set(['app']);
   const first = parseCobertura(cobertura({ App: { 'A.cs': [[1, 1], [2, 0, '1/2']] } }), assemblies);
   const second = parseCobertura(cobertura({ App: { 'A.cs': [[1, 0], [2, 3, '2/2']] } }), assemblies);
-  assert.deepEqual(figure([...first, ...second]), fig([2, 2], [2, 2]));
+  assert.deepEqual(figure([...first, ...second]), { ...fig([2, 2], [2, 2]), files: { 'A.cs': { 1: [1, 0, 0], 2: [1, 2, 2] } } });
+});
+
+test('report paths are stored relative to the repo, and a path outside it is refused', () => {
+  assert.equal(repoPath('/r/src/App/A.cs', '/r'), 'src/App/A.cs');
+  assert.equal(repoPath('src/App/A.cs', '/r'), 'src/App/A.cs');
+  assert.throws(() => repoPath('/elsewhere/A.cs', '/r'), /outside the repo at \/r/);
 });
 
 const record = (name, isTestProject = false) =>
@@ -58,22 +65,25 @@ function resultsFolder(t, reports) {
 
 test('core code counts unit tests only, and adapter code integration tests only', t => {
   const results = resultsFolder(t, {
-    'App.UnitTests': cobertura({ App: { 'A.cs': [[1, 1], [2, 0]] }, 'App.Adapters': { 'D.cs': [[1, 1], [2, 1]] } }),
-    'App.IntegrationTests': cobertura({ App: { 'A.cs': [[1, 1], [2, 1]] }, 'App.Adapters': { 'D.cs': [[1, 1], [2, 0]] } }),
-    'App.ArchitectureTests': cobertura({ App: { 'A.cs': [[2, 1]] } }),
+    'App.UnitTests': cobertura({ App: { '/r/src/A.cs': [[1, 1], [2, 0]] }, 'App.Adapters': { '/r/src/D.cs': [[1, 1], [2, 1]] } }),
+    'App.IntegrationTests': cobertura({ App: { '/r/src/A.cs': [[1, 1], [2, 1]] }, 'App.Adapters': { '/r/src/D.cs': [[1, 1], [2, 0]] } }),
+    'App.ArchitectureTests': cobertura({ App: { '/r/src/A.cs': [[2, 1]] } }),
   });
   const records = [record('App'), record('App.Adapters'), record('App.UnitTests', true),
     record('App.IntegrationTests', true), record('App.ArchitectureTests', true)];
 
-  const { figure: result, unmeasured } = measure({ records, results });
-  assert.deepEqual(result, { core: fig([1, 2]), adapters: fig([1, 2]) });
+  const { figure: result, unmeasured } = measure({ records, results, root: '/r' });
+  assert.deepEqual(totals(result.core), fig([1, 2]));
+  assert.deepEqual(result.core.files, { 'src/A.cs': { 1: [1, 0, 0], 2: [0, 0, 0] } });
+  assert.deepEqual(totals(result.adapters), fig([1, 2]));
   assert.deepEqual(unmeasured, []);
 });
 
 test('a repo with no adapter projects has no adapter figure', t => {
   const results = resultsFolder(t, { 'App.UnitTests': cobertura({ App: { 'A.cs': [[1, 1]] } }) });
-  const { figure: result } = measure({ records: [record('App'), record('App.UnitTests', true)], results });
-  assert.deepEqual(result, { core: fig([1, 1]), adapters: null });
+  const { figure: result } = measure({ records: [record('App'), record('App.UnitTests', true)], results, root: '/r' });
+  assert.deepEqual(totals(result.core), fig([1, 1]));
+  assert.equal(result.adapters, null);
 });
 
 test('a project no test of the right kind loads is named, even if another kind loads it', t => {
@@ -84,7 +94,7 @@ test('a project no test of the right kind loads is named, even if another kind l
   const records = [record('App'), record('App.Adapters'), record('Orphan'),
     record('App.UnitTests', true), record('App.ArchitectureTests', true)];
 
-  const { unmeasured } = measure({ records, results });
+  const { unmeasured } = measure({ records, results, root: '/r' });
   assert.deepEqual(unmeasured.map(r => r.assemblyName), ['Orphan', 'App.Adapters']);
 
   const failed = unmeasuredResult(unmeasured);
@@ -97,7 +107,7 @@ test('a project no test of the right kind loads is named, even if another kind l
 
 test('a test project with no coverage report is an error, not a pass', t => {
   const results = resultsFolder(t, {});
-  assert.throws(() => measure({ records: [record('App'), record('App.UnitTests', true)], results }),
+  assert.throws(() => measure({ records: [record('App'), record('App.UnitTests', true)], results, root: '/r' }),
     /No coverage report for App\.UnitTests/);
 });
 
