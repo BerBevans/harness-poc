@@ -126,14 +126,15 @@ function readReports(results, testRecord) {
 
 /**
  * Measures each group's coverage from its own kind of test project, as run-tests.mjs lays the
- * results out. Returns the figure, with null for a group that has no projects, and the projects no
- * test of the right kind loaded: a project no test loads is left out of the reports, not counted
- * as 0%, so adding an untested project would otherwise leave the figure alone.
+ * results out. Returns the figure, stamped with its format, with null for a group that has no
+ * projects, and the projects no test of the right kind loaded: a project no test loads is left out
+ * of the reports, not counted as 0%, so adding an untested project would otherwise leave the figure
+ * alone.
  */
 export function measure({ records, results, root }) {
   const product = records.filter(r => !r.isTestProject);
   if (product.length === 0) throw new Error('No build-settings records for product projects, so there is nothing to measure.');
-  const figures = {};
+  const figures = { format: FORMAT };
   const unmeasured = [];
   for (const group of GROUPS) {
     const members = product.filter(group.isMember);
@@ -228,7 +229,7 @@ await runIfMain(import.meta.url, async env => {
     const { figure: result, unmeasured } = measure({ records: readRecords(args[0]), results: args[1], root: env.GITHUB_WORKSPACE ?? process.cwd() });
     const failed = unmeasuredResult(unmeasured);
     if (failed) return failed;
-    fs.writeFileSync(args[2], JSON.stringify({ format: FORMAT, ...result, commit: env.GITHUB_SHA }));
+    fs.writeFileSync(args[2], JSON.stringify({ ...result, commit: env.GITHUB_SHA }));
     return { passed: true, lines: [`Coverage: ${describeFigure(result)}.`] };
   }
   if (mode === 'find-baseline' && args.length === 0) {

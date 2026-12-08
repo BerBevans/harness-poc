@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { compare, figure, findBaseline, measure, parseCobertura, rate, repoPath, unmeasuredResult } from '../coverage.mjs';
+import { FORMAT, compare, figure, findBaseline, measure, parseCobertura, rate, repoPath, unmeasuredResult } from '../coverage.mjs';
 
 // A Cobertura report shaped like the one the Microsoft collector writes, with each line listed
 // under its method and again under its class.
@@ -73,6 +73,8 @@ test('core code counts unit tests only, and adapter code integration tests only'
     record('App.IntegrationTests', true), record('App.ArchitectureTests', true)];
 
   const { figure: result, unmeasured } = measure({ records, results, root: '/r' });
+  assert.equal(result.format, FORMAT, 'a measured figure says it has per-line data');
+  assert.equal(FORMAT, 2);
   assert.deepEqual(totals(result.core), fig([1, 2]));
   assert.deepEqual(result.core.files, { 'src/A.cs': { 1: [1, 0, 0], 2: [0, 0, 0] } });
   assert.deepEqual(totals(result.adapters), fig([1, 2]));
