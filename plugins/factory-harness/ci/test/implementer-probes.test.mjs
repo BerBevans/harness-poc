@@ -51,8 +51,9 @@ test('the prefix probe asks for and checks the same commands, each prefixed one 
 for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer-alongside', alongsideJob]]) {
   test(`the ${name} probe runs the agent with exactly the implementer's allow rules`, () => {
     assert.notEqual(probe, '', `the ${name} job exists`);
-    const block = probe.match(/allowed-tools: \|\n((?: {12}.+\n)+)/)[1];
-    assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
+    const blocks = [...probe.matchAll(/allowed-tools: \|\n((?: {12}.+\n)+)/g)].map(match => match[1]);
+    assert.equal(blocks.length, name === 'implementer-symlinks' ? 2 : 1, 'one block per agent session');
+    for (const block of blocks) assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
   });
 }
 
