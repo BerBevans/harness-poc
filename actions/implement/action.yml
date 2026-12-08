@@ -73,6 +73,8 @@ runs:
         FACTORY_MODE: ${{ inputs.mode }}
         FIX_ISSUE: ${{ inputs.fix-issue }}
         FIX_HEAD: ${{ inputs.fix-head }}
+        BUILD_RUN_ID: ${{ inputs.build-run-id }}
+        BUILD_RUN_ATTEMPT: ${{ inputs.build-run-attempt }}
         GITHUB_TOKEN: ${{ github.token }}
       # The implementer reads its spec from the repo, so the trigger's input file is only a by-product.
       # A fix run was decided in the job before; this rechecks the issue now, just before acting.

@@ -13,7 +13,9 @@ inputs:
     description: The implementer App's slug, such as berbevans-factory-implementer. Only its comments' run markers count.
     required: true
   fix-jobs:
-    description: The Build jobs a fix run may take, comma-separated. A failure in any other job is left for the owner.
+    description: >-
+      The Build jobs a fix run may take, comma-separated, named exactly as the run shows them (a matrix
+      job is "Build (ubuntu)", say). A failure in any other job is left for the owner.
     default: Build, Mutation testing
   loop:
     description: on, off or empty (on). Pass a repo variable, so the owner can switch the loop off without a PR.

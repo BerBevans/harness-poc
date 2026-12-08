@@ -36,9 +36,11 @@
 // starts nothing; a flaky failure at a head that has also passed still starts a fix run.
 //
 // Usage: node fix-trigger.mjs, or node fix-trigger.mjs recheck in the fix job (see recheck below).
-// Environment: FACTORY_FIX_LOOP, FIX_JOBS (the Build jobs a fix run may take, comma-separated), OWNER_USER_IDS, IMPLEMENTER_APP_SLUG, GITHUB_EVENT_NAME,
-// GITHUB_EVENT_PATH, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN
-// (actions, issues and pull requests read), GITHUB_OUTPUT.
+// Environment: FACTORY_FIX_LOOP, FIX_JOBS (the Build jobs a fix run may take, comma-separated),
+// OWNER_USER_IDS, IMPLEMENTER_APP_SLUG, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_API_URL,
+// GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN (actions, issues and pull
+// requests read), GITHUB_OUTPUT. The recheck also reads FIX_ISSUE, FIX_HEAD, BUILD_RUN_ID and
+// BUILD_RUN_ATTEMPT.
 // Writes run=true, issue=<n>, pr=<number> and head=<sha> to GITHUB_OUTPUT when a fix run should start,
 // else run=false.
 
@@ -248,25 +250,34 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
  * The fix job's own check, just before it acts, from the API as it is now: a first attempt (a
  * "Re-run failed jobs" attempt would reuse the decision), and an issue still open, the owner's and
  * without `ready` (the owner may have applied it while the job waited), whose one open PR's head is
- * still FIX_HEAD. Resolves to { passed, lines, outputs } with run, issue and size-approved.
+ * still FIX_HEAD, with no owner `ready` since the failed Build attempt finished (that run may have
+ * gone first and pushed nothing). Resolves to { passed, lines, outputs } with run, issue and size-approved.
  */
 export async function recheck({ env, fetchImpl = fetch }) {
   const stop = reason => ({ passed: true, lines: [`Not starting: ${reason}`], outputs: { run: 'false' } });
   if (env.GITHUB_RUN_ATTEMPT !== '1') return stop(`this is attempt ${env.GITHUB_RUN_ATTEMPT} of the run, and only the first one decided.`);
   if (!/^\d+$/.test(env.FIX_ISSUE ?? '')) throw new Error(`FIX_ISSUE must be an issue number, not "${env.FIX_ISSUE}".`);
   if (!SHA.test(env.FIX_HEAD ?? '')) throw new Error(`FIX_HEAD must be a commit SHA, not "${env.FIX_HEAD}".`);
+  if (!/^\d+$/.test(env.BUILD_RUN_ID ?? '') || !/^[1-9]\d*$/.test(env.BUILD_RUN_ATTEMPT ?? '')) throw new Error('BUILD_RUN_ID and BUILD_RUN_ATTEMPT must name the failed Build attempt.');
   const ownerUserIds = parseUserIds(env.OWNER_USER_IDS, 'OWNER_USER_IDS');
   const number = Number(env.FIX_ISSUE);
   const api = { apiUrl: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl, number };
   const repoUrl = `${api.apiUrl}/repos/${api.repository}`;
-  const [issue, pulls] = await Promise.all([
+  const [issue, pulls, events, build] = await Promise.all([
     getJson(`${repoUrl}/issues/${number}`, api.token, fetchImpl),
     getJson(`${repoUrl}/pulls?state=open&head=${encodeURIComponent(`${api.repository.split('/')[0]}:factory/issue-${number}`)}`, api.token, fetchImpl),
+    fetchIssueEvents(api),
+    getJson(`${repoUrl}/actions/runs/${env.BUILD_RUN_ID}/attempts/${env.BUILD_RUN_ATTEMPT}`, api.token, fetchImpl),
   ]);
   if (!ownerUserIds.includes(issue.user?.id)) return stop(`#${number} was opened by ${issue.user?.login}, not the owner.`);
   if (issue.state !== 'open') return stop(`#${number} is ${issue.state}.`);
   if (hasLabel(issue, READY_LABEL)) return stop(`#${number} has ${READY_LABEL} now, so the implementer run it starts takes over.`);
   if (pulls.length !== 1 || pulls[0].head?.sha !== env.FIX_HEAD) return stop(`the PR for #${number} has moved on from ${env.FIX_HEAD}.`);
+  // The decision saw no ready, so one applied since Build failed came after it. Its run may have gone
+  // first while this job waited, and ended blocked with nothing pushed and the label removed.
+  const readyAt = lastReadyAt(events, ownerUserIds);
+  if (!build.updated_at) throw new Error(`Build run ${env.BUILD_RUN_ID} attempt ${env.BUILD_RUN_ATTEMPT} has no finish time.`);
+  if (readyAt && readyAt >= build.updated_at) return stop(`the owner applied ${READY_LABEL} to #${number} after Build failed, so that run had its turn.`);
   const approved = await sizeApproved({ issue, ownerUserIds, api });
   return {
     passed: true,
