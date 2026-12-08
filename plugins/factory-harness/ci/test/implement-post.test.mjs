@@ -220,6 +220,14 @@ test('every comment ends with a run marker saying the kind, outcome and pushed c
   }
 });
 
+test('a fix run leaves ready alone, since any ready there now is the owner\'s, applied while it ran', async t => {
+  for (const thePlan of [plan(), 'not json']) {
+    const github = fakeGitHub();
+    await posting(t, thePlan, github, () => {}, { FACTORY_RUN_KIND: 'fix' });
+    assert.ok(!github.requests.some(request => request.includes('/labels/')), JSON.stringify(github.requests));
+  }
+});
+
 test('a missing or unknown run kind fails before anything is posted, with no default', async t => {
   for (const kind of [undefined, '', 'repair']) {
     const github = fakeGitHub();

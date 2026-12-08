@@ -4,7 +4,9 @@
 //
 // A fix run starts only when every one of these holds:
 // - the fix loop isn't switched off (FACTORY_FIX_LOOP=off);
-// - Build failed on a pull_request event, on factory/issue-<n> in this repo;
+// - Build failed on a pull_request event, on factory/issue-<n> in this repo, and every job that failed
+//   is one FIX_JOBS names (compile, tests, coverage, mutation): another job's failure, such as the
+//   image build from a Dockerfile the agent can't touch, is the owner's;
 // - the issue is open, opened by the owner, and hasn't got `ready` (an implementer run is due);
 // - its one open PR's head is still the commit Build failed on;
 // - the implementer App's latest run marker (lib/run-marker.mjs) says it pushed that commit and ended
@@ -33,15 +35,15 @@
 // Known limits: a Build that fails before the implementer's comment is posted finds no marker and
 // starts nothing; a flaky failure at a head that has also passed still starts a fix run.
 //
-// Usage: node fix-trigger.mjs
-// Environment: FACTORY_FIX_LOOP, OWNER_USER_IDS, IMPLEMENTER_APP_SLUG, GITHUB_EVENT_NAME,
+// Usage: node fix-trigger.mjs, or node fix-trigger.mjs recheck in the fix job (see recheck below).
+// Environment: FACTORY_FIX_LOOP, FIX_JOBS (the Build jobs a fix run may take, comma-separated), OWNER_USER_IDS, IMPLEMENTER_APP_SLUG, GITHUB_EVENT_NAME,
 // GITHUB_EVENT_PATH, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT, GITHUB_TOKEN
 // (actions, issues and pull requests read), GITHUB_OUTPUT.
 // Writes run=true, issue=<n>, pr=<number> and head=<sha> to GITHUB_OUTPUT when a fix run should start,
 // else run=false.
 
 import fs from 'node:fs';
-import { fetchComments } from './factory-trigger.mjs';
+import { fetchComments, sizeApproved } from './factory-trigger.mjs';
 import { fetchIssueEvents } from './lib/override-label.mjs';
 import { getJson, parseUserIds, runIfMain } from './lib/pull-request.mjs';
 import { readRunMarker } from './lib/run-marker.mjs';
@@ -77,7 +79,26 @@ export function decideEvent({ event, repository, loopSetting }) {
   if (!branch) return skip(`${run.head_branch} isn't a factory branch.`);
   if (run.head_repository?.full_name !== repository) return skip(`${run.head_branch} is from ${run.head_repository?.full_name}, not this repo.`);
   if (!SHA.test(run.head_sha ?? '')) throw new Error(`The workflow run's head "${run.head_sha}" isn't a commit SHA.`);
-  return { run: true, issue: Number(branch[1]), head: run.head_sha };
+  if (!Number.isInteger(run.id) || !Number.isInteger(run.run_attempt) || run.run_attempt < 1) throw new Error('The workflow run has no id or attempt number.');
+  return { run: true, issue: Number(branch[1]), head: run.head_sha, runId: run.id, attempt: run.run_attempt };
+}
+
+const JOB_FAILED = ['failure', 'timed_out'];
+
+/** Parses FIX_JOBS: job names, comma-separated. */
+export function parseFixJobs(text) {
+  const names = String(text ?? '').split(',').map(name => name.trim()).filter(Boolean);
+  if (names.length === 0) throw new Error('FIX_JOBS is empty: name the Build jobs a fix run may take, such as Build, Mutation testing.');
+  return names;
+}
+
+/** Checks the failed Build attempt's jobs. Returns a reason to skip, or null when every failed job is one a fix run takes. */
+export function failedJobsProblem(jobs, fixJobs) {
+  const failed = jobs.filter(job => JOB_FAILED.includes(job.conclusion)).map(job => job.name);
+  if (failed.length === 0) return 'no job failed in that Build attempt.';
+  const others = failed.filter(name => !fixJobs.includes(name));
+  if (others.length > 0) return `${others.map(name => `"${name}"`).join(', ')} failed, which a fix run doesn't take: that's for the owner.`;
+  return null;
 }
 
 /** When an owner last applied `ready`, or null if no owner ever has. */
@@ -187,6 +208,7 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
   if (!Number.isInteger(currentRunId) || !Number.isInteger(currentAttempt) || currentAttempt < 1) {
     throw new Error('GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT must be set, so this run\'s own attempts can be counted.');
   }
+  const fixJobs = parseFixJobs(env.FIX_JOBS);
   const stop = reason => ({ passed: true, lines: [`Not starting: ${reason}`], outputs: { run: 'false' } });
 
   const event = decideEvent({ event: readEvent(env.GITHUB_EVENT_PATH), repository: env.GITHUB_REPOSITORY, loopSetting: env.FACTORY_FIX_LOOP });
@@ -194,6 +216,11 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
 
   const api = { apiUrl: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl };
   const repoUrl = `${api.apiUrl}/repos/${api.repository}`;
+  // The attempt that failed, not the latest: a re-run since may have passed.
+  const build = await getJson(`${repoUrl}/actions/runs/${event.runId}/attempts/${event.attempt}/jobs?per_page=100`, api.token, fetchImpl);
+  if ((build.total_count ?? 0) > (build.jobs ?? []).length) throw new Error(`Build run ${event.runId} has more jobs than one page holds, so its failures can't all be read.`);
+  const jobsProblem = failedJobsProblem(build.jobs ?? [], fixJobs);
+  if (jobsProblem) return stop(jobsProblem);
   const owner = api.repository.split('/')[0];
   const [issue, pulls, comments, events, current] = await Promise.all([
     getJson(`${repoUrl}/issues/${event.issue}`, api.token, fetchImpl),
@@ -217,8 +244,41 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
   };
 }
 
+/**
+ * The fix job's own check, just before it acts, from the API as it is now: a first attempt (a
+ * "Re-run failed jobs" attempt would reuse the decision), and an issue still open, the owner's and
+ * without `ready` (the owner may have applied it while the job waited), whose one open PR's head is
+ * still FIX_HEAD. Resolves to { passed, lines, outputs } with run, issue and size-approved.
+ */
+export async function recheck({ env, fetchImpl = fetch }) {
+  const stop = reason => ({ passed: true, lines: [`Not starting: ${reason}`], outputs: { run: 'false' } });
+  if (env.GITHUB_RUN_ATTEMPT !== '1') return stop(`this is attempt ${env.GITHUB_RUN_ATTEMPT} of the run, and only the first one decided.`);
+  if (!/^\d+$/.test(env.FIX_ISSUE ?? '')) throw new Error(`FIX_ISSUE must be an issue number, not "${env.FIX_ISSUE}".`);
+  if (!SHA.test(env.FIX_HEAD ?? '')) throw new Error(`FIX_HEAD must be a commit SHA, not "${env.FIX_HEAD}".`);
+  const ownerUserIds = parseUserIds(env.OWNER_USER_IDS, 'OWNER_USER_IDS');
+  const number = Number(env.FIX_ISSUE);
+  const api = { apiUrl: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl, number };
+  const repoUrl = `${api.apiUrl}/repos/${api.repository}`;
+  const [issue, pulls] = await Promise.all([
+    getJson(`${repoUrl}/issues/${number}`, api.token, fetchImpl),
+    getJson(`${repoUrl}/pulls?state=open&head=${encodeURIComponent(`${api.repository.split('/')[0]}:factory/issue-${number}`)}`, api.token, fetchImpl),
+  ]);
+  if (!ownerUserIds.includes(issue.user?.id)) return stop(`#${number} was opened by ${issue.user?.login}, not the owner.`);
+  if (issue.state !== 'open') return stop(`#${number} is ${issue.state}.`);
+  if (hasLabel(issue, READY_LABEL)) return stop(`#${number} has ${READY_LABEL} now, so the implementer run it starts takes over.`);
+  if (pulls.length !== 1 || pulls[0].head?.sha !== env.FIX_HEAD) return stop(`the PR for #${number} has moved on from ${env.FIX_HEAD}.`);
+  const approved = await sizeApproved({ issue, ownerUserIds, api });
+  return {
+    passed: true,
+    lines: [`Fixing #${number} at ${env.FIX_HEAD}.`],
+    outputs: { run: 'true', issue: String(number), 'size-approved': String(approved) },
+  };
+}
+
 await runIfMain(import.meta.url, async env => {
-  const result = await run({ env });
+  const [mode] = process.argv.slice(2);
+  if (mode !== undefined && mode !== 'recheck') throw new Error(`Usage: fix-trigger.mjs [recheck], not "${mode}".`);
+  const result = mode === 'recheck' ? await recheck({ env }) : await run({ env });
   const outputs = Object.entries(result.outputs).map(([key, value]) => `${key}=${value}\n`).join('');
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, outputs);
   return result;
