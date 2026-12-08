@@ -126,5 +126,10 @@ runs:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OVERRIDE_USER_IDS: ${{ inputs.override-user-ids }}
       run: |
+        # The changed lines are read for GITHUB_SHA, so the coverage must be of that commit.
+        if [ "$(git rev-parse HEAD)" != "$GITHUB_SHA" ]; then
+          echo "::error::The checkout isn't the PR's merge commit ($GITHUB_SHA), so the changed lines wouldn't match the coverage. Use actions/checkout's default ref."
+          exit 1
+        fi
         node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/coverage.mjs" compare \
           "$RUNNER_TEMP/coverage.json" "$RUNNER_TEMP/coverage-baseline/coverage.json"

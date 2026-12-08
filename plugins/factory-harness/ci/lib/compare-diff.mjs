@@ -38,13 +38,14 @@ export function addedLines(patch) {
 
 /**
  * Each changed file's added lines, by path, and the paths whose patch GitHub left out (a large or
- * binary file). A removed file adds nothing.
+ * binary file). A removed file adds nothing, nor does a rename or mode change with no added lines,
+ * for which GitHub gives no patch.
  */
 export function changedLines(files) {
   const lines = new Map();
   const missing = new Set();
   for (const file of files) {
-    if (file.status === 'removed') continue;
+    if (file.status === 'removed' || (file.patch === undefined && file.additions === 0)) continue;
     if (typeof file.patch === 'string') lines.set(file.filename, addedLines(file.patch));
     else missing.add(file.filename);
   }

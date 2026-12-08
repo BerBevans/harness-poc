@@ -12,11 +12,12 @@ test('added lines are numbered on the new side, across hunks, ignoring removed l
   assert.deepEqual([...addedLines('@@ -0,0 +1,2 @@\n+a\n+b')], [1, 2]);
 });
 
-test('a removed file adds nothing, and a file without a patch is reported as missing', () => {
+test('a removed or purely renamed file adds nothing, and a changed file without a patch is reported as missing', () => {
   const { lines, missing } = changedLines([
     { filename: 'src/A.cs', status: 'modified', patch: '@@ -1 +1 @@\n-a\n+b' },
     { filename: 'src/Gone.cs', status: 'removed' },
-    { filename: 'src/Huge.cs', status: 'modified' },
+    { filename: 'src/Huge.cs', status: 'modified', additions: 900 },
+    { filename: 'src/Moved.cs', previous_filename: 'src/Old.cs', status: 'renamed', additions: 0 },
   ]);
   assert.deepEqual([...lines.keys()], ['src/A.cs']);
   assert.deepEqual([...missing], ['src/Huge.cs']);

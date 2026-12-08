@@ -198,6 +198,10 @@ test('a measured file whose diff GitHub left out is an error, not a pass', () =>
   assert.equal(check({ now: tenCovered(), changed: changes({}, ['logo.png']) }).passed, true);
 });
 
+test('a baseline in a newer format is refused rather than read as an older one', () => {
+  assert.throws(() => check({ now: tenCovered(), before: { ...figures(null), format: FORMAT + 1 }, changed: changes() }), /newer format \(3\)/);
+});
+
 test('a current-format baseline without per-line data is an error, not a skipped check', () => {
   assert.throws(() => check({ now: tenCovered(), before: figures(fig([10, 10])), changed: changes() }), /has no per-line data\. Rerun the build workflow/);
 });
@@ -215,6 +219,9 @@ test('the changes come from the merge commit\'s first parent, and losses from th
   assert.deepEqual([...read.lines.get('src/A.cs')], [2]);
   assert.deepEqual([...touched].sort(), ['src/A.cs', 'src/N.cs', 'src/O.cs']);
   assert.deepEqual(urls, ['https://api.test/repos/o/r/commits/m', 'https://api.test/repos/o/r/compare/p1...m', `https://api.test/repos/o/r/compare/${'b'.repeat(40)}...m`]);
+
+  const behind = async url => ({ ok: true, status: 200, json: async () => (url.includes('/commits/') ? { parents: [{ sha: 'p1' }] } : { status: url.includes('p1...') ? 'ahead' : 'diverged', files: [] }) });
+  await assert.rejects(readChanges({ ...api, fetchImpl: behind, baseline: figures(null) }), /diverged.*start a fresh run.*Re-running reuses the same commit/);
 
   urls.length = 0;
   assert.equal((await readChanges({ ...api, baseline: { core: null, adapters: null, commit: 'b' } })).touched, null);

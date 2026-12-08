@@ -233,6 +233,7 @@ export function compare({ current, baseline, changes, touched }) {
   const errors = [];
   const summary = [];
   const fixes = new Set();
+  if (baseline?.format > FORMAT) throw new Error(`The target branch's coverage is in a newer format (${baseline.format}) than this harness reads (${FORMAT}). Move this repo's harness pins forward.`);
   const lossChecked = baseline?.format === FORMAT && touched;
   for (const group of GROUPS) {
     const now = current[group.key];
@@ -302,8 +303,13 @@ export async function readChanges({ apiUrl, repository, token, head, baseline, f
   const { parents } = await getJson(`${apiUrl}/repos/${repository}/commits/${head}`, token, fetchImpl);
   if (!parents?.[0]?.sha) throw new Error(`${head} has no parent, so the PR's changed lines can't be read.`);
   const changes = changedLines(await fetchChangedFiles({ ...api, base: parents[0].sha }));
-  const touched = baseline?.format === FORMAT ? touchedPaths(await fetchChangedFiles({ ...api, base: baseline.commit })) : null;
-  return { changes, touched };
+  if (baseline?.format !== FORMAT) return { changes, touched: null };
+  try {
+    return { changes, touched: touchedPaths(await fetchChangedFiles({ ...api, base: baseline.commit })) };
+  } catch (error) {
+    throw new Error(`${error.message} If the target branch built a newer commit after this run started, its baseline is ahead of ` +
+      'this merge commit: start a fresh run with a push, or by removing and re-adding a label. Re-running reuses the same commit.');
+  }
 }
 
 await runIfMain(import.meta.url, async env => {
