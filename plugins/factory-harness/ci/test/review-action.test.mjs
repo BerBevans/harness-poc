@@ -24,6 +24,10 @@ test('the fixture probe runs the reviewer with the action\'s rules', () => {
   const job = probe.slice(probe.indexOf('  reviewer-fixtures:'));
   const rules = text => text.match(/^( *)AGENT_ALLOWED_TOOLS: \|\n((?:\1  .+\n)+)/m)[2].trim().split('\n').map(line => line.trim());
   assert.deepEqual(rules(job), rules(step('Run the reviewer')));
+  // Every variable the action gives the findings check, the probe gives it too, in the step or the job.
+  const names = [...step('Check and keep the findings').matchAll(/^ {8}([A-Z_]+):/gm)].map(match => match[1]);
+  assert.ok(names.includes('HEAD_SHA'), 'the action passes the head');
+  for (const name of names) assert.match(job, new RegExp(`(^ +${name}: |echo "${name}=)`, 'm'), name);
 });
 
 test('the checkout is the merge commit with history and no credentials, and no step gets a write token', () => {

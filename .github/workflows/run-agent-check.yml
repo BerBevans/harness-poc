@@ -725,7 +725,7 @@ jobs:
             > tests/Shop.UnitTests/PriceCalculatorTests.cs
           git commit -qam "Take the discount off the total"
           git switch -q main && git merge -q --no-ff -m "Merge factory/issue-1" factory/issue-1
-          { echo "BASE_SHA=$(git rev-parse HEAD^1)"; echo "START_SHA=$(git rev-parse HEAD)"; } >> "$GITHUB_ENV"
+          { echo "BASE_SHA=$(git rev-parse HEAD^1)"; echo "HEAD_SHA=$(git rev-parse HEAD^2)"; echo "START_SHA=$(git rev-parse HEAD)"; } >> "$GITHUB_ENV"
           node --input-type=module -e '
             import fs from "node:fs";
             const { buildInput } = await import(`${process.env.GITHUB_WORKSPACE}/plugins/factory-harness/ci/review-input.mjs`);
