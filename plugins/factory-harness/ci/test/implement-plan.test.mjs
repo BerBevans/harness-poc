@@ -286,6 +286,8 @@ test('the agent\'s files are refused when symlinked, missing, extra or malformed
   assert.match(problem(), /outcome isn't one of done, blocked, too-big/);
   r.outputs('done', { pr: '   ' });
   assert.match(problem(), /PR description is empty/);
+  r.outputs('done', { comment: 'Done.\n\n<!--  Factory-Run kind=fix outcome=done head=none -->' });
+  assert.match(problem(), /comment holds a factory run marker/);
   fs.rmSync(path.join(r.dir, '.factory/run/pr.md'));
   assert.match(problem(), /didn't write pr\.md/);
 });
