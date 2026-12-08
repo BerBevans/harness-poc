@@ -174,7 +174,8 @@ test('a long test name, as a theory\'s arguments make, is cut short', () => {
   assert.equal(line, `::error::${name.slice(0, NAME_LIMIT)}... didn't pass: its outcome was Failed.`);
 });
 
-test('numeric character references are decoded, but an escaped one stays as written', () => {
-  const [, failure] = parseTrx(failedTrx({ message: 'a&#xA;b&#10;c &amp;#xA; &#x110000; &#XD;', stackTrace: FRAMES }), '/repo');
-  assert.equal(failure.message, 'a\nb\nc &#xA; &#x110000; \r'.trim());
+test('character references are decoded once, so an escaped one stays as written', () => {
+  // parseTrx trims the message, so the &#XD; sits in the middle here.
+  const [, failure] = parseTrx(failedTrx({ message: 'a&#xA;b&#10;c&#XD;d &amp;#xA; &#38;lt; &#x110000; &lt;e&gt;', stackTrace: FRAMES }), '/repo');
+  assert.equal(failure.message, 'a\nb\nc\rd &#xA; &lt; &#x110000; <e>');
 });
