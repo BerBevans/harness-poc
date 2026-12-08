@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { buildArguments, CHECKS_SCRIPT, splitChecks, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
+import { buildArguments, CHECKS_SCRIPT, splitChecks, startCommit, testArguments, unchangedFromBase } from '../lib/stop-dependencies.mjs';
 import { FORMAT_BUDGET_SECONDS, formatFiles } from '../format-on-commit.mjs';
 import { FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT } from '../../ci/dotnet.mjs';
 import { decideStop } from '../verify-before-stop.mjs';
@@ -107,6 +107,12 @@ test('a container that can\'t run, or an image that can\'t be resolved, is a fai
   assert.match(docker('/repo', ['build'], 60).output, /couldn't run in its container \(Docker couldn't start: ENOENT\)\. A factory run never falls back/);
   const image = dotnetRunner(ENV, { ...fakeContainer(), image: () => { throw new Error('global.json pins 10.0.404'); } });
   assert.equal(image('/repo', ['build'], 60).ok, false);
+});
+
+test('the run starts from the start commit when the caller gives one, else from the base', () => {
+  assert.equal(startCommit({ FACTORY_BASE_SHA: 'base', FACTORY_START_SHA: 'merge' }), 'merge');
+  assert.equal(startCommit({ FACTORY_BASE_SHA: 'base' }), 'base');
+  assert.equal(startCommit({ FACTORY_BASE_SHA: 'base', FACTORY_START_SHA: '' }), 'base');
 });
 
 test('the worktree is unchanged from the base only at the base commit, with nothing but factory files changed', () => {

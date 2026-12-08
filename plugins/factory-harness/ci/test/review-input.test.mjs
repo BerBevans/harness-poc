@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { composeBody } from '../lib/spec-body.mjs';
-import { decideReview, issueSpec, run } from '../review-input.mjs';
+import { decideReview, issueSpec, refuseLinks, run } from '../review-input.mjs';
 
 const OWNER = 101;
 const repo = { full_name: 'owner/product' };
@@ -53,14 +53,14 @@ function setup({ issue = {}, head = 'merge-sha' } = {}) {
   const body = composeBody('# Spec\n\nScenario one.', 'Please build it.');
   const fetchImpl = async () => ({ ok: true, json: async () => ({ number: 4, title: 'Check tokens', user: { id: OWNER }, body, ...issue }) });
   const env = { OWNER_USER_IDS: String(OWNER), GITHUB_EVENT_NAME: 'pull_request', GITHUB_SHA: 'merge-sha', GITHUB_API_URL: 'https://api', GITHUB_REPOSITORY: 'owner/product' };
-  const revParse = rev => ({ HEAD: head, 'HEAD^1': 'base-sha' })[rev];
+  const revParse = rev => ({ HEAD: head, 'HEAD^1': 'base-sha', 'HEAD^2': 'head-sha' })[rev];
   return { dir, inputFile, call: () => run({ inputFile, env, fetchImpl, readEvent: () => prEvent(), revParse }) };
 }
 
 test('a review starts from an empty run folder with the spec, and names the issue, PR and first parent', async () => {
   const { dir, inputFile, call } = setup();
   const result = await call();
-  assert.deepEqual(result.outputs, { run: 'true', issue: '4', pr: '7', 'base-sha': 'base-sha' });
+  assert.deepEqual(result.outputs, { run: 'true', issue: '4', pr: '7', 'base-sha': 'base-sha', 'head-sha': 'head-sha' });
   assert.deepEqual(fs.readdirSync(path.dirname(inputFile)), ['input.md']);
   const input = fs.readFileSync(inputFile, 'utf8');
   assert.match(input, /^# Review of PR #7 for issue #4: Check tokens\n/);
@@ -70,8 +70,27 @@ test('a review starts from an empty run folder with the spec, and names the issu
   fs.rmSync(dir, { recursive: true });
 });
 
-test('a checkout that is not the merge commit fails, and an issue without a spec is skipped', async () => {
+test('a checkout that is not the merge commit fails, and so does a factory PR whose issue has no spec', async () => {
   await assert.rejects(setup({ head: 'other-sha' }).call(), /isn't the PR's merge commit, merge-sha/);
-  const { call } = setup({ issue: { body: 'No spec yet.' } });
-  assert.deepEqual((await call()).outputs, { run: 'false' });
+  const result = await setup({ issue: { body: 'No spec yet.' } }).call();
+  assert.deepEqual(result, { passed: false, lines: ['::error::Can\'t review: #4 has no spec.'], outputs: { run: 'false' } });
+});
+
+test('a run folder reached through a link the PR committed is refused', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-links-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'review-outside-'));
+  fs.symlinkSync(outside, path.join(dir, '.factory'));
+  const cwd = process.cwd();
+  process.chdir(dir);
+  try {
+    assert.throws(() => refuseLinks('.factory/run/input.md'), /\.factory is a symbolic link in the PR/);
+    fs.rmSync('.factory');
+    fs.mkdirSync('.factory');
+    fs.symlinkSync(outside, '.factory/run');
+    assert.throws(() => refuseLinks('.factory/run/input.md'), /run is a symbolic link in the PR/);
+    fs.rmSync('.factory/run');
+    assert.doesNotThrow(() => refuseLinks('.factory/run/input.md'), 'a missing folder is fine');
+  } finally {
+    process.chdir(cwd);
+  }
 });

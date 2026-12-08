@@ -34,21 +34,33 @@ test('findings that are missing, malformed, mixed with no findings or hold a sec
     [runFolder('1. [major, tests] Too loose.'), /finding 1 doesn't start with a severity/],
     [runFolder('1. [nit, readability] Fine.\n2. Missing brackets.'), /finding 2 doesn't start/],
     [runFolder('Looks good to me.'), /no numbered findings and isn't "No findings."/],
-    [runFolder(`${FINDINGS}\n${NO_FINDINGS}`), /has findings and says/],
+    [runFolder(`${FINDINGS}\n${NO_FINDINGS}`), /neither a finding nor indented/],
+    [runFolder(`Here is my review.\n\n${FINDINGS}`), /neither a finding nor indented/],
+    [runFolder(`${FINDINGS}\n\nOverall the change looks good.`), /neither a finding nor indented/],
     [runFolder('1. [blocking, security] Leaked token-value-12345.'), /held a secret value/],
   ];
   for (const [dir, problem] of cases) assert.match(readReview(dir, ['token-value-12345']).problem, problem);
 });
 
+test('findings are never read through a link', () => {
+  const outside = runFolder(FINDINGS);
+  const linkedFile = runFolder(undefined);
+  fs.symlinkSync(path.join(outside, 'review.md'), path.join(linkedFile, 'review.md'));
+  assert.match(readReview(linkedFile, []).problem, /isn't a plain file/);
+  const linkedFolder = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'review-post-')), 'run');
+  fs.symlinkSync(outside, linkedFolder);
+  assert.match(readReview(linkedFolder, []).problem, /run folder is a link/);
+});
+
 test('kept findings go to the summary and the artifact; a failed run keeps nothing and fails', async () => {
   const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-artifact-'));
   const summaryFile = path.join(artifactDir, 'summary.md');
-  const env = { PR_NUMBER: '7', ISSUE_NUMBER: '4', GITHUB_SHA: 'merge-sha', GITHUB_STEP_SUMMARY: summaryFile };
+  const env = { PR_NUMBER: '7', ISSUE_NUMBER: '4', GITHUB_SHA: 'merge-sha', HEAD_SHA: 'head-sha', BASE_SHA: 'base-sha', GITHUB_STEP_SUMMARY: summaryFile };
   const kept = await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'out'), env: { ...env, AGENT_OUTCOME: 'success' } });
   assert.deepEqual(kept, { passed: true, lines: ['The reviewer made 2 findings: 1 blocking, 0 should-fix, 1 nit.'] });
   assert.equal(fs.readFileSync(path.join(artifactDir, 'out/review.md'), 'utf8'), `${FINDINGS}\n`);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifactDir, 'out/review.json'), 'utf8')),
-    { pr: 7, issue: 4, mergeSha: 'merge-sha', counts: { blocking: 1, 'should-fix': 0, nit: 1 } });
+    { pr: 7, issue: 4, headSha: 'head-sha', baseSha: 'base-sha', mergeSha: 'merge-sha', counts: { blocking: 1, 'should-fix': 0, nit: 1 } });
   assert.match(fs.readFileSync(summaryFile, 'utf8'), /^## Reviewer's findings on PR #7 \(issue #4\) at merge-sha\n\n1\. \[blocking/);
 
   const failed = await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'none'), env: { ...env, AGENT_OUTCOME: 'failure' } });

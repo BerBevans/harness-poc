@@ -5,7 +5,9 @@
 //
 // Usage: node review-post.mjs <run folder> <artifact folder>
 // Environment: AGENT_OUTCOME (the agent step's outcome), PR_NUMBER, ISSUE_NUMBER, GITHUB_SHA (the
-// merge commit reviewed), SECRET_VALUES (as for spec-post.mjs), GITHUB_STEP_SUMMARY.
+// merge commit reviewed), HEAD_SHA (the PR's head, which the owner's review comments attach to),
+// BASE_SHA (the merge commit's first parent), SECRET_VALUES (as for spec-post.mjs),
+// GITHUB_STEP_SUMMARY.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,18 +25,25 @@ const FINDING = new RegExp(`^\\d+\\. \\[(${SEVERITIES.join('|')}), (${AREAS.join
 
 /** Reads and checks the findings. Returns { problem } or { review, counts }. */
 export function readReview(dir, secretValues) {
+  // Read only plain files and folders, never through a link.
+  if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isSymbolicLink()) return { problem: 'its run folder is a link' };
   const present = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   // Problems never quote what the agent wrote: they're shown without the secret scan.
   if (present.some(name => !AGENT_FILES.includes(name))) return { problem: 'it wrote files it shouldn\'t have' };
   if (!present.includes('review.md')) return { problem: 'it didn\'t write review.md' };
+  if (!fs.lstatSync(path.join(dir, 'review.md')).isFile()) return { problem: 'review.md isn\'t a plain file' };
 
   const review = fs.readFileSync(path.join(dir, 'review.md'), 'utf8').trim();
   if (!review || review.length > MAX_REVIEW) return { problem: `review.md is empty or over ${MAX_REVIEW} characters` };
-  const numbered = review.split('\n').filter(line => NUMBERED.test(line));
+  const lines = review.split('\n');
+  const numbered = lines.filter(line => NUMBERED.test(line));
+  if (numbered.length === 0 && review !== NO_FINDINGS) return { problem: `review.md has no numbered findings and isn't "${NO_FINDINGS}"` };
   const malformed = numbered.findIndex(line => !FINDING.test(line));
   if (malformed >= 0) return { problem: `finding ${malformed + 1} doesn't start with a severity and an area in brackets` };
-  if (numbered.length === 0 && review !== NO_FINDINGS) return { problem: `review.md has no numbered findings and isn't "${NO_FINDINGS}"` };
-  if (numbered.length > 0 && review.includes(NO_FINDINGS)) return { problem: `review.md has findings and says "${NO_FINDINGS}"` };
+  // Nothing but findings: it opens with one, and every other line is blank or indented under one.
+  if (numbered.length > 0 && (!NUMBERED.test(lines[0]) || lines.some(line => !NUMBERED.test(line) && /^\S/.test(line)))) {
+    return { problem: 'review.md holds text that is neither a finding nor indented under one' };
+  }
 
   const secrets = findSecrets(review, secretValues);
   if (secrets.length > 0) return { problem: `its findings looked like they held ${[...new Set(secrets)].join(' and ')}, so they weren't kept` };
@@ -59,7 +68,9 @@ export async function run({ dir, artifactDir, env }) {
   }
   fs.mkdirSync(artifactDir, { recursive: true });
   fs.writeFileSync(path.join(artifactDir, 'review.md'), `${result.review}\n`);
-  const record = { pr: Number(env.PR_NUMBER), issue: Number(env.ISSUE_NUMBER), mergeSha: env.GITHUB_SHA, counts: result.counts };
+  const record = {
+    pr: Number(env.PR_NUMBER), issue: Number(env.ISSUE_NUMBER), headSha: env.HEAD_SHA, baseSha: env.BASE_SHA, mergeSha: env.GITHUB_SHA, counts: result.counts,
+  };
   fs.writeFileSync(path.join(artifactDir, 'review.json'), `${JSON.stringify(record, null, 2)}\n`);
   summary(result.review);
   const total = Object.values(result.counts).reduce((sum, count) => sum + count, 0);

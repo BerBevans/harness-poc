@@ -12,8 +12,10 @@
 // Usage: node review-input.mjs <input file>
 // Environment: OWNER_USER_IDS, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_API_URL,
 // GITHUB_REPOSITORY, GITHUB_SHA, GITHUB_TOKEN (issues read), GITHUB_OUTPUT.
-// Writes run=true, issue, pr and base-sha (the merge commit's first parent) to GITHUB_OUTPUT when
-// the review should start, else run=false.
+// Writes run=true, issue, pr, base-sha (the merge commit's first parent) and head-sha (the PR's head)
+// to GITHUB_OUTPUT when the review should start, else run=false. A factory PR whose issue can't be
+// reviewed fails: a factory branch exists only for an owner's issue with a spec, and a review
+// that silently doesn't happen is a gap in the record the reviewer's phases are judged on.
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -62,6 +64,15 @@ export function buildInput({ issue, pr, spec }) {
   ].join('\n');
 }
 
+/** Throws if any folder on the way to the input file is a symbolic link. */
+export function refuseLinks(inputFile) {
+  const parts = path.relative('.', path.dirname(inputFile)).split(path.sep);
+  for (let i = 1; i <= parts.length; i++) {
+    const folder = parts.slice(0, i).join(path.sep);
+    if (fs.lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error(`${folder} is a symbolic link in the PR.`);
+  }
+}
+
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 /** Decides, then builds the input file. Resolves to { passed, lines, outputs } for the action. */
@@ -75,9 +86,11 @@ export async function run({ inputFile, env, fetchImpl = fetch, readEvent = file 
   if (revParse('HEAD') !== env.GITHUB_SHA) throw new Error(`The checkout isn't the PR's merge commit, ${env.GITHUB_SHA}.`);
   const issue = await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${decision.issue}`, env.GITHUB_TOKEN, fetchImpl);
   const result = issueSpec({ issue, ownerUserIds });
-  if (result.problem) return { passed: true, lines: [`Not reviewing: ${result.problem}`], outputs: { run: 'false' } };
+  if (result.problem) return { passed: false, lines: [`::error::Can't review: ${result.problem}`], outputs: { run: 'false' } };
 
-  // A run folder in the PR's own tree is the PR's, not the reviewer's: start from an empty one.
+  // A run folder in the PR's own tree is the PR's, not the reviewer's: start from an empty one, and
+  // never through a link the PR committed, which would point the removal outside the checkout.
+  refuseLinks(inputFile);
   fs.rmSync(path.dirname(inputFile), { recursive: true, force: true });
   fs.mkdirSync(path.dirname(inputFile), { recursive: true });
   const pr = event.pull_request.number;
@@ -85,7 +98,7 @@ export async function run({ inputFile, env, fetchImpl = fetch, readEvent = file 
   return {
     passed: true,
     lines: [decision.reason],
-    outputs: { run: 'true', issue: String(issue.number), pr: String(pr), 'base-sha': revParse('HEAD^1') },
+    outputs: { run: 'true', issue: String(issue.number), pr: String(pr), 'base-sha': revParse('HEAD^1'), 'head-sha': revParse('HEAD^2') },
   };
 }
 
