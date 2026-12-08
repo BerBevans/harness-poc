@@ -31,7 +31,7 @@ A harness repo and a consumer repo exist from the first commit, all public on Gi
 
 Each consumer pins its harness version. The harness has its own tests, including a run against a sample consumer, and consumers upgrade deliberately rather than automatically.
 
-**Agent identities.** Each agent role (spec, test, implementer, reviewer, security) has its own GitHub App with only the permissions its job needs. That allows code-owner review of agent PRs, keeps agent work distinguishable from mine in the metrics, and uses short-lived tokens. My own interactive sessions run under my identity. Proposed: the reviewer reports through a status check that is optional in the advise phase and required in the veto phase, and its App merges in the merge phase.
+**Agent identities.** Each agent role (spec, test, implementer, reviewer, security) has its own GitHub App with only the permissions its job needs. That allows code-owner review of agent PRs, keeps agent work distinguishable from mine in the metrics, and uses short-lived tokens. My own interactive sessions run under my identity. The reviewer has no App in the advise phase: it writes nothing to GitHub, and the workflow's own read-only token covers what it reads. Its App is created when the veto phase starts, rather than giving the workflow token write access. Proposed: from then it reports through a required status check, and its App merges in the merge phase.
 
 **Hosting.** The to-do app runs on a small VPS costing a few pounds a month, behind Cloudflare Tunnel and Cloudflare Access. It opens no inbound ports. Access handles sign-in, so agents never write a sign-in flow or handle passwords or sessions. The app validates Access's signed token with the framework's standard handler, reads the email from it, and decides membership itself, so inviting people and assigning work stay in the repo. All Cloudflare services use a personal account.
 
@@ -69,11 +69,11 @@ Autonomy is earned in phases on measured evidence, not granted up front.
 
 **Reviewer agent.** It runs with fresh context and never sees the implementer's reasoning. Its authority grows in phases:
 
-1. **Advise:** findings only; I approve merges. (Agreed.)
+1. **Advise:** findings only, kept in the run's job summary and an artifact rather than on the PR, so they can't anchor my review. They're scored once my review is recorded. I approve merges. (Agreed.)
 2. **Veto:** a rejection sends the work back to the implementer automatically; an approval still needs me to merge, and I spot-check a sample of approved changes. (Agreed.)
 3. **Merge:** it can approve and merge, starting with docs, test-only changes and dependency bumps, then widening to features. (Agreed.)
 
-The gate between phases is measured against my review comments, not PRs, over a rolling window. Veto needs 30 comments with no significant misses; merge needs 60, which shows a miss rate of about 5% or less. Precision is tracked alongside.
+The gate between phases is measured against findings, not PRs, over a rolling window. A finding counts when I accept it, whoever raised it: me, my reviewing subagent or my own session. I rarely write review comments myself now, so counting only mine would take months to reach the gate. Each accepted finding is scored as caught, partly caught or missed by the reviewer agent, and each of its other findings as a real catch or a false positive. A significant miss is one about security, correctness, tests or backward compatibility, and a partial catch of a significant finding counts as a miss. Misses about the spec, design or readability don't block the veto phase but count towards the miss rate. Veto needs the last 30 accepted findings with no significant misses; merge needs the last 60, which shows a miss rate of about 5% or less. Precision, the share of the reviewer's findings that are real, is tracked alongside. The scores are kept in a markdown log in the journal repo.
 
 **Deleted and weakened tests.** The reviewer agent's instructions require it to check every deleted test and every removed or loosened assertion, and to flag any the PR doesn't justify. Coverage catches deletions that lose coverage in code the PR didn't touch. The reviewer catches the rest, such as a deleted test whose code another test still covers.
 
@@ -236,7 +236,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 ## Open questions
 
 - [x] Add the veto phase between advise and merge? Agreed.
-- [x] Value of N for the reviewer agent's gate? 30 comments for veto, 60 for merge, no significant misses.
+- [x] Value of N for the reviewer agent's gate? 30 accepted findings for veto, 60 for merge, no significant misses.
 - [x] A PR size limit? 200 target, 400 hard limit (300 until December 2026), override label.
 - [x] Counting rules for the size check? Whitespace excluded; only I can apply the override.
 - [x] Where holdout scenarios live? A private repo, written by a separate test agent.
