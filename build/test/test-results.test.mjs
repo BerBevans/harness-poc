@@ -35,7 +35,7 @@ function buildAndTest() {
   assert.equal(built.status, 0, built.stdout + built.stderr);
   dotnet('test', 'Consumer.slnx', '-nologo', '-c', 'Release', '--no-build', '--logger', 'trx', '--results-directory', resultsDir);
   const records = readRecords(reportDir);
-  return { records, result: evaluate({ records, results: readResults(resultsDir) }) };
+  return { records, result: evaluate({ records, results: readResults(resultsDir, repo) }) };
 }
 
 // A test project like the sample's, with the given C# files.
@@ -87,5 +87,22 @@ describe('test results check', { timeout: 600_000 }, () => {
     assert.match(text, /Consumer\.Checks is a test project, but its name doesn't follow the convention/);
     assert.match(text, /Consumer\.Empty\.UnitTests ran no tests/);
     assert.doesNotMatch(text, /Consumer\.UnitTests ran no tests/);
+  });
+
+  test('a failed assertion is annotated at its line, with its message', () => {
+    writeFile('tests/Consumer.UnitTests/WrongTests.cs', [
+      'namespace Consumer.UnitTests;', '',
+      'public class WrongTests', '{',
+      '    [Fact]',
+      '    public void AddsWrongly()', '    {',
+      '        Assert.Equal(6, Calculator.Add(2, 3));', '    }', '}', '',
+    ].join('\n'));
+
+    const { result } = buildAndTest();
+    assert.equal(result.passed, false);
+    const failure = result.lines.find(line => line.includes('WrongTests.AddsWrongly'));
+    assert.ok(failure, result.lines.join('\n'));
+    assert.match(failure, /^::error file=tests\/Consumer\.UnitTests\/WrongTests\.cs,line=8::/);
+    assert.match(failure, /didn't pass: its outcome was Failed\.%0A.*Expected: 6.*Actual: +5/);
   });
 });

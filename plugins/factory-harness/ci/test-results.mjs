@@ -32,29 +32,67 @@ function attributes(tag) {
 // The assembly name from a test's storage path: "/repo/bin/Release/net10.0/app.unittests.dll" -> "app.unittests".
 const assemblyOf = storage => path.basename(storage.replace(/\\/g, '/')).replace(/\.(dll|exe)$/i, '').toLowerCase();
 
-/** Every result in a TRX file, as { name, outcome, assembly }. The summary counters are ignored. */
-export function parseTrx(xml) {
+// A failure's message is written by the code under test, so it's cut short before it reaches an annotation.
+export const MESSAGE_LIMIT = 500;
+
+const elementText = (xml, name) => {
+  const match = xml.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`));
+  return match ? decode(match[1]) : '';
+};
+
+// The first stack frame in a file under the repo: "at X.Y() in /repo/tests/A/BTests.cs:line 12".
+function failureLocation(stackTrace, repoRoot) {
+  const root = `${path.resolve(repoRoot).replace(/\\/g, '/')}/`;
+  for (const [, file, line] of stackTrace.matchAll(/ in (.+?):line (\d+)\s*$/gm)) {
+    const absolute = file.replace(/\\/g, '/');
+    if (absolute.startsWith(root)) return { file: absolute.slice(root.length), line: Number(line) };
+  }
+  return null;
+}
+
+/**
+ * Every result in a TRX file, as { name, outcome, assembly, message, location }. A failure's
+ * message is its first MESSAGE_LIMIT characters; location is { file, line } from the first stack
+ * frame under repoRoot, or null. The summary counters are ignored.
+ */
+export function parseTrx(xml, repoRoot = process.cwd()) {
   const assemblyById = new Map();
   for (const [tag] of xml.matchAll(/<UnitTest\s[^>]*>/g)) {
     const { id, storage = '' } = attributes(tag);
     assemblyById.set(id, assemblyOf(storage));
   }
-  return [...xml.matchAll(/<UnitTestResult\s[^>]*>/g)].map(([tag]) => {
+  return [...xml.matchAll(/(<UnitTestResult\s[^>]*?)(?:\/>|>([\s\S]*?)<\/UnitTestResult>)/g)].map(([, tag, body = '']) => {
     const { testId, testName = '', outcome = '' } = attributes(tag);
-    return { name: testName, outcome, assembly: assemblyById.get(testId) ?? '' };
+    const message = elementText(body, 'Message').trim();
+    return {
+      name: testName,
+      outcome,
+      assembly: assemblyById.get(testId) ?? '',
+      message: message.length > MESSAGE_LIMIT ? `${message.slice(0, MESSAGE_LIMIT)}...` : message,
+      location: failureLocation(elementText(body, 'StackTrace'), repoRoot),
+    };
   });
 }
 
-/** Every .trx file under the results folder, parsed. */
-export function readResults(resultsDir) {
+/** Every .trx file under the results folder, parsed, with failure locations relative to repoRoot. */
+export function readResults(resultsDir, repoRoot = process.cwd()) {
   if (!fs.existsSync(resultsDir)) return [];
   return fs.readdirSync(resultsDir, { recursive: true })
     .filter(name => name.endsWith('.trx'))
-    .flatMap(name => parseTrx(fs.readFileSync(path.join(resultsDir, name), 'utf8')));
+    .flatMap(name => parseTrx(fs.readFileSync(path.join(resultsDir, name), 'utf8'), repoRoot));
 }
 
 const projectName = record => path.basename(record.path).replace(/\.\w+proj$/i, '');
 const relative = record => path.relative(process.cwd(), record.path);
+
+// One annotation per test that didn't pass, at the failing line when the stack trace names one.
+function describeFailure(result) {
+  const outcome = `${result.name} didn't pass: its outcome was ${result.outcome || 'missing'}.`;
+  const text = result.message ? `${outcome}\n${result.message}` : outcome;
+  return result.location
+    ? annotation(result.location.file, text, result.location.line)
+    : `::error::${text.replace(/%/g, '%25').replace(/\r?\n/g, '%0A')}`;
+}
 
 /** Decides the check. Returns { passed, lines }. */
 export function evaluate({ records, results }) {
@@ -71,7 +109,7 @@ export function evaluate({ records, results }) {
       ? `${projectName(record)} is a test project, but its name doesn't follow the convention.`
       : `${projectName(record)} is named like a test project, but isn't one, so its tests never run.`)),
     ...ranNothing.map(record => annotation(relative(record), `${projectName(record)} ran no tests.`)),
-    ...notPassed.map(result => `::error::${result.name} didn't pass: its outcome was ${result.outcome || 'missing'}.`),
+    ...notPassed.map(describeFailure),
   ];
   if (lines.length === 0) {
     return { passed: true, lines: [`All ${results.length} tests in ${testProjects.length} test projects ran and passed.`] };
