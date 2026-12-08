@@ -130,16 +130,19 @@ test('the size approval counts only when an owner was the last to apply size-app
     [[labelEvent('labeled', OWNER, '2026-12-08T10:00:00Z'), labelEvent('unlabeled', OWNER, '2026-12-08T11:00:00Z'),
       labelEvent('labeled', STRANGER, '2026-12-08T12:00:00Z')], 'false'],
   ];
-  for (const [events, approved] of cases) {
+  const runWith = (current, events) => {
     const inputFile = setUp(t);
-    const result = await run({
-      role: 'spec', inputFile, env: env('issues'), readEvent: () => labeled('needs-spec'), fetchImpl: fakeFetch({ current: approvedIssue, events }),
-    });
-    assert.equal(result.outputs['size-approved'], approved);
-    const input = fs.readFileSync(inputFile, 'utf8');
-    if (approved === 'true') assert.match(input, /## Size approval\n\nThe owner applied `size-approved`: this issue may be one PR of up to 400 changed lines\./);
-    else assert.doesNotMatch(input, /Size approval/);
+    return run({ role: 'spec', inputFile, env: env('issues'), readEvent: () => labeled('needs-spec'), fetchImpl: fakeFetch({ current, events }) })
+      .then(result => ({ approved: result.outputs['size-approved'], input: fs.readFileSync(inputFile, 'utf8') }));
+  };
+  for (const [events, approved] of cases) {
+    const result = await runWith(approvedIssue, events);
+    assert.equal(result.approved, approved);
+    if (approved === 'true') assert.match(result.input, /## Size approval\n\nThe owner applied `size-approved`: this issue may be one PR of up to 400 changed lines\./);
+    else assert.doesNotMatch(result.input, /Size approval/);
   }
+  const removed = await runWith(issue(), cases[0][0]);
+  assert.equal(removed.approved, 'false', 'an owner approval counts only while the label is on the issue');
 });
 
 test('run skips without writing when the issue as it is now fails the checks', async t => {

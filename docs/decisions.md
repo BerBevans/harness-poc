@@ -212,7 +212,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 
 - `done`: the PR is ready for review, and the comment summarises the change and the non-blocking assumptions.
 - `blocked`: a draft PR, and the comment asks the questions with recommendations.
-- `too-big`, at 380 changed lines: a draft PR, and the comment gives the count, what's done, what's left and a proposed split.
+- `too-big`, at 380 changed lines (above 400 with `size-approved`): a draft PR, and the comment gives the count, what's done, what's left and a proposed split.
 - No valid outcome, or the turn cap reached: a draft PR if there are commits, and a fixed failure comment written by the workflow.
 
 `ready` is removed every time. On every ending but `done` the agent has committed `.factory/progress.md` for the resumed run. The workflow runs the tests once after the agent exits and turns a `done` with failing tests into a draft. When the PR already exists, its draft state follows the latest run both ways: a `done` with passing tests marks an earlier draft ready, and any other ending turns a ready PR back into a draft, so a draft always means the work isn't ready.

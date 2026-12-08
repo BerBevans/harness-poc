@@ -116,6 +116,15 @@ test('a good round replaces the body, then comments', async t => {
   assert.equal(api.calls[2].body, 'First round.');
 });
 
+test('the run passes the owner\'s size approval on to the size check', async t => {
+  const files = { 'outcome.json': JSON.stringify({ outcome: 'complete', estimatedLines: 390 }) };
+  const approved = fakeApi();
+  assert.equal((await run({ dir: runFolder(t, files), env: env({ SIZE_APPROVED: 'true' }), fetchImpl: approved.fetchImpl })).passed, true);
+  const refused = fakeApi();
+  assert.equal((await run({ dir: runFolder(t, files), env: env(), fetchImpl: refused.fetchImpl })).passed, false);
+  assert.match(refused.calls[0].body, /over the 250-line aim/);
+});
+
 test('a failed agent run or a bad file leaves the body alone and posts only a failure comment', async t => {
   for (const [overrides, files, problem] of [
     [{ AGENT_OUTCOME: 'failure' }, {}, 'the agent run failed or reached its turn cap'],
