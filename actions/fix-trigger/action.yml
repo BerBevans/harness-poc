@@ -34,6 +34,12 @@ outputs:
   head:
     description: The PR head the failed Build ran on.
     value: ${{ steps.decide.outputs.head }}
+  notify:
+    description: true when the loop stopped on a done push and the owner should be told; run the fix-notice action then.
+    value: ${{ steps.decide.outputs.notify }}
+  notice:
+    description: What the notice says, cap or other-job.
+    value: ${{ steps.decide.outputs.notice }}
 
 runs:
   using: composite

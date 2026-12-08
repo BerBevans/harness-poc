@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, failedJobsProblem, parseFixJobs, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
-import { withMarker } from '../lib/run-marker.mjs';
+import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, failedJobsProblem, noticeFor, noticePosted, parseFixJobs, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
+import { noticeMarker, withMarker } from '../lib/run-marker.mjs';
 
 const OWNER = { id: 1, login: 'owner', type: 'User' };
 const APP = 'acme-factory-implementer';
@@ -192,8 +192,17 @@ test('the script reads the API and writes its outputs', async () => {
   await assert.rejects(run({ env: { ...env, FIX_JOBS: ' , ' }, fetchImpl }), /FIX_JOBS is empty/);
   answers[`${base}/actions/runs/5/attempts/2/jobs?per_page=100`].jobs[2].conclusion = 'failure';
   const image = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
-  assert.deepEqual(image.outputs, { run: 'false' });
-  assert.match(image.lines[0], /"Image" failed, which a fix run doesn't take/);
+  assert.deepEqual(image.outputs, { run: 'false', notify: 'true', notice: 'other-job', issue: '4', head: HEAD });
+  assert.match(image.lines[0], /"Image" failed, which a fix run doesn't take: that's for the owner\. Posting a notice/);
+  answers[`${base}/issues/4/comments?per_page=100&page=1`].push({ user: APP_USER, body: `Over to you.\n\n${noticeMarker(HEAD)}` });
+  const again = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
+  assert.deepEqual(again.outputs, { run: 'false' });
+  assert.match(again.lines[0], /already has a notice/);
+  const comments = answers[`${base}/issues/4/comments?per_page=100&page=1`];
+  comments.splice(0, comments.length, { user: APP_USER, body: withMarker('Blocked.', { kind: 'implement', outcome: 'blocked', head: HEAD }) });
+  const blocked = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
+  assert.deepEqual(blocked.outputs, { run: 'false' }, 'a failure in another job after a blocked run is the owner\'s already');
+  assert.match(blocked.lines[0], /"Image" failed/);
   await assert.rejects(run({ env: { ...env, IMPLEMENTER_APP_SLUG: `${APP}[bot]` }, fetchImpl }), /IMPLEMENTER_APP_SLUG must be/);
   await assert.rejects(run({ env: { ...env, GITHUB_RUN_ATTEMPT: '' }, fetchImpl }), /GITHUB_RUN_ATTEMPT must be set/);
 });
@@ -264,4 +273,29 @@ test('only failures in the jobs a fix run takes start one; any other failed job 
   assert.match(failedJobsProblem(jobs([['Build', 'failure'], ['Image', 'failure']]), fixJobs), /"Image" failed/);
   assert.match(failedJobsProblem(jobs([['Build', 'success'], ['Image', 'cancelled']]), fixJobs), /no job failed/);
   assert.match(failedJobsProblem(jobs([['build', 'failure']]), fixJobs), /"build" failed/, 'names match exactly');
+});
+
+test('the cap and a failure in another job tell the owner, once per head', () => {
+  const capped = facts({ runs: [fixRun(11, OLD), fixRun(12, 'e'.repeat(40))], jobsByRun: jobs([[11, [job(1)]], [12, [job(1)]]]) });
+  const decision = decideFix(capped);
+  assert.equal(decision.run, false);
+  assert.equal(decision.notice, 'cap');
+  assert.equal(decideFix(facts({ issue: { state: 'closed', user: OWNER, labels: [] } })).notice, undefined, 'other stops are the owner\'s already');
+
+  const notice = { user: APP_USER, body: `Over to you.\n\n${noticeMarker(HEAD)}` };
+  assert.equal(noticePosted([notice], APP, HEAD), true);
+  assert.equal(noticePosted([notice], APP, OLD), false, 'another head gets its own');
+  assert.equal(noticePosted([{ ...notice, user: OWNER }], APP, HEAD), false, 'only the App\'s notice counts');
+  assert.equal(noticePosted([{ ...notice, body: `${noticeMarker(HEAD)}\nquoted` }], APP, HEAD), false, 'only a last line counts');
+  assert.deepEqual(decideFix(facts({ comments: [...facts().comments, notice] })).run, true, 'a notice doesn\'t hide the run marker before it');
+});
+
+test('a notice only where it would have been the loop\'s turn', () => {
+  const ran = { run: true }, capped = { run: false, notice: 'cap' }, other = { run: false };
+  assert.equal(noticeFor({ otherJobs: false, decision: ran }), null);
+  assert.equal(noticeFor({ otherJobs: false, decision: capped }), 'cap');
+  assert.equal(noticeFor({ otherJobs: false, decision: other }), null);
+  assert.equal(noticeFor({ otherJobs: true, decision: ran }), 'other-job');
+  assert.equal(noticeFor({ otherJobs: true, decision: capped }), 'other-job', 'the failure the loop can\'t take is the one to name');
+  assert.equal(noticeFor({ otherJobs: true, decision: other }), null);
 });
