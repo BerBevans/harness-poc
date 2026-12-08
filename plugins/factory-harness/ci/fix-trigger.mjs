@@ -250,7 +250,8 @@ export async function run({ env, fetchImpl = fetch, readEvent = file => JSON.par
  * The fix job's own check, just before it acts, from the API as it is now: a first attempt (a
  * "Re-run failed jobs" attempt would reuse the decision), and an issue still open, the owner's and
  * without `ready` (the owner may have applied it while the job waited), whose one open PR's head is
- * still FIX_HEAD. Resolves to { passed, lines, outputs } with run, issue and size-approved.
+ * still FIX_HEAD, with no owner `ready` since the failed Build attempt finished (that run may have
+ * gone first and pushed nothing). Resolves to { passed, lines, outputs } with run, issue and size-approved.
  */
 export async function recheck({ env, fetchImpl = fetch }) {
   const stop = reason => ({ passed: true, lines: [`Not starting: ${reason}`], outputs: { run: 'false' } });
@@ -276,7 +277,7 @@ export async function recheck({ env, fetchImpl = fetch }) {
   // first while this job waited, and ended blocked with nothing pushed and the label removed.
   const readyAt = lastReadyAt(events, ownerUserIds);
   if (!build.updated_at) throw new Error(`Build run ${env.BUILD_RUN_ID} attempt ${env.BUILD_RUN_ATTEMPT} has no finish time.`);
-  if (readyAt && readyAt > build.updated_at) return stop(`the owner applied ${READY_LABEL} to #${number} after Build failed, so that run had its turn.`);
+  if (readyAt && readyAt >= build.updated_at) return stop(`the owner applied ${READY_LABEL} to #${number} after Build failed, so that run had its turn.`);
   const approved = await sizeApproved({ issue, ownerUserIds, api });
   return {
     passed: true,

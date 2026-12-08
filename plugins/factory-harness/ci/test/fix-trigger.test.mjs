@@ -248,6 +248,7 @@ test('the fix job rechecks the issue and PR just before it acts', async () => {
   const late = await recheck({ env, fetchImpl: answer(open, pr, [readyEvent('2026-12-08T11:05:00Z')]) });
   assert.deepEqual(late.outputs, { run: 'false' });
   assert.match(late.lines[0], /applied ready to #4 after Build failed/);
+  assert.equal((await recheck({ env, fetchImpl: answer(open, pr, [readyEvent(BUILD_DONE)]) })).outputs.run, 'false', 'the same second counts as after');
   assert.equal((await recheck({ env, fetchImpl: answer(open, pr, [readyEvent(READY_AT)]) })).outputs.run, 'true', 'a ready from before the failure is the one the decision counted from');
   await assert.rejects(recheck({ env: { ...env, BUILD_RUN_ATTEMPT: '0' }, fetchImpl: answer(open, pr) }), /must name the failed Build attempt/);
   await assert.rejects(recheck({ env: { ...env, FIX_HEAD: 'main' }, fetchImpl: answer(open, pr) }), /FIX_HEAD must be a commit SHA/);
