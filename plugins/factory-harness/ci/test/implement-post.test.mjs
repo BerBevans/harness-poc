@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { POSTING_FAILED, fixedPrBody, pushBranch, readPlan, run } from '../implement-post.mjs';
 import { readRunMarker } from '../lib/run-marker.mjs';
+import { stoppedPlan } from '../branch-prep.mjs';
 
 const SHA = 'a'.repeat(40);
 const API = 'https://api.example.test';
@@ -51,7 +52,7 @@ function fakeGitHub({ openPulls = [], status = {} } = {}) {
 const env = {
   FACTORY_ISSUE: '35', FACTORY_REPO: '/work/product', GITHUB_API_URL: API, GITHUB_GRAPHQL_URL: `${API}/graphql`,
   GITHUB_SERVER_URL: 'https://github.example.test', GITHUB_REPOSITORY: 'owner/product', GITHUB_TOKEN: 'app-token',
-  PLAN_OUTCOME: 'success',
+  PLAN_OUTCOME: 'success', FACTORY_RUN_KIND: 'implement',
 };
 
 const posting = async (t, thePlan, github, push = () => {}, envOverrides = {}) =>
@@ -207,6 +208,8 @@ test('every comment ends with a run marker saying the kind, outcome and pushed c
     [plan({ outcome: 'too-big', pr: { draft: true, body: null } }), { FACTORY_RUN_KIND: 'fix' }, { kind: 'fix', outcome: 'too-big', head: SHA }],
     [plan({ push: false, head: null, pr: null, outcome: null }), {}, { kind: 'implement', outcome: 'failed', head: null }],
     [plan({ push: false, head: SHA, pr: null, outcome: null }), {}, { kind: 'implement', outcome: 'failed', head: null }],
+    [plan({ pr: { draft: true, body: null }, outcome: null }), {}, { kind: 'implement', outcome: 'failed', head: SHA }],
+    [stoppedPlan(35, 'the branch has a conflict with main'), {}, { kind: 'implement', outcome: 'failed', head: null }],
     ['not json', { FACTORY_RUN_KIND: 'fix' }, { kind: 'fix', outcome: 'failed', head: null }],
   ];
   for (const [thePlan, extra, expected] of cases) {
@@ -217,8 +220,10 @@ test('every comment ends with a run marker saying the kind, outcome and pushed c
   }
 });
 
-test('an unknown run kind fails before anything is posted', async t => {
-  const github = fakeGitHub();
-  await assert.rejects(posting(t, plan(), github, () => assert.fail('must not push'), { FACTORY_RUN_KIND: 'repair' }), /FACTORY_RUN_KIND must be one of implement, fix/);
-  assert.deepEqual(github.requests, []);
+test('a missing or unknown run kind fails before anything is posted, with no default', async t => {
+  for (const kind of [undefined, '', 'repair']) {
+    const github = fakeGitHub();
+    await assert.rejects(posting(t, plan(), github, () => assert.fail('must not push'), { FACTORY_RUN_KIND: kind }), /FACTORY_RUN_KIND must be one of implement, fix/);
+    assert.deepEqual(github.requests, []);
+  }
 });

@@ -4,7 +4,8 @@
 //   <!-- factory-run kind=implement outcome=done head=<40 hex> -->
 //
 // kind is implement (started by `ready`) or fix (started by a failing check), outcome is the plan's
-// outcome or failed when the run didn't end validly, and head is the commit pushed, or none. Only the
+// outcome or failed when the run didn't end validly, and head is the commit pushed, or none when
+// nothing was pushed or the run didn't post normally (a push whose PR update then failed). Only the
 // comment's last line counts, and the plan step refuses an agent comment that holds a marker, so the
 // agent can't write one the post step didn't.
 

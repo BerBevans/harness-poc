@@ -9,13 +9,15 @@
 // resumed run (which merged main into the branch) must build on the branch as it is.
 //
 // A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and `ready` is
-// removed whatever happens.
+// removed whatever happens, unless FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before
+// touching anything.
 //
 // Usage: node implement-post.mjs <plan file>
 // Every comment it posts ends with a run marker (lib/run-marker.mjs) saying the run's kind, outcome and
 // pushed commit, for the fix loop's trigger to read.
 //
-// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, FACTORY_RUN_KIND (implement, the default, or fix),
+// Environment: FACTORY_REPO (absolute), FACTORY_ISSUE, FACTORY_RUN_KIND (implement or fix, required:
+// a default could let a fix run pass for an implementer run and slip past the fix loop's cap),
 // PLAN_OUTCOME (the plan step's outcome), GITHUB_API_URL, GITHUB_GRAPHQL_URL,
 // GITHUB_SERVER_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the implementer App's: contents, pull requests
 // and issues write).
@@ -184,7 +186,7 @@ async function post({ planFile, env, client, issue, push, kind }) {
 export async function run({ planFile, env, fetchImpl = fetch, push = pushBranch }) {
   if (!/^\d+$/.test(env.FACTORY_ISSUE ?? '')) throw new Error(`FACTORY_ISSUE must be an issue number, not "${env.FACTORY_ISSUE}".`);
   const issue = Number(env.FACTORY_ISSUE);
-  const kind = env.FACTORY_RUN_KIND || 'implement';
+  const kind = env.FACTORY_RUN_KIND;
   if (!RUN_KINDS.includes(kind)) throw new Error(`FACTORY_RUN_KIND must be one of ${RUN_KINDS.join(', ')}, not "${kind}".`);
   const client = githubClient({
     apiUrl: env.GITHUB_API_URL, graphqlUrl: env.GITHUB_GRAPHQL_URL, repository: env.GITHUB_REPOSITORY, token: env.GITHUB_TOKEN, fetchImpl,

@@ -210,6 +210,7 @@ runs:
         FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
         PLAN_OUTCOME: ${{ steps.prep.outputs.prepared == 'false' && steps.prep.outcome || steps.plan.outcome }}
         PLAN_FILE: ${{ steps.prep.outputs.prepared == 'false' && 'prep' || steps.plan.outputs.file || 'none' }}
+        FACTORY_RUN_KIND: implement
         GITHUB_TOKEN: ${{ steps.token.outputs.token }}
       run: |
         if [ "$PLAN_FILE" = prep ]; then PLAN_FILE="$RUNNER_TEMP/implement/prep-plan.json"; fi
