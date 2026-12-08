@@ -20,7 +20,7 @@ const STATEMENTS = {
     `The ${LIMIT - IMPLEMENTER_STOP} lines below the ${LIMIT} limit`,
     `Specs still aim at ${SPEC_AIM}`,
     `Aim for ${TARGET} changed lines; ${ACCEPTABLE} is acceptable and ${LIMIT} is a hard limit.`,
-    `\`too-big\`, at ${IMPLEMENTER_STOP} changed lines`,
+    `\`too-big\`, at ${IMPLEMENTER_STOP} changed lines (above ${LIMIT} with \`size-approved\`)`,
     `${TARGET} target, ${LIMIT} hard limit`,
   ],
   'docs/hooks.md': [

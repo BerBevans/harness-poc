@@ -8,7 +8,8 @@
 //
 // `.factory/run/input.md` tells the agent the issue, the spec's path, whether the run resumes, and the
 // "Depends on" line from the original request's "Order and dependencies" section, or says it wasn't
-// found. It is never committed (the product ignores `.factory/run/`).
+// found, and whether the owner approved the size (FACTORY_SIZE_APPROVED, from the trigger). It is never
+// committed (the product ignores `.factory/run/`).
 //
 // A merge conflict, an issue with no spec or more than one spec copy stops the run before the agent
 // starts: the script writes a plan for implement-post.mjs that pushes nothing and posts a fixed
@@ -17,6 +18,7 @@
 //
 // Usage: node branch-prep.mjs <plan file>
 // Environment: FACTORY_REPO (absolute; a full-history checkout with no credentials), FACTORY_ISSUE,
+// FACTORY_SIZE_APPROVED (true when the owner approved the issue's size),
 // GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (issues read), GITHUB_OUTPUT.
 // Writes prepared=true, base-sha=<the commit the agent starts from> and main-sha=<the main commit merged
 // in> to GITHUB_OUTPUT, or prepared=false. The agent's commits must sit on top of base-sha. main-sha is
@@ -31,7 +33,7 @@ import { failureComment } from './implement-plan.mjs';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 import { END, START, specFromBody } from './lib/spec-body.mjs';
 import { git } from './pr-lines.mjs';
-import { specCopyPath } from './pr-size.mjs';
+import { IMPLEMENTER_STOP, LIMIT, specCopyPath } from './pr-size.mjs';
 
 export const MAIN_BRANCH = 'main';
 export const INPUT_FILE = '.factory/run/input.md';
@@ -70,7 +72,7 @@ export function dependsOnLine(body) {
   return line === '' ? null : line.slice(0, MAX_DEPENDS_ON);
 }
 
-export function inputText({ issue, title, specPath, resumed, dependsOn }) {
+export function inputText({ issue, title, specPath, resumed, dependsOn, sizeApproved = false }) {
   return [
     '# Implementer run',
     '',
@@ -80,6 +82,9 @@ export function inputText({ issue, title, specPath, resumed, dependsOn }) {
       ? `resumes an earlier run: \`${branchName(issue)}\` already existed, and the workflow merged ${MAIN_BRANCH} into it`
       : `the first run: \`${branchName(issue)}\` starts from ${MAIN_BRANCH}`}`,
     `- Depends on: ${dependsOn ?? DEPENDS_ON_MISSING}`,
+    `- Size: ${sizeApproved
+      ? `the owner approved up to ${LIMIT} lines, so stop only above ${LIMIT}, not at ${IMPLEMENTER_STOP}`
+      : `no approval above the usual stop at ${IMPLEMENTER_STOP} lines`}`,
     '',
   ].join('\n');
 }
@@ -119,7 +124,7 @@ function specCopyFor(repo, issue, title) {
  * Checks out the branch, merges main into a resumed one, commits the spec copy if it changed, and
  * writes the input. Returns { baseSha, mainSha, resumed, specPath, lines }, or { problem } to stop the run.
  */
-export function prepare({ repo, issue: { number, title, body } }) {
+export function prepare({ repo, issue: { number, title, body }, sizeApproved = false }) {
   if (fs.existsSync(path.join(repo, '.git', 'shallow'))) {
     throw new Error('The checkout is shallow; check out with fetch-depth: 0, or the merge and the push can fail.');
   }
@@ -178,7 +183,7 @@ export function prepare({ repo, issue: { number, title, body } }) {
   checkPlainPath(repo, INPUT_FILE);
   fs.mkdirSync(path.join(repo, path.dirname(INPUT_FILE)), { recursive: true });
   const dependsOn = dependsOnLine(body);
-  fs.writeFileSync(path.join(repo, INPUT_FILE), inputText({ issue: number, title, specPath, resumed, dependsOn }), { flag: 'wx' });
+  fs.writeFileSync(path.join(repo, INPUT_FILE), inputText({ issue: number, title, specPath, resumed, dependsOn, sizeApproved }), { flag: 'wx' });
   if (dependsOn === null) lines.push(`::warning::The original request has no "Depends on" line; ${INPUT_FILE} says so.`);
 
   const baseSha = git(repo, ['rev-parse', '--verify', 'HEAD^{commit}']).trim();
@@ -198,7 +203,7 @@ await runIfMain(import.meta.url, async env => {
   const issue = await getJson(`${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${number}`, env.GITHUB_TOKEN);
   if (issue.number !== number) throw new Error(`The API returned issue ${issue.number}, not #${number}.`);
 
-  const result = prepare({ repo: env.FACTORY_REPO, issue });
+  const result = prepare({ repo: env.FACTORY_REPO, issue, sizeApproved: env.FACTORY_SIZE_APPROVED === 'true' });
   if (result.problem) {
     fs.mkdirSync(path.dirname(planFile), { recursive: true });
     fs.writeFileSync(planFile, `${JSON.stringify(stoppedPlan(number, result.problem), null, 2)}\n`, { flag: 'wx' });

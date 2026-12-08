@@ -7,20 +7,29 @@
 // the questions a blocked implementer asked. The issue must have been opened by the owner, since its
 // author can edit its body.
 //
+// The owner can approve an issue's size above the usual aims with the size-approved label. It counts
+// only if an owner was the last to apply it, read from the issue's events. The spec agent then may
+// call a spec complete up to the PR size limit, and the implementer's stop moves up to that limit.
+//
 // Usage: node factory-trigger.mjs <role> <input file>
 // Environment: OWNER_USER_IDS, FACTORY_APP_SLUGS (comma-separated, such as berbevans-factory-spec),
 // GITHUB_EVENT_NAME, GITHUB_EVENT_PATH, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (issues read),
 // GITHUB_OUTPUT.
-// Writes run=true and issue=<number> to GITHUB_OUTPUT when the run should start, else run=false.
+// Writes run=true, issue=<number> and size-approved=true|false to GITHUB_OUTPUT when the run should
+// start, else run=false.
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fetchIssueEvents, labelAppliedBy } from './lib/override-label.mjs';
 import { getJson, parseUserIds, runIfMain } from './lib/pull-request.mjs';
+import { LIMIT } from './pr-size.mjs';
 
 export const ROLES = {
   spec: { label: 'needs-spec', takesComments: true },
   implement: { label: 'ready', takesComments: false },
 };
+
+export const SIZE_APPROVAL_LABEL = 'size-approved';
 
 const PAGE_SIZE = 100;
 const MAX_PAGES = 30;
@@ -82,8 +91,15 @@ function author(comment, appSlugs) {
   return slug ? `The ${slug.split('-').at(-1)} App (${slug})` : 'The owner';
 }
 
-/** The agent's input, as Markdown: the issue and the trusted comments, oldest first. */
-export function buildInput({ issue, comments, ownerUserIds, appSlugs }) {
+/** Whether an owner was the last to apply the size approval label to the issue. */
+export async function sizeApproved({ issue, ownerUserIds, api }) {
+  if (!hasLabel(issue, SIZE_APPROVAL_LABEL)) return false;
+  const appliedBy = labelAppliedBy(await fetchIssueEvents(api), SIZE_APPROVAL_LABEL);
+  return appliedBy !== null && ownerUserIds.includes(appliedBy.id);
+}
+
+/** The agent's input, as Markdown: the issue, the trusted comments oldest first, and any size approval. */
+export function buildInput({ issue, comments, ownerUserIds, appSlugs, approved = false }) {
   const trusted = comments.filter(comment => isTrusted(comment, { ownerUserIds, appSlugs }));
   const left = comments.length - trusted.length;
   return [
@@ -97,6 +113,7 @@ export function buildInput({ issue, comments, ownerUserIds, appSlugs }) {
       `### ${author(comment, appSlugs)}, ${comment.created_at}`, '', comment.body.trim(), '',
     ])),
     ...(left > 0 ? [`(${left} comment${left === 1 ? '' : 's'} by other people left out.)`, ''] : []),
+    ...(approved ? ['## Size approval', '', `The owner applied \`${SIZE_APPROVAL_LABEL}\`: this issue may be one PR of up to ${LIMIT} changed lines.`, ''] : []),
   ].join('\n');
 }
 
@@ -125,9 +142,11 @@ export async function run({ role, inputFile, env, fetchImpl = fetch, readEvent =
   if (problem) return { passed: true, lines: [`Not starting: ${problem}`], outputs: { run: 'false' } };
 
   const comments = await fetchComments(api);
+  const approved = await sizeApproved({ issue, ownerUserIds, api });
   fs.mkdirSync(path.dirname(inputFile), { recursive: true });
-  fs.writeFileSync(inputFile, buildInput({ issue, comments, ownerUserIds, appSlugs }));
-  return { passed: true, lines: [decision.reason], outputs: { run: 'true', issue: String(number) } };
+  fs.writeFileSync(inputFile, buildInput({ issue, comments, ownerUserIds, appSlugs, approved }));
+  const lines = [decision.reason, ...(approved ? [`The owner approved a size of up to ${LIMIT} lines.`] : [])];
+  return { passed: true, lines, outputs: { run: 'true', issue: String(number), 'size-approved': String(approved) } };
 }
 
 await runIfMain(import.meta.url, async env => {

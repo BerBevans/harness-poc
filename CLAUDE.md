@@ -17,6 +17,7 @@ Working notes for sessions in the harness repo. The design is `docs/decisions.md
 
 - Every `needs-spec` label added, and every comment by the owner on an issue that has the label, starts a round. Add the label once.
 - Remove `needs-spec` before commenting on an issue you're closing or splitting.
+- Apply `size-approved` before `needs-spec` or `ready`: it starts nothing, and a run already started doesn't see it. It holds for every later round and run until removed, and a PR above 400 still needs `size-override`.
 - Check each round's claims against the code before replying.
 - Reply to every point you want changed. The agent changes only what a reply addresses.
 - A round takes about 90 seconds, too fast to cancel a queued duplicate.

@@ -64,6 +64,7 @@ runs:
       env:
         FACTORY_REPO: ${{ github.workspace }}
         FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        FACTORY_SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
         GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/branch-prep.mjs" "$RUNNER_TEMP/implement/prep-plan.json"
 

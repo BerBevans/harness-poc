@@ -29,7 +29,7 @@ export async function fetchIssueEvents({ apiUrl, repository, number, token, fetc
       return events.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
     }
   }
-  throw new Error(`PR #${number} has more than ${PAGE_SIZE * MAX_PAGES} events, so its labels can't be checked.`);
+  throw new Error(`#${number} has more than ${PAGE_SIZE * MAX_PAGES} events, so its labels can't be checked.`);
 }
 
 /** Every review on the PR. Throws if there are too many to read. */

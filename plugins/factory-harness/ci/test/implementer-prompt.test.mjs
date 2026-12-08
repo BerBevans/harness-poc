@@ -22,7 +22,8 @@ test('the size rules match the PR size check', () => {
   assert.ok(prompt.includes(`Above ${ACCEPTABLE} lines, carry on`));
   assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`));
   assert.ok(prompt.includes(`At ${IMPLEMENTER_STOP} lines or more, stop`));
-  assert.ok(prompt.includes(`the change reached ${IMPLEMENTER_STOP} lines`));
+  assert.ok(prompt.includes(`your stop is above ${LIMIT} instead of at ${IMPLEMENTER_STOP}`), 'the approved stop');
+  assert.ok(prompt.includes(`the change reached your stop (${IMPLEMENTER_STOP} lines, or above ${LIMIT} with the owner's approval)`));
   assert.ok(prompt.includes(`a line on why if it's above ${ACCEPTABLE}`));
 });
 
