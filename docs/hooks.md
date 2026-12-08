@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.17.1
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.17.2
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.17.1
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.17.2
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.17.1
+      - uses: <owner>/harness-poc/actions/pr-size@v0.17.2
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.17.1
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.17.2
 ```
 
 - **The guardrail path check** fails any PR that adds, changes, deletes or renames a guardrail file, unless the author is exempt. It uses the same `isGuardrailPath` as the hook rule. It also fails any PR, from anyone, that commits a Claude Code `settings.local.json` or a file under the root `.factory/` folder (the implementer's progress note and run outputs). Deleting either kind, or renaming a factory file out of the folder, passes, so a leak or a paused run can be cleaned up. A draft PR may hold the progress note; it just can't merge. A PR from an author who isn't exempt also fails if it adds a symlink or submodule, or leaves one at a path it changes, wherever it is: a link's target can stand in for a guardrail file or read one outside the checkout. The files API doesn't give modes, so the check reads the head commit's tree (it needs `contents: read`) and fails closed if the API truncates it, it lacks a path the PR changed, or the PR's head moved while the check read it. The same authors also fail on any change under `docs/specs/` (renames counted under both names) except, on a `factory/issue-<N>` branch in the repo itself, the spec copy. There the head commit must hold exactly one `docs/specs/<N>-<slug>.md`, a regular file matching issue N's current spec (line endings and trailing whitespace aside), so the implementer can neither weaken its copy nor drop it; the check reads the issue (`issues: read`) and the copy's blob. A `factory/issue-<N>` branch from a fork is not a factory branch. Known limit: the check runs on PR events only, so editing the issue's spec doesn't re-run it; the next implementer run updates the copy, and the owner merges.
@@ -144,7 +144,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.17.1
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.17.2
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -157,7 +157,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.17.1
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.17.2
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -194,7 +194,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.17.1 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.17.2 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -210,7 +210,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.17.1
+- uses: <owner>/harness-poc/actions/run-agent@v0.17.2
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -284,7 +284,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: <owner>/harness-poc/actions/spec-agent@v0.17.1
+      - uses: <owner>/harness-poc/actions/spec-agent@v0.17.2
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -327,7 +327,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.17.1
+      - uses: <owner>/harness-poc/actions/implement@v0.17.2
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
