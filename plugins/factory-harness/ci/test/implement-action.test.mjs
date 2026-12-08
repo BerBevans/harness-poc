@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FACTORY_IDENTITY } from '../branch-prep.mjs';
 import { IMPLEMENTER_ALLOWED_TOOLS } from '../factory-launcher.mjs';
+import { FIX_JOB_NAME } from '../fix-trigger.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const ACTION = fs.readFileSync(path.join(ROOT, 'actions/implement/action.yml'), 'utf8');
@@ -69,7 +70,7 @@ test('the checks between the agent and the plan stop the run, and posting runs w
   }
   // The token only when the agent never ran, or both checks passed; posting only with the token.
   assert.equal(step('Create the implementer App\'s token').match(/^      if: (.+)$/m)?.[1],
-    'always() && steps.trigger.outputs.run == \'true\' && (steps.state.outcome != \'success\' || ' +
+    'always() && steps.trigger.outputs.run == \'true\' && steps.fix-input.outcome != \'failure\' && (steps.state.outcome != \'success\' || ' +
     '(steps.verify-agent.outcome == \'success\' && steps.verify-tests.outcome == \'success\'))');
   assert.match(step('Check what the agent left'), /^      id: verify-agent$/m);
   assert.match(step('Check what the test run left'), /^      id: verify-tests$/m);
@@ -121,8 +122,25 @@ test('a fix run adds the failed attempt\'s failures to the input the preparation
 test('the fix trigger action passes the script exactly the settings it reads', () => {
   const fixAction = fs.readFileSync(path.join(ROOT, 'actions/fix-trigger/action.yml'), 'utf8');
   assert.match(fixAction, /run: node "\$GITHUB_ACTION_PATH\/\.\.\/\.\.\/plugins\/factory-harness\/ci\/fix-trigger\.mjs"$/m);
-  for (const [name, value] of [['OWNER_USER_IDS', 'inputs.owner-user-ids'], ['IMPLEMENTER_APP_SLUG', 'inputs.implementer-app-slug'], ['FACTORY_FIX_LOOP', 'inputs.loop'], ['GITHUB_TOKEN', 'github.token']]) {
+  for (const [name, value] of [['OWNER_USER_IDS', 'inputs.owner-user-ids'], ['IMPLEMENTER_APP_SLUG', 'inputs.implementer-app-slug'], ['FACTORY_FIX_LOOP', 'inputs.loop'], ['FIX_JOBS', 'inputs.fix-jobs'], ['GITHUB_TOKEN', 'github.token']]) {
     assert.match(fixAction, new RegExp(`^        ${name}: \\$\\{\\{ ${value.replace(/\./g, '\\.')} \\}\\}$`, 'm'), name);
   }
   for (const output of ['run', 'issue', 'pr', 'head']) assert.match(fixAction, new RegExp(`value: \\$\\{\\{ steps\\.decide\\.outputs\\.${output} \\}\\}`), output);
+});
+
+test('the documented fix workflow has the exact forms the trigger counts by', () => {
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+  const example = docs.slice(docs.indexOf('## The fix loop')).match(/```yaml\n([\s\S]*?)```/)[1];
+  const line = text => assert.ok(example.split('\n').includes(text), text);
+  line('run-name: Fix ${{ github.event.workflow_run.head_branch }} at ${{ github.event.workflow_run.head_sha }}');
+  line('    workflows: [Build]');
+  line('    types: [completed]');
+  line('  group: fix-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}');
+  line(`    name: ${FIX_JOB_NAME}`);
+  line('    if: needs.decide.outputs.run == \'true\'');
+  line('      group: implement-${{ needs.decide.outputs.issue }}');
+  line('          mode: fix');
+  line('          build-run-attempt: ${{ github.event.workflow_run.run_attempt }}');
+  for (const permission of ['actions', 'checks', 'issues', 'pull-requests']) line(`  ${permission}: read`);
+  assert.doesNotMatch(example, /^  group: implement-/m, 'the whole run never holds the implementer\'s group');
 });

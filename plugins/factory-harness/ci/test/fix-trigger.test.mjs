@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
+import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, failedJobsProblem, parseFixJobs, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
 import { withMarker } from '../lib/run-marker.mjs';
 
 const OWNER = { id: 1, login: 'owner', type: 'User' };
@@ -12,13 +12,14 @@ const REPO = 'acme/product';
 const READY_AT = '2026-12-08T10:00:00Z';
 
 const workflowRun = overrides => ({
-  conclusion: 'failure', event: 'pull_request', head_branch: 'factory/issue-4', head_sha: HEAD,
+  id: 5, run_attempt: 2, conclusion: 'failure', event: 'pull_request', head_branch: 'factory/issue-4', head_sha: HEAD,
   head_repository: { full_name: REPO }, ...overrides,
 });
 
 test('the event must be a failed Build on a factory branch PR in this repo', () => {
   const decide = (overrides, loopSetting) => decideEvent({ event: { workflow_run: workflowRun(overrides) }, repository: REPO, loopSetting });
-  assert.deepEqual(decide({}), { run: true, issue: 4, head: HEAD });
+  assert.deepEqual(decide({}), { run: true, issue: 4, head: HEAD, runId: 5, attempt: 2 });
+  assert.throws(() => decide({ run_attempt: 0 }), /no id or attempt number/);
   for (const [overrides, reason] of [
     [{ conclusion: 'success' }, /ended success, not failure/],
     [{ conclusion: 'cancelled' }, /ended cancelled/],
@@ -160,6 +161,7 @@ test('the script reads the API and writes its outputs', async () => {
   const base = `${API}/repos/${REPO}`;
   const requests = [];
   const answers = {
+    [`${base}/actions/runs/5/attempts/2/jobs?per_page=100`]: { total_count: 3, jobs: [{ name: 'Build', conclusion: 'failure' }, { name: 'Mutation testing', conclusion: 'success' }, { name: 'Image', conclusion: 'success' }] },
     [`${base}/issues/4`]: { number: 4, state: 'open', user: OWNER, labels: [] },
     [`${base}/pulls?state=open&head=acme%3Afactory%2Fissue-4`]: [{ number: 30, head: { sha: HEAD } }],
     [`${base}/issues/4/comments?per_page=100&page=1`]: facts().comments,
@@ -176,7 +178,7 @@ test('the script reads the API and writes its outputs', async () => {
   };
   const env = {
     GITHUB_EVENT_NAME: 'workflow_run', GITHUB_EVENT_PATH: 'event.json', GITHUB_API_URL: API, GITHUB_REPOSITORY: REPO,
-    GITHUB_RUN_ID: '99', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 't', OWNER_USER_IDS: '1', IMPLEMENTER_APP_SLUG: APP,
+    GITHUB_RUN_ID: '99', GITHUB_RUN_ATTEMPT: '1', GITHUB_TOKEN: 't', OWNER_USER_IDS: '1', IMPLEMENTER_APP_SLUG: APP, FIX_JOBS: 'Build, Mutation testing',
   };
   const result = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
   assert.deepEqual(result.outputs, { run: 'true', issue: '4', pr: '30', head: HEAD });
@@ -187,6 +189,11 @@ test('the script reads the API and writes its outputs', async () => {
   assert.deepEqual(skipped.outputs, { run: 'false' });
 
   await assert.rejects(run({ env: { ...env, GITHUB_EVENT_NAME: 'pull_request' }, fetchImpl }), /must run on workflow_run/);
+  await assert.rejects(run({ env: { ...env, FIX_JOBS: ' , ' }, fetchImpl }), /FIX_JOBS is empty/);
+  answers[`${base}/actions/runs/5/attempts/2/jobs?per_page=100`].jobs[2].conclusion = 'failure';
+  const image = await run({ env, fetchImpl, readEvent: () => ({ workflow_run: workflowRun() }) });
+  assert.deepEqual(image.outputs, { run: 'false' });
+  assert.match(image.lines[0], /"Image" failed, which a fix run doesn't take/);
   await assert.rejects(run({ env: { ...env, IMPLEMENTER_APP_SLUG: `${APP}[bot]` }, fetchImpl }), /IMPLEMENTER_APP_SLUG must be/);
   await assert.rejects(run({ env: { ...env, GITHUB_RUN_ATTEMPT: '' }, fetchImpl }), /GITHUB_RUN_ATTEMPT must be set/);
 });
@@ -237,4 +244,15 @@ test('the fix job rechecks the issue and PR just before it acts', async () => {
   }
   await assert.rejects(recheck({ env: { ...env, FIX_HEAD: 'main' }, fetchImpl: answer(open, pr) }), /FIX_HEAD must be a commit SHA/);
   await assert.rejects(recheck({ env: { ...env, FIX_ISSUE: '' }, fetchImpl: answer(open, pr) }), /FIX_ISSUE must be an issue number/);
+});
+
+test('only failures in the jobs a fix run takes start one; any other failed job is the owner\'s', () => {
+  const fixJobs = parseFixJobs('Build, Mutation testing');
+  assert.deepEqual(fixJobs, ['Build', 'Mutation testing']);
+  const jobs = conclusions => conclusions.map(([name, conclusion]) => ({ name, conclusion }));
+  assert.equal(failedJobsProblem(jobs([['Build', 'failure'], ['Image', 'success']]), fixJobs), null);
+  assert.equal(failedJobsProblem(jobs([['Mutation testing', 'timed_out']]), fixJobs), null);
+  assert.match(failedJobsProblem(jobs([['Build', 'failure'], ['Image', 'failure']]), fixJobs), /"Image" failed/);
+  assert.match(failedJobsProblem(jobs([['Build', 'success'], ['Image', 'cancelled']]), fixJobs), /no job failed/);
+  assert.match(failedJobsProblem(jobs([['build', 'failure']]), fixJobs), /"build" failed/, 'names match exactly');
 });

@@ -98,6 +98,7 @@ runs:
     # The preparation has just written input.md as a new plain file, before the agent ran, so this
     # appends to that file and nothing else. The text is untrusted, and fix-input.mjs fences it.
     - name: Add the failing checks to the input
+      id: fix-input
       if: inputs.mode == 'fix' && steps.prep.outputs.prepared == 'true'
       shell: bash
       env:
@@ -230,10 +231,11 @@ runs:
         node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/implement-plan.mjs" "$folder/plan.json"
 
     # Created only now, after the agent and the test run have finished, and never after the agent ran
-    # unless both checks passed. A run that fails them ends loudly in Actions, with `ready` left on.
+    # unless both checks passed. A run that fails them ends loudly in Actions, with `ready` left on. So
+    # does a fix run whose input couldn't be built: the agent never ran, and there's nothing to say.
     - name: Create the implementer App's token
       id: token
-      if: always() && steps.trigger.outputs.run == 'true' && (steps.state.outcome != 'success' || (steps.verify-agent.outcome == 'success' && steps.verify-tests.outcome == 'success'))
+      if: always() && steps.trigger.outputs.run == 'true' && steps.fix-input.outcome != 'failure' && (steps.state.outcome != 'success' || (steps.verify-agent.outcome == 'success' && steps.verify-tests.outcome == 'success'))
       uses: actions/create-github-app-token@v3
       with:
         client-id: ${{ inputs.app-client-id }}

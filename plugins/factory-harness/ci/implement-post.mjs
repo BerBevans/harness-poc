@@ -1,6 +1,6 @@
 // Carries out an implementer run's plan (written by implement-plan.mjs) with the implementer App's
-// token: pushes the checked commit, creates or updates the PR, comments on the issue and removes
-// `ready`. It posts nothing the plan doesn't hold, and makes no other issue call: the token could
+// token: pushes the checked commit, creates or updates the PR, comments on the issue and, on an
+// implement run, removes `ready`. It posts nothing the plan doesn't hold, and makes no other issue call: the token could
 // edit the spec in the issue body, so a test pins the requests this script makes.
 //
 // The push never reads the checkout's git config, which the agent's code could have written: a
@@ -8,8 +8,8 @@
 // the checkout's objects, to a URL built from the Actions environment, and never force-pushes, so a
 // resumed run (which merged main into the branch) must build on the branch as it is.
 //
-// A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and `ready` is
-// removed whatever happens, unless FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before
+// A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and an implement run's
+// `ready` is removed whatever happens (a fix run leaves the label alone), unless FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before
 // touching anything.
 //
 // Usage: node implement-post.mjs <plan file>
@@ -198,8 +198,10 @@ export async function run({ planFile, env, fetchImpl = fetch, push = pushBranch 
   } catch (error) {
     failure = error;
   }
+  // A fix run never had a `ready` of its own: its recheck saw none. One there now is the owner's, applied
+  // while the fix ran, and removing it would stop the run it queued.
   try {
-    await client.removeReady(issue);
+    if (kind === 'implement') await client.removeReady(issue);
   } catch (error) {
     // Keep the first error: it says what went wrong with the run.
     if (!failure) throw error;

@@ -12,6 +12,9 @@ inputs:
   implementer-app-slug:
     description: The implementer App's slug, such as berbevans-factory-implementer. Only its comments' run markers count.
     required: true
+  fix-jobs:
+    description: The Build jobs a fix run may take, comma-separated. A failure in any other job is left for the owner.
+    default: Build, Mutation testing
   loop:
     description: on, off or empty (on). Pass a repo variable, so the owner can switch the loop off without a PR.
     default: ''
@@ -40,5 +43,6 @@ runs:
         OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
         IMPLEMENTER_APP_SLUG: ${{ inputs.implementer-app-slug }}
         FACTORY_FIX_LOOP: ${{ inputs.loop }}
+        FIX_JOBS: ${{ inputs.fix-jobs }}
         GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/fix-trigger.mjs"
