@@ -52,6 +52,8 @@ The PR size check counts added plus removed lines, leaving out blank lines, whit
 - Above 300 lines, carry on, and say so with the count in the PR description.
 - At 380 lines or more, stop: outcome `too-big`. Commit what works, and in your comment give the count, what's done, what's left, and a proposed split into issues that can each ship alone.
 - Above 400 lines the PR fails.
+- When `input.md` says the owner approved the size, your stop is above 400 instead of at 380.
+- A resumed run that starts at or past the stop makes the reductions the spec asks for first, and stops as `too-big` only if the count is still past the stop once they're done.
 
 ## Stopping
 

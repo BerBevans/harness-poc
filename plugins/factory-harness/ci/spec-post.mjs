@@ -6,13 +6,14 @@
 // it from round to round; the agent never writes it, so a round can't rewrite what was asked.
 //
 // Usage: node spec-post.mjs <run folder>
-// Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SECRET_VALUES (one per line:
+// Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SIZE_APPROVED (true when the
+// owner approved the issue's size), SECRET_VALUES (one per line:
 // the Claude token, then the OTLP headers or an empty line), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
-import { SPEC_AIM } from './pr-size.mjs';
+import { LIMIT, SPEC_AIM } from './pr-size.mjs';
 import { composeBody as composeIssueBody, END, START } from './lib/spec-body.mjs';
 
 export const OUTCOMES = ['questions', 'complete', 'split'];
@@ -20,8 +21,10 @@ const AGENT_FILES = ['input.md', 'spec.md', 'comment.md', 'outcome.json'];
 const MAX_SPEC = 50000;
 const MAX_COMMENT = 4000;
 const MAX_ISSUE_BODY = 65536;
-// The PR size target. A spec estimated above it can't be complete: it must be split instead.
+// The PR size target. A spec estimated above it can't be complete: it must be split instead. When the
+// owner approved the issue's size, the PR size limit takes its place.
 export const MAX_COMPLETE_LINES = SPEC_AIM;
+export const MAX_APPROVED_LINES = LIMIT;
 
 // Shapes of common credentials, for secrets whose values this step doesn't know.
 const SECRET_SHAPES = [
@@ -70,7 +73,7 @@ export function knownSecrets(raw) {
 }
 
 /** Reads and checks the agent's files. Returns { problem } or { outcome, estimatedLines, spec, comment }. */
-export function readOutputs(dir, secretValues) {
+export function readOutputs(dir, secretValues, { sizeApproved = false } = {}) {
   const present = fs.existsSync(dir) ? fs.readdirSync(dir) : [];
   const extra = present.filter(name => !AGENT_FILES.includes(name));
   // Problems never quote what the agent wrote: they're posted without the secret scan.
@@ -87,8 +90,10 @@ export function readOutputs(dir, secretValues) {
   }
   if (!OUTCOMES.includes(parsed?.outcome)) return { problem: `the outcome isn't one of ${OUTCOMES.join(', ')}` };
   if (!Number.isInteger(parsed.estimatedLines) || parsed.estimatedLines < 0) return { problem: 'the size estimate isn\'t a whole number' };
-  if (parsed.outcome === 'complete' && parsed.estimatedLines > MAX_COMPLETE_LINES) {
-    return { problem: `it marked the spec complete at about ${parsed.estimatedLines} lines, over the ${MAX_COMPLETE_LINES}-line aim, so the outcome must be split` };
+  const maxComplete = sizeApproved ? MAX_APPROVED_LINES : MAX_COMPLETE_LINES;
+  if (parsed.outcome === 'complete' && parsed.estimatedLines > maxComplete) {
+    const over = sizeApproved ? `the ${maxComplete}-line limit the owner approved` : `the ${maxComplete}-line aim`;
+    return { problem: `it marked the spec complete at about ${parsed.estimatedLines} lines, over ${over}, so the outcome must be split` };
   }
 
   const spec = read('spec.md').trim();
@@ -133,7 +138,7 @@ export async function run({ dir, env, fetchImpl = fetch }) {
   const issueUrl = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${env.ISSUE_NUMBER}`;
   const secretValues = knownSecrets(env.SECRET_VALUES);
   const result = env.AGENT_OUTCOME === 'success'
-    ? readOutputs(dir, secretValues)
+    ? readOutputs(dir, secretValues, { sizeApproved: env.SIZE_APPROVED === 'true' })
     : { problem: 'the agent run failed or reached its turn cap' };
 
   if (result.problem) {

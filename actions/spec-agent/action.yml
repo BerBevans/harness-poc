@@ -93,6 +93,7 @@ runs:
       env:
         AGENT_OUTCOME: ${{ steps.agent.outcome }}
         ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
+        SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}
           ${{ inputs.otel-headers }}

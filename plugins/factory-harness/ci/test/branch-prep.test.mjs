@@ -65,9 +65,16 @@ test('a first run branches from main, commits the spec copy on top and writes th
     `- Spec: \`${result.specPath}\``,
     '- Run: the first run: `factory/issue-36` starts from main',
     '- Depends on: #35',
+    '- Size: no approval above the usual stop at 380 lines',
     '',
   ].join('\n'));
   assert.equal(gitIn(repo, 'status', '--porcelain'), '', 'input.md is ignored and nothing else is left over');
+});
+
+test('the owner\'s size approval moves the stop up to the limit in the input', t => {
+  const repo = setup(t).checkout();
+  prepare({ repo, issue: issue(), sizeApproved: true });
+  assert.match(input(repo), /^- Size: the owner approved up to 400 lines, so stop only above 400, not at 380$/m);
 });
 
 test('a resumed run merges main into the branch and rewrites the spec copy where it already is', t => {

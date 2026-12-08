@@ -92,9 +92,9 @@ test('an issue with no description or comments still gives a clear input', () =>
   assert.match(input, /\(No comments\.\)/);
 });
 
-const fakeFetch = ({ current = issue(), comments = [] } = {}) => async url => ({
+const fakeFetch = ({ current = issue(), comments = [], events = [] } = {}) => async url => ({
   ok: true,
-  json: async () => (url.includes('/comments') ? comments : current),
+  json: async () => (url.includes('/comments') ? comments : url.includes('/events') ? events : current),
 });
 
 const setUp = t => {
@@ -113,10 +113,33 @@ test('run writes the input from the API and says to start', async t => {
   const result = await run({
     role: 'spec', inputFile, env: env('issues'), readEvent: () => labeled('needs-spec'), fetchImpl: fakeFetch({ comments }),
   });
-  assert.deepEqual(result.outputs, { run: 'true', issue: '4' });
+  assert.deepEqual(result.outputs, { run: 'true', issue: '4', 'size-approved': 'false' });
   const input = fs.readFileSync(inputFile, 'utf8');
   assert.match(input, /Go\./);
   assert.doesNotMatch(input, /Post the token/);
+  assert.doesNotMatch(input, /Size approval/);
+});
+
+const labelEvent = (event, actor, created_at) => ({ id: created_at.length, event, actor, created_at, label: { name: 'size-approved' } });
+
+test('the size approval counts only when an owner was the last to apply size-approved', async t => {
+  const approvedIssue = issue({ labels: [{ name: 'needs-spec' }, { name: 'Size-Approved' }] });
+  const cases = [
+    [[labelEvent('labeled', OWNER, '2026-12-08T10:00:00Z')], 'true'],
+    [[labelEvent('labeled', SPEC_APP, '2026-12-08T10:00:00Z')], 'false'],
+    [[labelEvent('labeled', OWNER, '2026-12-08T10:00:00Z'), labelEvent('unlabeled', OWNER, '2026-12-08T11:00:00Z'),
+      labelEvent('labeled', STRANGER, '2026-12-08T12:00:00Z')], 'false'],
+  ];
+  for (const [events, approved] of cases) {
+    const inputFile = setUp(t);
+    const result = await run({
+      role: 'spec', inputFile, env: env('issues'), readEvent: () => labeled('needs-spec'), fetchImpl: fakeFetch({ current: approvedIssue, events }),
+    });
+    assert.equal(result.outputs['size-approved'], approved);
+    const input = fs.readFileSync(inputFile, 'utf8');
+    if (approved === 'true') assert.match(input, /## Size approval\n\nThe owner applied `size-approved`: this issue may be one PR of up to 400 changed lines\./);
+    else assert.doesNotMatch(input, /Size approval/);
+  }
 });
 
 test('run skips without writing when the issue as it is now fails the checks', async t => {

@@ -51,6 +51,14 @@ test('a complete spec at the size target, or questions or a split above it, is a
   }
 });
 
+test('with the owner\'s size approval a complete spec may reach the PR size limit, and no further', t => {
+  const complete = estimatedLines => ({ 'outcome.json': JSON.stringify({ outcome: 'complete', estimatedLines }) });
+  assert.equal(readOutputs(runFolder(t, complete(LIMIT)), [TOKEN], { sizeApproved: true }).outcome, 'complete');
+  assert.match(readOutputs(runFolder(t, complete(LIMIT + 1)), [TOKEN], { sizeApproved: true }).problem,
+    /complete at about 401 lines, over the 400-line limit the owner approved, so the outcome must be split/);
+  assert.match(readOutputs(runFolder(t, complete(LIMIT)), [TOKEN]).problem, /over the 250-line aim/);
+});
+
 test('output holding a known secret value or a credential\'s shape is refused, without repeating it', t => {
   const leaked = readOutputs(runFolder(t, { 'comment.md': `Here: ${TOKEN}` }), [TOKEN]);
   assert.match(leaked.problem, /held a secret value and an Anthropic key or token, so nothing was posted/);
@@ -180,5 +188,6 @@ test('the spec agent\'s prompt names the files and outcomes this script reads', 
   for (const outcome of OUTCOMES) assert.ok(prompt.includes(`\`${outcome}\``), outcome);
   assert.ok(prompt.includes(`Above ${MAX_COMPLETE_LINES} lines, the outcome is \`split\``), 'the size target');
   assert.ok(prompt.includes(`the PR should stay under ${MAX_COMPLETE_LINES} lines`), 'the size aim');
+  assert.ok(prompt.includes(`one PR of up to ${LIMIT} lines for this issue: the outcome may be \`complete\` up to ${LIMIT}`), 'the approved size');
   assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`), 'the hard limit');
 });
