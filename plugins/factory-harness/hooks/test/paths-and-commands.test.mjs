@@ -222,3 +222,20 @@ test('on disk, a multi-line sed edit with a long script is checked, not failed c
   const input = { tool_name: 'Bash', tool_input: { command: `sed -i '${script}' tests/AccessApp.cs` }, cwd: repo };
   assert.equal(evaluate(input, createContext({})), null);
 });
+
+test('on disk, a .. after a part that does not exist still finds the link it reaches', t => {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'guard-dotdot-')));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, '.github', 'workflows'), { recursive: true });
+  fs.writeFileSync(path.join(repo, 'notes.txt'), '');
+  try {
+    fs.symlinkSync(path.join(repo, '.github', 'workflows'), path.join(repo, 'flows'));
+  } catch {
+    t.skip('symlinks need extra rights here');
+    return;
+  }
+  for (const before of ['missing', 'notes.txt', LONG_NAME]) {
+    const input = { tool_name: 'Write', tool_input: { file_path: `${repo}/${before}/../flows/ci.yml`, content: 'on: push' }, cwd: repo };
+    assert.match(evaluate(input, createContext({})), /is a guardrail file/, before.slice(0, 20));
+  }
+});
