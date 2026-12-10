@@ -48,14 +48,20 @@ export function pathForms(path, context, cwd) {
   if (!context.realpath) return [...forms];
   const raw = String(path).replace(/^(~|\$HOME|\$\{HOME\})(?=[\\/]|$)/, context.home);
   const absolute = /^([a-z]:)?[\\/]/i.test(raw) || !cwd ? raw : `${cwd}/${raw}`;
-  const real = context.realpath(absolute);
-  if (!real) return [...forms];
-  const resolved = collapseDots(normalisePath(real));
-  forms.add(resolved);
-  for (const root of [context.home, `${context.home}/.claude`]) {
-    const realRoot = context.realpath(root);
-    if (realRoot && isUnder(resolved, collapseDots(normalisePath(realRoot)))) {
-      forms.add(collapseDots(normalisePath(root)) + resolved.slice(collapseDots(normalisePath(realRoot)).length));
+  // Resolved both as given and with its dots collapsed first: a `..` after a part that doesn't exist
+  // is only text to the resolver, so a link it would reach (missing/../link/x) is found only through
+  // the collapsed spelling, which is how a tool that normalises the path before opening it reads it.
+  // (Collapsed with its case kept: the resolver reads the disk, which may be case-sensitive.)
+  for (const spelling of new Set([absolute, collapseDots(String(absolute).replace(/\\/g, '/'))])) {
+    const real = context.realpath(spelling);
+    if (!real) continue;
+    const resolved = collapseDots(normalisePath(real));
+    forms.add(resolved);
+    for (const root of [context.home, `${context.home}/.claude`]) {
+      const realRoot = context.realpath(root);
+      if (realRoot && isUnder(resolved, collapseDots(normalisePath(realRoot)))) {
+        forms.add(collapseDots(normalisePath(root)) + resolved.slice(collapseDots(normalisePath(realRoot)).length));
+      }
     }
   }
   return [...forms];
