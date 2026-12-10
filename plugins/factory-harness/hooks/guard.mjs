@@ -74,7 +74,7 @@ export function resolveLinks(filePath, hops = 0) {
   if (hops > 40) return null;
   let existing = filePath;
   let rest = '';
-  while (!fs.lstatSync(existing, { throwIfNoEntry: false })) {
+  while (!lstatIfPossible(existing)) {
     const cut = Math.max(existing.lastIndexOf('/'), existing.lastIndexOf('\\'));
     if (cut <= 0) return null;
     rest = existing.slice(cut) + rest;
@@ -87,6 +87,21 @@ export function resolveLinks(filePath, hops = 0) {
     const parent = path.dirname(existing);
     const realParent = resolveLinks(parent, hops + 1) ?? parent;
     return resolveLinks(path.resolve(realParent, fs.readlinkSync(existing)) + rest, hops + 1);
+  }
+}
+
+// A path that can't exist as written: a name past the system's length limit (a sed script or other
+// long word read as a path) or one under a regular file. Anything else, such as no permission,
+// still throws, so the guard fails closed.
+const IMPOSSIBLE_PATH = new Set(['ENAMETOOLONG', 'ENOTDIR']);
+
+/** The path's lstat, or undefined if it doesn't exist or can't exist. */
+function lstatIfPossible(filePath) {
+  try {
+    return fs.lstatSync(filePath, { throwIfNoEntry: false });
+  } catch (error) {
+    if (IMPOSSIBLE_PATH.has(error.code)) return undefined;
+    throw error;
   }
 }
 
