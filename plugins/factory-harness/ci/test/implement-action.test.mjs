@@ -82,8 +82,9 @@ test('the checks between the agent and the plan stop the run, and posting runs w
   assert.equal(envValue(post, 'PLAN_OUTCOME'), '${{ steps.prep.outputs.prepared == \'false\' && steps.prep.outcome || steps.plan.outcome }}');
   assert.match(step('Prepare the branch'), /branch-prep\.mjs" "\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
   assert.match(post, /PLAN_FILE="\$RUNNER_TEMP\/implement\/prep-plan\.json"/);
-  // The post step has no default kind: the marker says which mode ran.
+  // Neither step has a default kind: the marker says which mode ran, and a fix run that changed nothing gets its own note.
   assert.equal(envValue(post, 'FACTORY_RUN_KIND'), '${{ inputs.mode }}');
+  assert.equal(envValue(step('Check the run and plan what to post'), 'FACTORY_RUN_KIND'), '${{ inputs.mode }}');
 });
 
 test('the model and turn cap default to the design\'s Sonnet and 60', () => {

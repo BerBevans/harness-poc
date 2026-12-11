@@ -8,8 +8,9 @@
 // the checkout's objects, to a URL built from the Actions environment, and never force-pushes, so a
 // resumed run (which merged main into the branch) must build on the branch as it is.
 //
-// A missing or malformed plan (the plan step threw) still gets a fixed failure comment, and an
-// implement run's `ready` is removed whatever happens (a fix run leaves the label alone), unless
+// A plan that pushes nothing turns an open ready PR into a draft on an implement run, and leaves it as
+// it is on a fix run, whose Build is red anyway. A missing or malformed plan (the plan step threw)
+// still gets a fixed failure comment and drafts the PR on either kind, and an implement run's `ready` is removed whatever happens (a fix run leaves the label alone), unless
 // FACTORY_ISSUE or FACTORY_RUN_KIND is bad: then it fails before touching anything.
 //
 // Usage: node implement-post.mjs <plan file>
@@ -171,7 +172,8 @@ async function post({ planFile, env, client, issue, push, kind }) {
       push({ repo: env.FACTORY_REPO, head: plan.head, branch, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`, token: env.GITHUB_TOKEN });
       lines.push(`Pushed ${plan.head} to ${branch}.`);
     }
-    const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : await draftOpenPull(client, branch);
+    // A fix run that pushed nothing leaves the PR as the implementer's run left it: its Build is red anyway.
+    const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : kind === 'implement' ? await draftOpenPull(client, branch) : null;
     if (updated) lines.push(updated);
   } catch (error) {
     await client.comment(issue, withMarker(POSTING_FAILED, { kind, outcome: null, head: null }));

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAILED_TESTS_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
+import { FAILED_TESTS_NOTE, NOTHING_CHANGED_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
 
 const SECRET = 'oauth-token-value-for-the-test';
 const NOTE = '.factory/progress.md';
@@ -140,6 +140,30 @@ test('a failed agent run pushes its commits as a draft, and with no commits push
   r.commit('add B');
   ({ plan } = r.plan({ agentOutcome: 'failure' }));
   assert.deepEqual([plan.push, plan.pr], [true, { draft: true, body: null }]);
+});
+
+test('a fix run done with no commits and passing tests fails, with the agent\'s comment and a note to re-run Build, not to re-apply ready', t => {
+  const r = repo(t);
+  r.outputs('done', { comment: 'Nothing in the code fails.' });
+  const { plan } = r.plan({ runKind: 'fix' });
+  assert.deepEqual(plan, {
+    head: null, push: false, pr: null, comment: `Nothing in the code fails.\n\n${NOTHING_CHANGED_NOTE}`, outcome: null,
+  });
+  assert.doesNotMatch(plan.comment, /ready/);
+});
+
+test('done with no commits still fails on an implement run, or on a fix run whose tests failed or saw uncommitted changes', t => {
+  const r = repo(t);
+  r.outputs('done');
+  for (const options of [{}, { runKind: 'fix', testsOutcome: 'failure' }]) {
+    const { plan } = r.plan(options);
+    assert.deepEqual([plan.push, plan.pr, plan.outcome], [false, null, null]);
+    failedWith({ plan }, /it ended done with no commits/);
+  }
+  r.write('src/A.cs', 'class A { int Fixed; }\n');
+  const { plan } = r.plan({ runKind: 'fix' });
+  assert.equal(plan.outcome, null);
+  failedWith({ plan }, /it ended done with no commits/);
 });
 
 test('rewritten history and merge commits push nothing', t => {
@@ -300,9 +324,9 @@ test('the script writes the plan with the issue number once, and fails closed wi
   const script = fileURLToPath(new URL('../implement-plan.mjs', import.meta.url));
   const planFile = path.join(r.dir, '..', `${path.basename(r.dir)}.plan.json`);
   t.after(() => fs.rmSync(planFile, { force: true }));
-  const run = base => spawnSync(process.execPath, [script, planFile], {
+  const run = (base, kind = 'implement') => spawnSync(process.execPath, [script, planFile], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base, FACTORY_ISSUE: '35', AGENT_OUTCOME: 'success', TESTS_OUTCOME: 'success', SECRET_VALUES: SECRET },
+    env: { PATH: process.env.PATH, FACTORY_REPO: r.dir, FACTORY_BASE_SHA: base, FACTORY_ISSUE: '35', FACTORY_RUN_KIND: kind, AGENT_OUTCOME: 'success', TESTS_OUTCOME: 'success', SECRET_VALUES: SECRET },
   });
   const ok = run(r.base);
   assert.equal(ok.status, 0, ok.stdout);
@@ -311,4 +335,10 @@ test('the script writes the plan with the issue number once, and fails closed wi
   assert.equal(run(r.base).status, 1, 'a plan file already there is refused, not replaced');
   fs.rmSync(planFile);
   assert.equal(run('HEAD').status, 1);
+  for (const kind of ['', 'repair']) {
+    const refused = run(r.base, kind);
+    assert.equal(refused.status, 1);
+    assert.match(refused.stdout, /FACTORY_RUN_KIND must be one of implement, fix/);
+    assert.equal(fs.existsSync(planFile), false);
+  }
 });

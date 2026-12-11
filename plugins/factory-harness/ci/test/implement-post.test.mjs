@@ -124,6 +124,14 @@ test('a run that pushes nothing, or has no plan, turns a ready PR back into a dr
   }
 });
 
+test('a fix run that pushes nothing fails and comments, but leaves the PR as the implementer left it', async t => {
+  const github = fakeGitHub({ openPulls: [{ number: 90, draft: false, node_id: 'PR_90' }] });
+  const result = await posting(t, plan({ push: false, head: null, pr: null, comment: 'Nothing changed.', outcome: null }), github, () => assert.fail('must not push'), { FACTORY_RUN_KIND: 'fix' });
+  assert.equal(result.passed, false);
+  assert.deepEqual(github.requests, [`POST ${REPO}/issues/35/comments`]);
+  assert.deepEqual(readRunMarker(github.bodies[0].body), { kind: 'fix', outcome: 'failed', head: null });
+});
+
 test('a missing or malformed plan, or one the plan step didn\'t finish, posts only a fixed failure comment', async t => {
   const cases = [[undefined], ['not json'], [JSON.stringify({ ...plan(), extra: 'x' })], [plan(), { PLAN_OUTCOME: 'failure' }]];
   for (const [bad, extra] of cases) {
