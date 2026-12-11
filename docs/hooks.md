@@ -467,8 +467,10 @@ permissions:
   contents: read
   issues: read
 
+# The draft flag is in the group so a run skipped for a draft can't cancel a real review: the post step
+# pushes and then marks the PR ready, and both events arrive together.
 concurrency:
-  group: review-${{ github.event.pull_request.number }}
+  group: review-${{ github.event.pull_request.number }}-${{ github.event.pull_request.draft }}
   cancel-in-progress: true
 
 jobs:
