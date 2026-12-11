@@ -41,13 +41,37 @@ export function incompleteListing(files, changedFileCount) {
   };
 }
 
-/** Reads JSON from the GitHub API. Throws on any error status. */
-export async function getJson(url, token, fetchImpl = fetch) {
-  const response = await fetchImpl(url, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-  });
-  if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${url}.`);
-  return response.json();
+// GitHub sometimes answers a 5xx or 429 that a retry gets past (a 503 failed a product Build
+// on 2026-12-10). Only reads retry: a write that errored may still have landed.
+export const RETRY_DELAYS_MS = [2000, 5000, 10000];
+const isTransient = status => status === 429 || status >= 500;
+const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+/**
+ * Reads JSON from the GitHub API. Retries a 5xx, a 429 or a network failure after each of `delays`,
+ * then throws. Throws at once on any other error status.
+ */
+export async function getJson(url, token, fetchImpl = fetch, { delays = RETRY_DELAYS_MS, sleep = wait } = {}) {
+  for (let attempt = 0; ; attempt++) {
+    const retriesLeft = attempt < delays.length;
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
+      });
+    } catch (error) {
+      // fetch reports a network failure as a TypeError; anything else is a bug, not worth a retry.
+      if (!(error instanceof TypeError) || !retriesLeft) throw error;
+      await sleep(delays[attempt]);
+      continue;
+    }
+    if (response.ok) return response.json();
+    if (!isTransient(response.status) || !retriesLeft) {
+      const tries = attempt === 0 ? '' : ` (tried ${attempt + 1} times)`;
+      throw new Error(`GitHub API returned ${response.status} for ${url}${tries}.`);
+    }
+    await sleep(delays[attempt]);
+  }
 }
 
 export async function fetchChangedFiles({ apiUrl, repository, number, token, fetchImpl = fetch }) {
