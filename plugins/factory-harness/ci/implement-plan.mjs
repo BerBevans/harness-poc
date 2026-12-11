@@ -15,7 +15,7 @@
 //
 // Usage: node implement-plan.mjs <plan file>
 // Environment: FACTORY_REPO (absolute), FACTORY_BASE_SHA (the commit the agent started from: the
-// merged head on a resumed run), FACTORY_ISSUE, AGENT_OUTCOME and TESTS_OUTCOME (the agent step's
+// merged head on a resumed run), FACTORY_ISSUE, FACTORY_RUN_KIND (implement or fix), AGENT_OUTCOME and TESTS_OUTCOME (the agent step's
 // and the workflow test run's outcomes), SECRET_VALUES (as for spec-post.mjs).
 
 import fs from 'node:fs';
@@ -24,7 +24,7 @@ import { COMMIT_SHA } from './dotnet.mjs';
 import { normalisePath } from '../hooks/lib/paths.mjs';
 import { guardrailPathsTouched } from './guardrail-paths.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
-import { holdsMarker } from './lib/run-marker.mjs';
+import { holdsMarker, RUN_KINDS } from './lib/run-marker.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 
@@ -173,10 +173,15 @@ function uncommitted(repo) {
   return paths.some(file => !normalisePath(file).startsWith('.factory/run/'));
 }
 
+// A fix run that changed nothing while the workflow's tests pass on the PR's code found no failure to fix:
+// Build most likely failed on GitHub or the runner. It isn't a failed run, so the PR keeps its state.
+export const NOTHING_TO_FIX_NOTE = 'The fix run changed nothing and the workflow\'s own test run passed, so Build\'s failure ' +
+  'looks like an infrastructure one, not the code\'s. Re-run the failed Build jobs; the PR is unchanged.';
+
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 
 /** Decides the plan. Returns { plan, lines }, the lines for the job log. */
-export function decide({ repo, baseSha, agentOutcome, testsOutcome, secretValues }) {
+export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues }) {
   let commits = {};
   const fail = (problem, push, extraLines = []) => ({
     plan: { head: commits.head ?? null, push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push), outcome: null },
@@ -204,6 +209,12 @@ export function decide({ repo, baseSha, agentOutcome, testsOutcome, secretValues
   const done = outputs.outcome === 'done';
   if (done && commits.progressNote) return fail('it ended done but left the progress note committed', pushable);
   if (!done && !commits.progressNote) return fail(`it ended ${outputs.outcome} without committing the progress note`, pushable);
+  if (!pushable && runKind === 'fix' && done && testsOutcome === 'success' && !uncommitted(repo)) {
+    return {
+      plan: { head: commits.head, push: false, pr: null, comment: `${outputs.comment}\n\n${NOTHING_TO_FIX_NOTE}`, outcome: 'done' },
+      lines: ['Planned: done with no commits on a fix run, tests passing, so nothing to post but the comment.'],
+    };
+  }
   if (!pushable) return fail(`it ended ${outputs.outcome} with no commits`, false);
 
   const dirty = done && uncommitted(repo);
@@ -225,9 +236,11 @@ await runIfMain(import.meta.url, env => {
   if (!planFile) throw new Error('Usage: implement-plan.mjs <plan file>');
   if (!env.FACTORY_REPO || !path.isAbsolute(env.FACTORY_REPO)) throw new Error('FACTORY_REPO must be the absolute path of the checkout.');
   if (!/^\d+$/.test(env.FACTORY_ISSUE ?? '')) throw new Error(`FACTORY_ISSUE must be an issue number, not "${env.FACTORY_ISSUE}".`);
+  if (!RUN_KINDS.includes(env.FACTORY_RUN_KIND)) throw new Error(`FACTORY_RUN_KIND must be one of ${RUN_KINDS.join(', ')}, not "${env.FACTORY_RUN_KIND}".`);
   const { plan, lines } = decide({
     repo: env.FACTORY_REPO,
     baseSha: env.FACTORY_BASE_SHA,
+    runKind: env.FACTORY_RUN_KIND,
     agentOutcome: env.AGENT_OUTCOME,
     testsOutcome: env.TESTS_OUTCOME,
     secretValues: knownSecrets(env.SECRET_VALUES),

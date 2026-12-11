@@ -220,6 +220,7 @@ runs:
       env:
         FACTORY_REPO: ${{ github.workspace }}
         FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        FACTORY_RUN_KIND: ${{ inputs.mode }}
         # The commit the agent started from: its commits must sit on top of it.
         FACTORY_BASE_SHA: ${{ steps.prep.outputs.base-sha }}
         AGENT_OUTCOME: ${{ steps.agent.outcome }}
