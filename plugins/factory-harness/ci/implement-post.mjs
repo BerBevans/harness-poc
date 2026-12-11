@@ -171,8 +171,8 @@ async function post({ planFile, env, client, issue, push, kind }) {
       push({ repo: env.FACTORY_REPO, head: plan.head, branch, url: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`, token: env.GITHUB_TOKEN });
       lines.push(`Pushed ${plan.head} to ${branch}.`);
     }
-    // A plan with an outcome but no PR (a fix run with nothing to fix) leaves the PR as it is.
-    const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : plan.outcome === null ? await draftOpenPull(client, branch) : null;
+    // A fix run that pushed nothing leaves the PR as the implementer's run left it: its Build is red anyway.
+    const updated = plan.pr ? await upsertPull(client, { issue, branch, pr: plan.pr }) : kind === 'implement' ? await draftOpenPull(client, branch) : null;
     if (updated) lines.push(updated);
   } catch (error) {
     await client.comment(issue, withMarker(POSTING_FAILED, { kind, outcome: null, head: null }));

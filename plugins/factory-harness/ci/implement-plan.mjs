@@ -173,10 +173,12 @@ function uncommitted(repo) {
   return paths.some(file => !normalisePath(file).startsWith('.factory/run/'));
 }
 
-// A fix run that changed nothing while the workflow's tests pass on the PR's code found no failure to fix:
-// Build most likely failed on GitHub or the runner. It isn't a failed run, so the PR keeps its state.
-export const NOTHING_TO_FIX_NOTE = 'The fix run changed nothing and the workflow\'s own test run passed, so Build\'s failure ' +
-  'looks like an infrastructure one, not the code\'s. Re-run the failed Build jobs; the PR is unchanged.';
+// A fix run that changed nothing while the workflow's build and tests pass may have met a failure on GitHub
+// or the runner, or one in coverage or mutation testing, which this run doesn't check. It still fails, so
+// it's never mistaken for a fix, but the comment doesn't send the owner to `ready` for finished work.
+export const NOTHING_CHANGED_NOTE = 'The fix run changed nothing, and the workflow\'s own build and tests pass. It doesn\'t ' +
+  'check coverage or mutation testing, so Build may have failed there or on GitHub\'s side. Re-run the failed Build ' +
+  'jobs; if they fail again, the PR is yours.';
 
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 
@@ -211,8 +213,8 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
   if (!done && !commits.progressNote) return fail(`it ended ${outputs.outcome} without committing the progress note`, pushable);
   if (!pushable && runKind === 'fix' && done && testsOutcome === 'success' && !uncommitted(repo)) {
     return {
-      plan: { head: commits.head, push: false, pr: null, comment: `${outputs.comment}\n\n${NOTHING_TO_FIX_NOTE}`, outcome: 'done' },
-      lines: ['Planned: done with no commits on a fix run, tests passing, so nothing to post but the comment.'],
+      plan: { head: null, push: false, pr: null, comment: `${outputs.comment}\n\n${NOTHING_CHANGED_NOTE}`, outcome: null },
+      lines: ['::error::The fix run ended done with no commits, though the workflow\'s build and tests pass.'],
     };
   }
   if (!pushable) return fail(`it ended ${outputs.outcome} with no commits`, false);

@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAILED_TESTS_NOTE, NOTHING_TO_FIX_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
+import { FAILED_TESTS_NOTE, NOTHING_CHANGED_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
 
 const SECRET = 'oauth-token-value-for-the-test';
 const NOTE = '.factory/progress.md';
@@ -142,12 +142,14 @@ test('a failed agent run pushes its commits as a draft, and with no commits push
   assert.deepEqual([plan.push, plan.pr], [true, { draft: true, body: null }]);
 });
 
-test('a fix run done with no commits and passing tests posts its comment, says Build failed elsewhere, and leaves the PR', t => {
+test('a fix run done with no commits and passing tests fails, with the agent\'s comment and a note to re-run Build, not to re-apply ready', t => {
   const r = repo(t);
   r.outputs('done', { comment: 'Nothing in the code fails.' });
-  assert.deepEqual(r.plan({ runKind: 'fix' }).plan, {
-    head: r.base, push: false, pr: null, comment: `Nothing in the code fails.\n\n${NOTHING_TO_FIX_NOTE}`, outcome: 'done',
+  const { plan } = r.plan({ runKind: 'fix' });
+  assert.deepEqual(plan, {
+    head: null, push: false, pr: null, comment: `Nothing in the code fails.\n\n${NOTHING_CHANGED_NOTE}`, outcome: null,
   });
+  assert.doesNotMatch(plan.comment, /ready/);
 });
 
 test('done with no commits still fails on an implement run, or on a fix run whose tests failed or saw uncommitted changes', t => {
