@@ -77,11 +77,11 @@ Use `Status: paused: work in progress` instead when nothing needs an answer, suc
 Write exactly these three files under `.factory/run/`, and never commit them:
 
 1. `.factory/run/outcome.json`: `{ "outcome": "<outcome>" }`, where the outcome is one of:
-   - `done`: every scenario is built and tested, and the build and tests pass.
+   - `done`: every scenario, every part of one and every note in the spec is built and tested, and the build and tests pass.
    - `blocked`: you need an answer before going on, including a missing dependency, a guardrail change or a new package.
    - `too-big`: the change reached your stop (380 lines, or above 400 with the owner's approval).
-2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits.
-3. `.factory/run/comment.md`: a comment for the owner, under 150 words.
+2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits. Build its Scenarios list from the spec as it is now, never from the last description: a line for each scenario, and one for each part of a scenario that has several (one method or path giving one answer, another giving a different one), each naming a test that exercises that part. A part with no such test isn't done, and nor is a note in the spec you haven't acted on.
+3. `.factory/run/comment.md`: a comment for the owner, under 150 words. Anything not done means the outcome isn't `done`: finish it, or end `blocked` or `too-big` and say first which scenario, part or note isn't done.
 
 ### PR description
 
@@ -93,6 +93,7 @@ Write exactly these three files under `.factory/run/`, and never commit them:
 ## Scenarios
 
 - <Scenario name>: <the tests that prove it>.
+  - <A part of it, when it has several>: <the test that exercises that part>.
 
 ## Assumptions
 
