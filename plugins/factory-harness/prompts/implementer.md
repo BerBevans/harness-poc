@@ -80,8 +80,8 @@ Write exactly these three files under `.factory/run/`, and never commit them:
    - `done`: every scenario is built and tested, and the build and tests pass.
    - `blocked`: you need an answer before going on, including a missing dependency, a guardrail change or a new package.
    - `too-big`: the change reached your stop (380 lines, or above 400 with the owner's approval).
-2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits.
-3. `.factory/run/comment.md`: a comment for the owner, under 150 words.
+2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits. Build its Scenarios list from the spec as it is now, never from the last description: a line for each scenario, and one for each part of a scenario that has several (`POST /` answers 405, `POST /lists` answers 404), each naming a test that exercises that part. A part with no such test isn't done, and nor is a note you haven't acted on.
+3. `.factory/run/comment.md`: a comment for the owner, under 150 words. If any scenario, part of one or note isn't done, say which first.
 
 ### PR description
 

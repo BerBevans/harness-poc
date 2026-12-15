@@ -35,6 +35,15 @@ test('the prompt sends searches to grep and find, never to tools the run lacks, 
   assert.ok(prompt.includes('any command that starts with `cd`'));
 });
 
+// Two resumed runs on #133 reported done with a spec item skipped: one ticked a two-part scenario with
+// a test for one part, the other left a note undone (runs 49627243051 and 49631139674).
+test('the Scenarios list comes from the current spec, part by part, and the comment names what isn\'t done', () => {
+  assert.ok(prompt.includes('Build its Scenarios list from the spec as it is now, never from the last description'));
+  assert.ok(prompt.includes('one for each part of a scenario that has several'));
+  assert.ok(prompt.includes('A part with no such test isn\'t done, and nor is a note you haven\'t acted on.'));
+  assert.ok(prompt.includes('If any scenario, part of one or note isn\'t done, say which first.'));
+});
+
 test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {
   const verbs = [...new Set([...prompt.matchAll(/`factory ([a-z-]+)/g)].map(match => match[1]))].sort();
   assert.deepEqual(verbs, ['build', 'ef-migration', 'format', 'lines', 'test']);
