@@ -114,6 +114,7 @@ for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['imple
     assert.ok(names.indexOf('Keep the transcript') > names.indexOf(agentStep), 'after the agent');
     const upload = steps.find(({ name }) => name === 'Keep the transcript').step;
     assert.match(upload, /if: always\(\) && steps\.agent\.outcome != 'skipped'/);
+    assert.match(upload, /continue-on-error: true/, 'a failed upload must not skip the steps that post the run');
     for (const name of R2_SETTINGS) assert.match(upload, new RegExp(`${name}: \\$\\{\\{ inputs\\.r2-`), name);
     assert.match(upload, /upload-transcript\.mjs" "\$RUNNER_TEMP\/agent\/transcript\.jsonl"/);
     const role = steps.find(({ name }) => name === agentStep).step.match(/AGENT_ROLE: (\S+)/)[1];

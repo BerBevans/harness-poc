@@ -195,7 +195,10 @@ runs:
 
     # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
     - name: Keep the transcript
+      id: transcript
       if: always() && steps.agent.outcome != 'skipped'
+      # The later steps have no status check, so a failure here must not skip them.
+      continue-on-error: true
       shell: bash
       env:
         AGENT_ROLE: implement
