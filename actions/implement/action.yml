@@ -55,6 +55,20 @@ inputs:
   otel-headers:
     description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
     default: ''
+  r2-endpoint:
+    description: >
+      R2's S3 endpoint, https://<account id>.r2.cloudflarestorage.com, for keeping the transcript. With
+      every r2 input empty, it isn't kept. Only the step after the agent sees the r2 inputs.
+    default: ''
+  r2-bucket:
+    description: The private R2 bucket for transcripts, with a lifecycle rule that expires them.
+    default: ''
+  r2-access-key-id:
+    description: The access key ID of an R2 token scoped to that bucket.
+    default: ''
+  r2-secret-access-key:
+    description: That token's secret access key.
+    default: ''
 
 runs:
   using: composite
@@ -178,6 +192,19 @@ runs:
         plugin="$(cd "$GITHUB_ACTION_PATH/../../plugins/factory-harness" && pwd)"
         AGENT_PROMPT="$(cat "$plugin/prompts/implementer.md")" PLUGIN_DIR="$plugin" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
           node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
+    - name: Keep the transcript
+      if: always() && steps.agent.outcome != 'skipped'
+      shell: bash
+      env:
+        AGENT_ROLE: implement
+        FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
+        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/upload-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl"
 
     # Fails the run, so nothing is pushed, if .git changed or a build container outlived the agent:
     # every later step that runs host git would act on what it left. It runs after a cancel too, and
