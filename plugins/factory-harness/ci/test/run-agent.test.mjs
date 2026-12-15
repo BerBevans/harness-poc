@@ -244,6 +244,12 @@ test('the agent\'s git settings replace any the caller set', () => {
   assert.equal(env.GIT_CONFIG_VALUE_0, 'false');
 });
 
+test('the agent never gets R2 settings, even from the job environment', () => {
+  const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), R2_ACCESS_KEY_ID: 'id', R2_SECRET_ACCESS_KEY: 'secret', R2_ENDPOINT: 'https://x', PATH: '/bin' });
+  assert.deepEqual(Object.keys(env).filter(name => name.startsWith('R2_')), []);
+  assert.equal(env.PATH, '/bin');
+});
+
 test('with the agent\'s git settings, a nested repo\'s fsmonitor never runs from status, diff or commit', t => {
   const repo = tempDir(t);
   const marker = path.join(repo, '..', `fsmonitor-ran-${path.basename(repo)}`);

@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.20.3
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.20.4
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.20.3
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.20.4
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.20.3
+      - uses: <owner>/harness-poc/actions/pr-size@v0.20.4
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.20.3
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.20.4
 ```
 
 - **Every read from the GitHub API is retried** after a 5xx, a 429 or a network failure, three times over about 17 seconds, then fails closed. Any other error status fails at once. Writes are not retried: one that errored may still have landed, and a retry could post a comment twice.
@@ -145,7 +145,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.20.3
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.20.4
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -158,7 +158,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.20.3
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.20.4
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -195,7 +195,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.20.3 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.20.4 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -211,7 +211,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.20.3
+- uses: <owner>/harness-poc/actions/run-agent@v0.20.4
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -230,7 +230,8 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - **The plugin comes from the action's own copy of the harness.** GitHub downloads the whole harness at the tag in `uses:`, so the plugin is the version you pinned, written once. A reusable workflow can't see which ref it was called at, so it would need the tag repeated as an input, and the two could drift apart.
 - **It installs Claude Code at a pinned version,** `CLAUDE_CODE_VERSION` in `ci/run-agent.mjs`, so an upstream change can't silently change how agents run or authenticate. Upgrading is a harness release, as for Stryker.
 - **It checks that the plugin loaded.** The first event in the stream, `system/init`, lists the loaded plugins with their paths. The run is killed and the job fails unless `factory-harness` loaded from the action's folder and `plugin_errors` is empty or absent. The kill races the agent in principle, but `init` arrives before the first request to the model.
-- **The transcript stays out of the job log,** which is public on a public repo. The stream goes to the file in the action's `transcript` output, and the log gets a summary: the plugin check, the result, turns and duration. Upload the file somewhere private, never as a workflow artifact.
+- **The transcript stays out of the job log,** which is public on a public repo. The stream goes to the file in the action's `transcript` output, and the log gets a summary: the plugin check, the result, turns and duration. Upload the file somewhere private, never as a workflow artifact; the spec, implement and review actions do.
+- **The spec, implement and review actions keep the transcript in R2** when given the four `r2-*` inputs: gzipped, as `<repo>/issue-<n>/<run id>-<attempt>-<role>.jsonl.gz`, by `ci/upload-transcript.mjs`, which signs its own requests and needs no AWS CLI. The upload is a step of its own after the agent has exited, so the token is never in the agent's environment, and `run-agent` drops any `R2_` variable a job sets as well. A host process the agent left behind could still read the step's environment, as it could the App tokens'; the step runs even when the implementer's integrity check fails, since failed runs are the ones worth keeping. The step has `continue-on-error`, so it can never skip the steps that post the run. That matters because R2 has no write-only permission: the token can read every transcript in the bucket. Use a token scoped to one private bucket whose lifecycle rule expires objects. The step never fails the job: no inputs give a notice and a failed upload a warning, and the log names only the object key.
 - **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
 - **It loads no settings files.** `--setting-sources ''` keeps out the user, project and local settings, so a checked-out `.claude/settings.json` can't add hooks (which would run with the step's environment, token included), `env` values that get past the telemetry strip, or allow rules that get past the fence. The plugin still loads from `--plugin-dir`. Claude Code's docs don't say this keeps out the worktree's `CLAUDE.md`, and they say a subfolder's loads as soon as the agent touches a file there, so before the agent starts `run-agent` fails the run if any `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in the worktree (any depth, any case, links included) differs from `base-sha` or isn't in it. These names are guardrail files, so the guard blocks an agent writing one and the CI path check fails the PR; code the agent builds can still write one mid-run, which the workflow refuses to push and CI fails (a known limit within the run itself). Any copy that matches the base commit still fails the run if it has an `@` import. `run-agent` also reads the root `CLAUDE.md` as committed at `base-sha`, with plumbing, ignoring system and global config, and appends it to the system prompt, so nothing a run commits or plants changes what the next run is told. No file, or a blank one, appends nothing; a link, a folder, a submodule, a NUL byte, an `@` import (which would pull in a file the agent can edit) or a file over 16 KiB fails the run. `product-claude-md: false` turns the appending off, as several of the check jobs do; the worktree check still runs, so every caller needs the repo checked out. The CODEOWNERS template owns the file, as it does the architecture document. The telemetry check job plants a hostile `.claude/settings.json` and fails if its hook runs or its prompt logging exports the canary.
 - **The event payload file is deleted before the agent starts,** because it holds every comment on the issue. Later steps must read event data from the `github` context.
@@ -285,7 +286,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: <owner>/harness-poc/actions/spec-agent@v0.20.3
+      - uses: <owner>/harness-poc/actions/spec-agent@v0.20.4
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -294,6 +295,10 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
 - **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end the job with the reason in the log.
@@ -328,7 +333,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.20.3
+      - uses: <owner>/harness-poc/actions/implement@v0.20.4
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -337,6 +342,10 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
 - **Only the owner starts a run,** by applying `ready` to an issue the owner opened.
@@ -390,7 +399,7 @@ jobs:
       notice: ${{ steps.decide.outputs.notice }}
     steps:
       - id: decide
-        uses: <owner>/harness-poc/actions/fix-trigger@v0.20.3
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.20.4
         with:
           owner-user-ids: <your numeric user ID>
           implementer-app-slug: <the implementer App's slug>
@@ -410,7 +419,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.20.3
+      - uses: <owner>/harness-poc/actions/implement@v0.20.4
         with:
           mode: fix
           fix-issue: ${{ needs.decide.outputs.issue }}
@@ -424,6 +433,10 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   notice:
     # Not named Fix and outside the implementer's group: it posts a fixed comment and runs no agent.
@@ -433,7 +446,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: <owner>/harness-poc/actions/fix-notice@v0.20.3
+      - uses: <owner>/harness-poc/actions/fix-notice@v0.20.4
         with:
           issue: ${{ needs.decide.outputs.issue }}
           head: ${{ needs.decide.outputs.head }}
@@ -479,12 +492,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: <owner>/harness-poc/actions/review@v0.20.3
+      - uses: <owner>/harness-poc/actions/review@v0.20.4
         with:
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
 - **Only factory PRs are reviewed:** a `factory/issue-<n>` branch in this repo, not a draft, for an issue the owner opened. `ci/review-input.mjs` checks the event again, so a workflow without the job's `if` reviews nothing else, and fails a factory PR whose issue has no spec or wasn't opened by the owner. It refuses `pull_request_target`, which would otherwise review the target branch's last commit as if it were the PR.
