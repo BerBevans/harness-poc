@@ -27,6 +27,14 @@ test('the size rules match the PR size check', () => {
   assert.ok(prompt.includes(`a line on why if it's above ${ACCEPTABLE}`));
 });
 
+// Claude Code 2.1.310 has no Grep or Glob tool in these runs, and refuses a command starting with `cd`
+// (#133, run 49609668566).
+test('the prompt sends searches to grep and find, never to tools the run lacks, and says not to cd', () => {
+  assert.ok(prompt.includes('there is no Grep or Glob tool'));
+  assert.doesNotMatch(prompt.split('there is no Grep or Glob tool').join(''), /\b(Grep|Glob)\b/);
+  assert.ok(prompt.includes('any command that starts with `cd`'));
+});
+
 test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {
   const verbs = [...new Set([...prompt.matchAll(/`factory ([a-z-]+)/g)].map(match => match[1]))].sort();
   assert.deepEqual(verbs, ['build', 'ef-migration', 'format', 'lines', 'test']);
