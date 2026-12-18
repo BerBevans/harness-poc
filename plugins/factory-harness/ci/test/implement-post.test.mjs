@@ -141,6 +141,9 @@ test('a missing or malformed plan, or one the plan step didn\'t finish, posts on
     assert.match(github.bodies[0].body, /the step that checks its work failed.*Nothing was pushed/);
     assert.equal(result.passed, false);
   }
+  const github = fakeGitHub();
+  await posting(t, undefined, github, () => assert.fail('must not push'), { TRANSCRIPT_KEPT: 'true', TRANSCRIPT_KEY: 'house-todo-list/issue-35/49627243051-1-implement.jsonl.gz' });
+  assert.match(github.bodies[0].body, /check the workflow run\. The run's transcript is kept as `house-todo-list\/issue-35\/49627243051-1-implement\.jsonl\.gz`\.\n/);
 });
 
 test('a failed push posts the fixed comment instead of the agent\'s, still removes ready, and fails', async t => {

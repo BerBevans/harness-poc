@@ -8,13 +8,15 @@
 // Usage: node spec-post.mjs <run folder>
 // Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
-// the Claude token, then the OTLP headers or an empty line), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write).
+// the Claude token, then the OTLP headers or an empty line), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
+// Keep the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write).
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 import { LIMIT, SPEC_AIM } from './pr-size.mjs';
 import { composeBody as composeIssueBody, END, START } from './lib/spec-body.mjs';
+import { withTranscriptNote } from './lib/transcript.mjs';
 
 export const OUTCOMES = ['questions', 'complete', 'split'];
 const AGENT_FILES = ['input.md', 'spec.md', 'comment.md', 'outcome.json'];
@@ -119,9 +121,9 @@ export function originalRequest(currentBody) {
 export const composeBody = (spec, currentBody) =>
   composeIssueBody(spec, originalRequest(currentBody) || '(The issue had no description.)');
 
-export const failureComment = problem =>
+export const failureComment = (problem, env = {}) => withTranscriptNote(
   `The spec agent's round didn't finish: ${problem}. The issue body is unchanged. ` +
-  'Comment again to start another round, or check the workflow run.';
+  'Comment again to start another round, or check the workflow run.', env);
 
 async function send(method, url, token, body, fetchImpl) {
   const response = await fetchImpl(url, {
@@ -142,7 +144,7 @@ export async function run({ dir, env, fetchImpl = fetch }) {
     : { problem: 'the agent run failed or reached its turn cap' };
 
   if (result.problem) {
-    await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: failureComment(result.problem) }, fetchImpl);
+    await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: failureComment(result.problem, env) }, fetchImpl);
     return { passed: false, lines: [`::error::Nothing posted but a failure comment: ${result.problem}.`] };
   }
 
@@ -150,7 +152,7 @@ export async function run({ dir, env, fetchImpl = fetch }) {
   const body = composeBody(result.spec, issue.body);
   if (body.length > MAX_ISSUE_BODY) {
     const problem = `the spec and the original request together are over GitHub's ${MAX_ISSUE_BODY}-character limit for an issue body`;
-    await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: failureComment(problem) }, fetchImpl);
+    await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: failureComment(problem, env) }, fetchImpl);
     return { passed: false, lines: [`::error::Nothing posted but a failure comment: ${problem}.`] };
   }
   await send('PATCH', issueUrl, env.GITHUB_TOKEN, { body }, fetchImpl);

@@ -16,7 +16,8 @@
 // Usage: node implement-plan.mjs <plan file>
 // Environment: FACTORY_REPO (absolute), FACTORY_BASE_SHA (the commit the agent started from: the
 // merged head on a resumed run), FACTORY_ISSUE, FACTORY_RUN_KIND (implement or fix), AGENT_OUTCOME and TESTS_OUTCOME (the agent step's
-// and the workflow test run's outcomes), SECRET_VALUES (as for spec-post.mjs).
+// and the workflow test run's outcomes), SECRET_VALUES (as for spec-post.mjs), TRANSCRIPT_KEPT and
+// TRANSCRIPT_KEY (as for spec-post.mjs).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,6 +28,7 @@ import { runIfMain } from './lib/pull-request.mjs';
 import { holdsMarker, RUN_KINDS } from './lib/run-marker.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
+import { withTranscriptNote } from './lib/transcript.mjs';
 
 export const OUTCOMES = ['done', 'blocked', 'too-big'];
 const RUN_FOLDER = '.factory/run';
@@ -150,10 +152,10 @@ export function checkCommits(repo, baseSha) {
 const commitPatches = (repo, baseSha, head) =>
   git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--format=raw', `${baseSha}..${head}`]);
 
-export const failureComment = (problem, pushed) =>
+export const failureComment = (problem, pushed, env = {}) => withTranscriptNote(
   `The implementer's run didn't finish: ${problem}. ` +
   (pushed ? 'Its commits are on the draft PR. ' : 'Nothing was pushed. ') +
-  'Re-apply `ready` to run it again, or check the workflow run.';
+  'Re-apply `ready` to run it again, or check the workflow run.', env);
 
 export const UNCOMMITTED_NOTE = 'The agent left uncommitted changes, so the workflow\'s test run didn\'t test what was pushed, and the PR is a draft.';
 
@@ -183,10 +185,10 @@ export const NOTHING_CHANGED_NOTE = 'The fix run changed nothing, and the workfl
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 
 /** Decides the plan. Returns { plan, lines }, the lines for the job log. */
-export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues }) {
+export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues, transcript = {} }) {
   let commits = {};
   const fail = (problem, push, extraLines = []) => ({
-    plan: { head: commits.head ?? null, push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push), outcome: null },
+    plan: { head: commits.head ?? null, push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push, transcript), outcome: null },
     lines: [`::error::${problem}.`, ...extraLines],
   });
 
@@ -213,7 +215,7 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
   if (!done && !commits.progressNote) return fail(`it ended ${outputs.outcome} without committing the progress note`, pushable);
   if (!pushable && runKind === 'fix' && done && testsOutcome === 'success' && !uncommitted(repo)) {
     return {
-      plan: { head: null, push: false, pr: null, comment: `${outputs.comment}\n\n${NOTHING_CHANGED_NOTE}`, outcome: null },
+      plan: { head: null, push: false, pr: null, comment: `${outputs.comment}\n\n${withTranscriptNote(NOTHING_CHANGED_NOTE, transcript)}`, outcome: null },
       lines: ['::error::The fix run ended done with no commits, though the workflow\'s build and tests pass.'],
     };
   }
@@ -246,6 +248,7 @@ await runIfMain(import.meta.url, env => {
     agentOutcome: env.AGENT_OUTCOME,
     testsOutcome: env.TESTS_OUTCOME,
     secretValues: knownSecrets(env.SECRET_VALUES),
+    transcript: env,
   });
   // wx: a file already at the path is someone else's, so writing fails rather than replacing it.
   fs.writeFileSync(planFile, `${JSON.stringify({ issue: Number(env.FACTORY_ISSUE), ...plan }, null, 2)}\n`, { flag: 'wx' });

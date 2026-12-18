@@ -104,6 +104,19 @@ test('a network failure or a bad endpoint warns instead of failing the job', asy
   assert.match(bad.lines[0], /^::warning::.*R2_ENDPOINT must be/);
 });
 
+for (const [action, posters] of [['spec-agent', ['Check and post the round']], ['implement', ['Check the run and plan what to post', 'Post the run']], ['review', ['Check and keep the findings']]]) {
+  test(`${action}: the steps that post the run get the transcript's key and whether it was kept`, () => {
+    const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
+    const steps = text.split(/\n    - /).slice(1);
+    for (const name of posters) {
+      const step = steps.find(s => s.startsWith(`name: ${name}\n`));
+      assert.ok(step, name);
+      assert.match(step, /^ {8}TRANSCRIPT_KEPT: \$\{\{ steps\.transcript\.outputs\.kept \}\}$/m, name);
+      assert.match(step, /^ {8}TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}$/m, name);
+    }
+  });
+}
+
 for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['review', 'Run the reviewer']]) {
   test(`${action}: only the upload step, after the agent and whatever it did, sees the R2 inputs`, () => {
     const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
@@ -118,6 +131,8 @@ for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['imple
     for (const name of R2_SETTINGS) assert.match(upload, new RegExp(`${name}: \\$\\{\\{ inputs\\.r2-`), name);
     assert.match(upload, /upload-transcript\.mjs" "\$RUNNER_TEMP\/agent\/transcript\.jsonl"/);
     const role = steps.find(({ name }) => name === agentStep).step.match(/AGENT_ROLE: (\S+)/)[1];
-    assert.match(upload, new RegExp(`AGENT_ROLE: ${role}\\n`), 'the same role as the agent');
+    // The implement action names the run kind, implement or fix, so a fix run's key says so.
+    const keyRole = action === 'implement' ? '\\$\\{\\{ inputs\\.mode \\}\\}' : role;
+    assert.match(upload, new RegExp(`AGENT_ROLE: ${keyRole}\\n`), 'the agent\'s role, or the run kind');
   });
 }

@@ -111,6 +111,8 @@ runs:
         ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
         HEAD_SHA: ${{ steps.trigger.outputs.head-sha }}
         BASE_SHA: ${{ steps.trigger.outputs.base-sha }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}
           ${{ inputs.otel-headers }}

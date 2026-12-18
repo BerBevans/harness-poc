@@ -806,6 +806,9 @@ jobs:
           AGENT_OUTCOME: ${{ steps.agent.outcome }}
           PR_NUMBER: '2'
           ISSUE_NUMBER: '1'
+          # The probe keeps no transcript.
+          TRANSCRIPT_KEPT: ''
+          TRANSCRIPT_KEY: ''
           SECRET_VALUES: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           node "$GITHUB_WORKSPACE/plugins/factory-harness/ci/review-post.mjs" .factory/run "$RUNNER_TEMP/review"
