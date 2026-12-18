@@ -124,6 +124,8 @@ runs:
         AGENT_OUTCOME: ${{ steps.agent.outcome }}
         ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
         SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}
           ${{ inputs.otel-headers }}

@@ -30,7 +30,7 @@ Run in a login shell so `~/.profile` applies. The build tests need .NET, and ins
 
 - From `plugins/factory-harness/hooks`: `node --test "test/*.test.mjs"` and `node --test "test/integration/*.test.mjs"`
 - From `plugins/factory-harness/ci`: `node --test "test/*.test.mjs"`
-- From the repo root: `node --test "build/test/*.test.mjs"` and `node --test "workstation/claude/*.test.mjs"`
+- From the repo root: `node --test "build/test/*.test.mjs"`, `node --test "workstation/claude/*.test.mjs"` and `node --test "workstation/transcripts/*.test.mjs"`
 
 ## Gotchas
 

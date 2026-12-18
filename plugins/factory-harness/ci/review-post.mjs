@@ -6,13 +6,14 @@
 // Usage: node review-post.mjs <run folder> <artifact folder>
 // Environment: AGENT_OUTCOME (the agent step's outcome), PR_NUMBER, ISSUE_NUMBER, GITHUB_SHA (the
 // merge commit reviewed), HEAD_SHA (the PR's head, which the owner's review comments attach to),
-// BASE_SHA (the merge commit's first parent), SECRET_VALUES (as for spec-post.mjs),
-// GITHUB_STEP_SUMMARY.
+// BASE_SHA (the merge commit's first parent), SECRET_VALUES, TRANSCRIPT_KEPT and TRANSCRIPT_KEY (as
+// for spec-post.mjs), GITHUB_STEP_SUMMARY.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { runIfMain } from './lib/pull-request.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
+import { withTranscriptNote } from './lib/transcript.mjs';
 
 export const SEVERITIES = ['blocking', 'should-fix', 'nit'];
 export const AREAS = ['security', 'correctness', 'tests', 'compatibility', 'spec', 'design', 'readability'];
@@ -66,7 +67,7 @@ export async function run({ dir, artifactDir, env }) {
   const summary = text => env.GITHUB_STEP_SUMMARY && fs.appendFileSync(env.GITHUB_STEP_SUMMARY, `${heading}\n\n${text}\n`);
 
   if (result.problem) {
-    summary(`The review didn't finish: ${result.problem}.`);
+    summary(withTranscriptNote(`The review didn't finish: ${result.problem}.`, env));
     return { passed: false, lines: [`::error::The review didn't finish: ${result.problem}.`] };
   }
   fs.mkdirSync(artifactDir, { recursive: true });

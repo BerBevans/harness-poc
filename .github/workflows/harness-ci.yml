@@ -53,6 +53,9 @@ jobs:
       - name: Workstation hook tests
         run: node --test "workstation/claude/*.test.mjs"
 
+      - name: Workstation transcript tool tests
+        run: node --test "workstation/transcripts/*.test.mjs"
+
       - name: Integration tests against the sample consumer
         working-directory: plugins/factory-harness/hooks
         run: node --test "test/integration/*.test.mjs"

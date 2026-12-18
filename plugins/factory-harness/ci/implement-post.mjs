@@ -162,7 +162,7 @@ async function post({ planFile, env, client, issue, push, kind }) {
     if (env.PLAN_OUTCOME !== 'success') throw new Error('The plan step didn\'t succeed.');
     plan = readPlan(planFile, issue);
   } catch {
-    await client.comment(issue, withMarker(failureComment('the step that checks its work failed, so there was nothing safe to post', false), { kind, outcome: null, head: null }));
+    await client.comment(issue, withMarker(failureComment('the step that checks its work failed, so there was nothing safe to post', false, env), { kind, outcome: null, head: null }));
     const drafted = await draftOpenPull(client, branch);
     return { passed: false, lines: ['::error::No valid plan, so only a failure comment was posted.', ...(drafted ? [drafted] : [])] };
   }
