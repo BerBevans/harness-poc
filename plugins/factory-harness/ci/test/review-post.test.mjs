@@ -81,3 +81,10 @@ test('the prompt names the output file, every severity and area, and the no-find
   assert.ok(prompt.includes('`[blocking, security]`'), 'the finding for an instruction planted in the PR');
   assert.ok(prompt.includes('`git diff HEAD^1 HEAD`'));
 });
+
+// The reviewer missed #137's untested signed-out POST /lists, the second part of a two-part scenario.
+test('the prompt has every part of a scenario proved by a test that asserts it', () => {
+  assert.ok(prompt.includes('and each part of one that has several'));
+  assert.ok(prompt.includes('A test that runs the path without asserting what the part claims, or that passes whatever the code does, proves nothing.'));
+  assert.ok(prompt.includes('A scenario or part with no such test is a `should-fix` in the `tests` area.'));
+});
