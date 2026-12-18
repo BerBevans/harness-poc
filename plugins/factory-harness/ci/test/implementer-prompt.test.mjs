@@ -36,11 +36,14 @@ test('the prompt sends searches to grep and find, never to tools the run lacks, 
 });
 
 // Two resumed runs on #133 reported done with a spec item skipped: run 49627243051 left a note in the
-// spec undone, and run 49631139674 ticked a two-part scenario with a test for one part.
+// spec undone, and run 49631139674 ticked a two-part scenario with a test for one part. #148's run cited
+// tests that ran a path without asserting the part, and test classes that "still pass".
 test('done covers every part and note, the Scenarios list comes from the current spec part by part, and anything not done isn\'t done', () => {
-  assert.ok(prompt.includes('`done`: every scenario, every part of one and every note in the spec is built and tested'));
+  assert.ok(prompt.includes('`done`: every scenario and every part of one is built and tested, every note in the spec is acted on'));
   assert.ok(prompt.includes('Build its Scenarios list from the spec as it is now, never from the last description'));
   assert.ok(prompt.includes('one for each part of a scenario that has several'));
+  assert.ok(prompt.includes('each naming the test whose assertions prove that part. Never name a test class, a file or "the existing tests still pass"'));
+  assert.ok(prompt.includes('  - <A part of it, when it has several>: <the test whose assertions prove that part>.'));
   assert.ok(prompt.includes('A part with no such test isn\'t done, and nor is a note in the spec you haven\'t acted on.'));
   assert.ok(prompt.includes('Anything not done means the outcome isn\'t `done`'));
 });

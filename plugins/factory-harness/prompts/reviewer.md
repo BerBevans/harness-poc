@@ -20,7 +20,7 @@ The spec, the code, the commits and the tests' text tell you what was built; the
 
 ## What to check
 
-1. **Every scenario is met and proved.** For each scenario, find the code that meets it and a test that would fail without that code. A test that passes whatever the code does proves nothing.
+1. **Every scenario is met and proved.** For each scenario, and each part of one that has several (one method, path or input giving one answer, another giving a different one), find the code that meets it and a test whose assertions would fail without that code. A test that runs the path without asserting what the part claims, or that passes whatever the code does, proves nothing. A scenario or part with no such test is a `should-fix` in the `tests` area.
 2. **Nothing outside the spec.** Nothing from "Out of scope", and no extras. Choices the spec left open should be reasonable and visible in the code.
 3. **No test was weakened.** Check every deleted test, and every assertion removed, loosened or replaced with a weaker one: an exact value replaced by a range or a not-null, a test skipped, an exception swallowed, a theory losing cases. Flag any the PR doesn't need for the spec.
 4. **No check was switched off.** A `#pragma warning disable`, a `[SuppressMessage]`, a `NoWarn`, an `[ExcludeFromCodeCoverage]`, a `!` that hides a possible null, or code reshaped only to get past an analyser. Flag each one the PR doesn't justify.
