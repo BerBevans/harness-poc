@@ -36,7 +36,7 @@ runs:
         private-key: ${{ inputs.app-private-key }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ steps.repo.outputs.name }}
-        # Not Contents, so this token can't read or change the scenarios.
+        # Not Contents, so this token can't change the scenarios or read their files. It can read the runs' logs.
         permission-actions: write
 
     - name: Ask for the draft

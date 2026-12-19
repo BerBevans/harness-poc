@@ -107,7 +107,6 @@ test('a good round replaces the body, then comments', async t => {
   const api = fakeApi();
   const result = await run({ dir: runFolder(t), env: env(), fetchImpl: api.fetchImpl });
   assert.equal(result.passed, true);
-  assert.equal(result.outcome, 'questions');
   assert.deepEqual(api.calls.map(call => `${call.method} ${call.url}`), [
     'GET https://api.test/repos/o/r/issues/4',
     'PATCH https://api.test/repos/o/r/issues/4',
@@ -126,6 +125,14 @@ test('the run passes the owner\'s size approval on to the size check', async t =
   assert.match(refused.calls[0].body, /over the 250-line aim/);
 });
 
+test('the outcome is written for the workflow only when the round is posted', async t => {
+  const GITHUB_OUTPUT = path.join(runFolder(t), 'output');
+  await run({ dir: runFolder(t), env: env({ GITHUB_OUTPUT, AGENT_OUTCOME: 'failure' }), fetchImpl: fakeApi().fetchImpl });
+  assert.equal(fs.existsSync(GITHUB_OUTPUT), false);
+  await run({ dir: runFolder(t), env: env({ GITHUB_OUTPUT }), fetchImpl: fakeApi().fetchImpl });
+  assert.equal(fs.readFileSync(GITHUB_OUTPUT, 'utf8'), 'outcome=questions\n');
+});
+
 test('a failed agent run or a bad file leaves the body alone and posts only a failure comment', async t => {
   for (const [overrides, files, problem] of [
     [{ AGENT_OUTCOME: 'failure' }, {}, 'the agent run failed or reached its turn cap'],
@@ -134,7 +141,6 @@ test('a failed agent run or a bad file leaves the body alone and posts only a fa
     const api = fakeApi();
     const result = await run({ dir: runFolder(t, files), env: env(overrides), fetchImpl: api.fetchImpl });
     assert.equal(result.passed, false);
-    assert.equal(result.outcome, undefined, 'no holdouts are asked for');
     assert.deepEqual(api.calls.map(call => call.method), ['POST']);
     assert.equal(api.calls[0].body, failureComment(problem));
   }

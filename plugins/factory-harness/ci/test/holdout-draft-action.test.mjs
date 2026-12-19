@@ -24,7 +24,7 @@ test('the agent has no GitHub token, and only its step and the secret check see 
     ['Run the holdout drafter', 'Check the draft and open its PR']);
 });
 
-test('the request starts the workflow the docs name, with a token that can\'t read the scenarios', () => {
+test('the request starts the workflow the docs name, with a token for Actions only', () => {
   const request = fs.readFileSync(path.join(ROOT, 'actions/holdout-request/action.yml'), 'utf8');
   const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
   const workflow = request.match(/gh workflow run (\S+)/)[1];
@@ -36,7 +36,7 @@ test('the request starts the workflow the docs name, with a token that can\'t re
   }
 });
 
-test('the spec action reports the outcome the posting step wrote', () => {
+test('the spec action passes on the posting step\'s outcome', () => {
   const spec = fs.readFileSync(path.join(ROOT, 'actions/spec-agent/action.yml'), 'utf8');
   assert.match(spec, /value: \$\{\{ steps\.post\.outputs\.outcome \}\}/);
   assert.match(spec, /- name: Check and post the round\n {6}id: post\n/);

@@ -135,7 +135,7 @@ async function send(method, url, token, body, fetchImpl) {
   if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${method} ${url}.`);
 }
 
-/** Checks and posts the round. Resolves to { passed, lines }, with the outcome once it's posted. */
+/** Checks and posts the round. Resolves to { passed, lines }, and writes the outcome to GITHUB_OUTPUT once it's posted. */
 export async function run({ dir, env, fetchImpl = fetch }) {
   if (!/^\d+$/.test(env.ISSUE_NUMBER ?? '')) throw new Error(`ISSUE_NUMBER must be an issue number, not "${env.ISSUE_NUMBER}".`);
   const issueUrl = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${env.ISSUE_NUMBER}`;
@@ -158,13 +158,12 @@ export async function run({ dir, env, fetchImpl = fetch }) {
   }
   await send('PATCH', issueUrl, env.GITHUB_TOKEN, { body }, fetchImpl);
   await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: result.comment }, fetchImpl);
-  return { passed: true, outcome: result.outcome, lines: [`Posted the spec and a comment: ${result.outcome}, about ${result.estimatedLines} lines.`] };
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `outcome=${result.outcome}\n`);
+  return { passed: true, lines: [`Posted the spec and a comment: ${result.outcome}, about ${result.estimatedLines} lines.`] };
 }
 
-await runIfMain(import.meta.url, async env => {
+await runIfMain(import.meta.url, env => {
   const [dir] = process.argv.slice(2);
   if (!dir) throw new Error('Usage: spec-post.mjs <run folder>');
-  const result = await run({ dir, env });
-  if (env.GITHUB_OUTPUT && result.outcome) fs.appendFileSync(env.GITHUB_OUTPUT, `outcome=${result.outcome}\n`);
-  return result;
+  return run({ dir, env });
 });
