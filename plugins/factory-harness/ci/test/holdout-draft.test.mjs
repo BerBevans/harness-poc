@@ -95,6 +95,8 @@ test('a redraft says which scenarios it added, changed or removed', () => {
   const before = [scenario(1), scenario(2), scenario(3)].join('\n\n');
   const after = [scenario(1), scenario(2).replace('an owner', 'a helper'), scenario(4)].join('\n\n');
   assert.match(changeNote(before, after), /\n\n- Added: 4\n- Changed: 2\n- Removed: 3$/);
+  assert.match(changeNote(`My note\n\n${before}`, after), /- Removed: 3\n- Changed: the text outside the numbered scenarios$/);
+  assert.match(changeNote(scenario(1), 'None: too small to test.'), /- Removed: 1\n- Changed: the text outside/);
 });
 
 test('a PR merged or closed while the agent ran isn\'t written to', async t => {
