@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FIXED_PATH, GIT_SUBCOMMANDS, IMPLEMENTER_ALLOWED_TOOLS, VERBS, launcherScript, writeLauncher } from '../factory-launcher.mjs';
+import { FIXED_PATH, GIT_SUBCOMMANDS, IMPLEMENTER_ALLOWED_TOOLS, NO_ARGUMENTS, VERBS, launcherScript, writeLauncher } from '../factory-launcher.mjs';
 import { parseAllowedTools } from '../run-agent.mjs';
 
 const SHA = 'b'.repeat(40);
@@ -31,12 +31,13 @@ function setUp(t) {
 test('each verb runs its script with the fixed node, environment and folder, whatever the agent set', t => {
   const s = setUp(t);
   for (const [verb, script] of Object.entries(VERBS)) {
-    const args = verb === 'lines' ? ['lines'] : [verb, 'Product.Tests'];
+    const bare = NO_ARGUMENTS.includes(verb);
+    const args = bare ? [verb] : [verb, 'Product.Tests'];
     const result = s.factory(args);
     assert.equal(result.status, 0, result.stderr);
     const seen = JSON.parse(result.stdout);
     assert.equal(seen.script, path.join(s.ciDir, script));
-    assert.deepEqual(seen.args, verb === 'lines' ? [] : args, 'lines takes no arguments, so passes none on');
+    assert.deepEqual(seen.args, bare ? [] : args, 'lines and scenarios take no arguments, so pass none on');
     assert.equal(seen.cwd, s.repo);
     assert.deepEqual(seen.env, {
       PATH: FIXED_PATH, HOME: '/home/runner', CI: 'true', FACTORY_REPO: s.repo, FACTORY_BASE_SHA: SHA, FACTORY_ISSUE: '35',
@@ -53,12 +54,12 @@ test('arguments pass through as they are, never evaluated', t => {
   assert.equal(fs.existsSync(path.join(s.root, 'pwned')), false);
 });
 
-test('no verb, an unknown verb or arguments after lines print the usage and exit 2', t => {
+test('no verb, an unknown verb or arguments after lines or scenarios print the usage and exit 2', t => {
   const s = setUp(t);
-  for (const args of [[], ['dotnet'], ['Build'], ['lines', '--all']]) {
+  for (const args of [[], ['dotnet'], ['Build'], ['lines', '--all'], ['scenarios', 'x']]) {
     const result = s.factory(args);
     assert.equal(result.status, 2, JSON.stringify(args));
-    assert.match(result.stderr, /Usage: factory build\|test\|format\|ef-migration\|lines/);
+    assert.match(result.stderr, /Usage: factory build\|test\|format\|ef-migration\|lines\|scenarios/);
     assert.equal(result.stdout, '');
   }
 });

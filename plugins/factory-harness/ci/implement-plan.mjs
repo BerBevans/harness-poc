@@ -29,6 +29,7 @@ import { holdsMarker, RUN_KINDS } from './lib/run-marker.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 import { withTranscriptNote } from './lib/transcript.mjs';
+import { citationProblems, testMethodNames } from './lib/scenario-citations.mjs';
 
 export const OUTCOMES = ['done', 'blocked', 'too-big'];
 const RUN_FOLDER = '.factory/run';
@@ -184,6 +185,10 @@ export const NOTHING_CHANGED_NOTE = 'The fix run changed nothing, and the workfl
 
 export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass after the agent finished, so the PR is a draft.';
 
+// The problems name only identifiers and line numbers; the PR description they come from was scanned for secrets.
+export const citationsNote = problems => 'The PR description\'s Scenarios list doesn\'t cite an existing test method on every ' +
+  `line, so the PR is a draft: ${problems.join('; ')}.`;
+
 /** Decides the plan. Returns { plan, lines }, the lines for the job log. */
 export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues, transcript = {} }) {
   let commits = {};
@@ -223,15 +228,20 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
 
   const dirty = done && uncommitted(repo);
   const testsFailed = done && (testsOutcome !== 'success' || dirty);
+  const citations = done ? citationProblems(outputs.prBody, testMethodNames(repo, commits.head)) : [];
+  const notes = [testsFailed && (dirty ? UNCOMMITTED_NOTE : FAILED_TESTS_NOTE), citations.length > 0 && citationsNote(citations)].filter(Boolean);
   return {
     plan: {
       head: commits.head,
       push: true,
-      pr: { draft: !done || testsFailed, body: outputs.prBody },
-      comment: testsFailed ? `${outputs.comment}\n\n${dirty ? UNCOMMITTED_NOTE : FAILED_TESTS_NOTE}` : outputs.comment,
+      pr: { draft: !done || notes.length > 0, body: outputs.prBody },
+      comment: [outputs.comment, ...notes].join('\n\n'),
       outcome: outputs.outcome,
     },
-    lines: [`Planned: ${outputs.outcome}, ${plural(commits.commits, 'commit')}${testsFailed ? ', tests failed, so a draft' : ''}.`],
+    lines: [
+      `Planned: ${outputs.outcome}, ${plural(commits.commits, 'commit')}${testsFailed ? ', tests failed' : ''}${citations.length > 0 ? ', Scenarios citations failed' : ''}${notes.length > 0 ? ', so a draft' : ''}.`,
+      ...citations.map(problem => `::warning::${problem}.`),
+    ],
   };
 }
 

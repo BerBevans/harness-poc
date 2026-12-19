@@ -42,15 +42,16 @@ test('done covers every part and note, the Scenarios list comes from the current
   assert.ok(prompt.includes('`done`: every scenario and every part of one is built and tested, every note in the spec is acted on'));
   assert.ok(prompt.includes('Build its Scenarios list from the spec as it is now, never from the last description'));
   assert.ok(prompt.includes('one for each part of a scenario that has several'));
-  assert.ok(prompt.includes('each naming the test whose assertions prove that part. Never name a test class, a file or "the existing tests still pass"'));
+  assert.ok(prompt.includes('each naming in backticks the test whose assertions prove that part, as it is named in the test file now, never as the spec or the last description names it. After the colon on each line, put only test names in backticks, and repeat a test\'s name on every line it proves, never "same test". Never name a test class, a file or "the existing tests still pass"'));
+  assert.ok(prompt.includes('Before ending `done`, run `factory scenarios` and fix every line it names'));
   assert.ok(prompt.includes('  - <A part of it, when it has several>: <the test whose assertions prove that part>.'));
   assert.ok(prompt.includes('A part with no such test isn\'t done, and nor is a note in the spec you haven\'t acted on.'));
   assert.ok(prompt.includes('Anything not done means the outcome isn\'t `done`'));
 });
 
-test('every factory verb the prompt names is one the wrapper takes, apart from lines', () => {
+test('every factory verb the prompt names is one the wrapper takes, apart from lines and scenarios', () => {
   const verbs = [...new Set([...prompt.matchAll(/`factory ([a-z-]+)/g)].map(match => match[1]))].sort();
-  assert.deepEqual(verbs, ['build', 'ef-migration', 'format', 'lines', 'test']);
+  assert.deepEqual(verbs, ['build', 'ef-migration', 'format', 'lines', 'scenarios', 'test']);
   assert.doesNotThrow(() => parseRequest(['build']));
   assert.doesNotThrow(() => parseRequest(['test']));
   assert.doesNotThrow(() => parseRequest(['format', 'src/A.cs']));
