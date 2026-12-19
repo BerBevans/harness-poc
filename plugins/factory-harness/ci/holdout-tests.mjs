@@ -31,6 +31,7 @@ async function changedIssue(repo, { before, after }) {
 const buildInput = ({ issue, title, spec, scenarios, file }) => [
   `# Product issue #${issue}: ${title}`, '',
   `- Your test file: \`${file}\`, with the class \`${testClass(issue)}\`. ${fs.existsSync(file) ? 'It exists already: update it.' : 'It doesn\'t exist yet.'}`,
+  `- The build command: \`factory build ${path.posix.dirname(file)}\``,
   '- The product\'s code, as it is before this change: `product/`', '',
   '## The approved scenarios', '', scenarios.trim(), '', '## The public spec', '', spec.trim(), '',
 ].join('\n');
