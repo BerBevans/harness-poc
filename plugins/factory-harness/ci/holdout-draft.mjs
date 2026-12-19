@@ -75,13 +75,14 @@ const sections = text => {
 export function changeNote(before, after) {
   const [was, is] = [sections(before), sections(after)];
   const list = (label, numbers) => (numbers.length > 0 ? [`- ${label}: ${numbers.join(', ')}`] : []);
+  const intro = text => text.slice(0, headings(text)[0]?.index).trim();
   const lines = [
     ...list('Added', [...is.keys()].filter(n => !was.has(n))),
     ...list('Changed', [...is.keys()].filter(n => was.has(n) && was.get(n) !== is.get(n))),
     ...list('Removed', [...was.keys()].filter(n => !is.has(n))),
+    ...(intro(before) === intro(after) ? [] : ['- Changed: the text outside the numbered scenarios']),
   ];
-  return ['The spec was refined, so the scenarios were redrafted. Check that your own edits are still there.', '',
-    ...(lines.length > 0 ? lines : ['- Only text outside the numbered scenarios changed.'])].join('\n');
+  return ['The scenarios were redrafted. Check that your own edits are still there.', '', ...(lines.length > 0 ? lines : ['- Only spacing changed.'])].join('\n');
 }
 
 /** Reads the spec and any current draft. Resolves to { passed, lines, run } and writes run to GITHUB_OUTPUT. */
