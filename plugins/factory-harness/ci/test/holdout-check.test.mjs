@@ -22,11 +22,11 @@ function fakeGitHub(listings, dispatchStatus = 204) {
     dispatches,
     fetchImpl: async (url, options) => {
       if (options.method === 'POST') {
-        assert.equal(url, 'https://api/repos/o/private/dispatches');
+        assert.equal(url, 'https://api/repos/o/private/actions/workflows/holdouts.yml/dispatches');
         dispatches.push(JSON.parse(options.body));
         return { ok: dispatchStatus < 300, status: dispatchStatus };
       }
-      assert.match(url, /^https:\/\/api\/repos\/o\/private\/actions\/workflows\/holdouts\.yml\/runs\?event=repository_dispatch/);
+      assert.match(url, /^https:\/\/api\/repos\/o\/private\/actions\/workflows\/holdouts\.yml\/runs\?event=workflow_dispatch&branch=main&/);
       const runs = listings[Math.min(listed++, listings.length - 1)];
       return { ok: true, status: 200, json: async () => ({ workflow_runs: runs }) };
     },
@@ -43,7 +43,7 @@ test('a push starts a run for the PR\'s head commit and waits for its result', a
   const request = `${KEY}77-1`;
   const github = fakeGitHub([[], [], [aRun(request, 'queued')], [aRun(request, 'in_progress')], [aRun(request, 'completed', 'success')]]);
   const result = await check({ github });
-  assert.deepEqual(github.dispatches, [{ event_type: 'holdouts', client_payload: { request, sha: SHA } }]);
+  assert.deepEqual(github.dispatches, [{ ref: 'main', inputs: { request, sha: SHA } }]);
   assert.equal(result.passed, true);
 });
 
@@ -64,7 +64,7 @@ test('rerunning the job starts a new run and ignores the old result', async () =
   const old = aRun(`${KEY}77-1`, 'completed', 'failure');
   const github = fakeGitHub([[old], [aRun(`${KEY}77-2`, 'completed', 'success'), old]]);
   const result = await check({ github, GITHUB_RUN_ATTEMPT: '2' });
-  assert.equal(github.dispatches[0].client_payload.request, `${KEY}77-2`);
+  assert.equal(github.dispatches[0].inputs.request, `${KEY}77-2`);
   assert.equal(result.passed, true);
 });
 

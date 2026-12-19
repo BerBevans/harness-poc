@@ -2,7 +2,7 @@ name: Holdout check
 description: >
   Runs a factory PR's holdout tests in a private repo and reports only pass or fail. Call it from a
   workflow triggered by pull_request_target; it refuses any other event. It never checks out or runs
-  the PR's code: the private repo's holdouts.yml does that, started by a repository dispatch.
+  the PR's code: the private repo's holdouts.yml does that, started by a workflow dispatch.
   Any PR that isn't from one of the repo's own factory branches passes without a run.
 
 inputs:
@@ -10,7 +10,7 @@ inputs:
     description: The private repo holding the holdouts, as owner/name. Its owner must be this repo's owner.
     required: true
   app-client-id:
-    description: The test App's Client ID. It needs Contents read and write and Actions read on the private repo only.
+    description: The test App's Client ID. It needs Actions read and write on the private repo only.
     required: true
   app-private-key:
     description: The test App's private key.
@@ -36,8 +36,8 @@ runs:
         private-key: ${{ inputs.app-private-key }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ steps.repo.outputs.name }}
-        permission-contents: write
-        permission-actions: read
+        # Not Contents, so this token can't change the scenarios or read their files. It can read the runs' logs.
+        permission-actions: write
 
     - name: Run the holdouts and wait
       shell: bash

@@ -138,12 +138,12 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
           app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
 ```
 
-- **The private repo does the work.** The check sends a `holdouts` repository dispatch with the PR's head commit, and waits for the private repo's `holdouts.yml` to finish. That workflow's `run-name` must be `Holdouts ` followed by the dispatch's `request`, which is how the check finds its run. It must build the PR's image in a job with no token permissions, secrets or checkout of the private repo, and run it in another, on a network with no way out: the PR's code could otherwise read the scenarios and send them somewhere.
+- **The private repo does the work.** The check starts the private repo's `holdouts.yml` on `main` by workflow dispatch, with the inputs `request` and `sha` (the PR's head commit), and waits for it to finish. That workflow's `run-name` must be `Holdouts ` followed by `request`, which is how the check finds its run. It must build the PR's image in a job with no token permissions, secrets or checkout of the private repo, and run it in another, on a network with no way out: the PR's code could otherwise read the scenarios and send them somewhere.
 - **The public log never says why a holdout failed.** It links to the private run, which only the owner can open.
 - **One result per commit.** A label event takes the commit's existing result, so adding a label later can't turn a failure into a pass. Two events arriving together can each start a run. Rerun the job to run the holdouts again after correcting one.
 - **Only the repo's own `factory/issue-<N>` branches have holdouts.** Any other PR passes without a run or a token.
 - **Keep it out of the `Build` workflow,** whose failures start the fix loop: a fix run told only that a holdout failed could only guess.
-- **The test App needs Contents read and write and Actions read,** and must be installed on the private repo only. Its key is a secret in the product repo, so it is safe only while no factory App can change a workflow, as for the Claude token.
+- **The test App needs Actions read and write,** and must be installed on the private repo only. The check's token gets nothing else, so it can't change the scenarios or read their files. It can still read the private runs' logs, which name the tests and show failures, and start, cancel or delete runs. If the App has more permissions than that, its key can still mint a token with them. Its key is a secret in the product repo, so it is safe only while no factory App can change a workflow, as for the Claude token.
 - **It tests the PR's head commit, not its merge with `main`,** so a branch behind `main` can pass and still break once merged.
 
 The build-settings and test-results checks run in the product repo's build workflow. That workflow is triggered by `pull_request`, because building runs the PR's code:
