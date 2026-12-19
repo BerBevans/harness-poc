@@ -336,6 +336,7 @@ jobs:
 ```
 
 - **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that step fails, the job fails but the round stands. Leave it out in a repo with no holdouts.
+- **The spec names what people see on each page:** its address, field labels, button text and messages. Holdout tests are written before the page exists, so those names are all they have to find things by.
 - **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end the job with the reason in the log.
 - **The agent reads only trusted text:** `ci/factory-trigger.mjs` builds `.factory/run/input.md` from the API, with the comments by the owner and the factory Apps, each App headed with its role, and says how many others it left out. Every factory App counts, so a round reads a blocked implementer's questions.
 - **Its instructions are `prompts/spec-agent.md`,** sent as the prompt, because the deny list keeps the agent out of the plugin folder. It may write only under `.factory/run/`.
