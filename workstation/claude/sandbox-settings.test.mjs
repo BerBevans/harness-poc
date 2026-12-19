@@ -28,7 +28,7 @@ const expected = {
     autoAllowBashIfSandboxed: true,
     filesystem: {
       // Credentials agents don't need, in both homes.
-      denyRead: sorted(['~', win].flatMap(home => ['.ssh', '.aws', '.azure', '.claude/.credentials.json'].map(p => `${home}/${p}`))),
+      denyRead: sorted(['~', win].flatMap(home => ['.ssh', '.aws', '.azure', '.claude/.credentials.json', '.config/claude-telemetry'].map(p => `${home}/${p}`))),
       allowWrite: sorted(['~/.npm', '~/.cache/agent-nuget', ...twin]),
       // The git guardrails, and the hooks and config of every writable repo: a planted hook would
       // run unsandboxed the next time Ben uses git there. Then what runs unsandboxed at the next
