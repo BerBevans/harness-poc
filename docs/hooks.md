@@ -441,7 +441,7 @@ jobs:
 ```
 
 - **Merging the PR approves the tests.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
-- **The agent can write one file,** `Issue<N>Tests.cs` in the test project, and `ci/holdout-tests.mjs` puts only that file in the PR. The helpers the tests share are the owner's to change.
+- **The agent can write one file,** `Issue<N>Tests.cs` in the test project, and `ci/holdout-tests.mjs` puts only that file in the PR. The helpers the tests share are the owner's to change. The PR lists each scenario, or part of one, that the agent couldn't test. A `Not tested` comment the script can't read fails the run, so no gap goes unlisted.
 - **Every scenario has a test or a stated reason it has none,** which the PR lists. A name the public spec doesn't give is such a reason: the agent must not guess.
 - **The agent compiles its tests but can't run them.** It builds in the same container as the implementer, so the private repo needs a `Dockerfile` with the pinned SDK image as its `build` stage, matching `global.json`.
 - **The PR says how the tests did against the product's `main`.** The action starts `holdouts.yml` on the PR's branch with the inputs `request`, `sha`, `issue` and `report-pr`. With `report-pr` set, that workflow must run the issue's tests with a TRX logger, let them fail, and call `actions/holdout-report` in a job with pull-requests write. Most should fail, because the feature isn't built yet, and nothing blocks the merge.

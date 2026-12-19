@@ -79,7 +79,7 @@ test('new tests go in a PR the owner reviews, and a holdout run on its branch re
   const { passed, calls, sent } = await write(t);
   assert.equal(passed, true);
   assert.deepEqual(calls, ['POST git/refs', `PUT contents/${FILE}`, 'POST pulls', 'POST pulls/12/requested_reviewers', DISPATCH]);
-  assert.match(sent[2].body.body, /- \*\*2:\*\* the spec doesn't name the button\./);
+  assert.match(sent[2].body.body, /- \*\*Scenario 2:\*\* the spec doesn't name the button\./);
   assert.deepEqual(sent[4].body, { ref: 'tests/issue-5', inputs: { request: 'tests-issue-5-77', sha: COMMIT, issue: '5', 'report-pr': '12' } });
 });
 
@@ -144,6 +144,19 @@ test('every scenario needs a test or a reason, in a class the holdout run finds'
   assert.match(problem(code(trait(1), trait(2), '[Fact(Skip = "later")]')), /skips/);
   assert.match(problem(code(trait(1), trait(2)).replace('Issue5Tests', 'Issue55Tests')), /no class Issue5Tests/);
   assert.match(problem(code(trait(1), trait(2)).replace('namespace P;', '')), /no class Issue5Tests in a namespace/);
+});
+
+test('a scenario tested only in part lists the rest in the PR', async t => {
+  const part = '// Not tested: scenario 1, the Helper role: the app has no Helper.';
+  const { passed, sent } = await write(t, {}, code(part, trait(1), trait(2)));
+  assert.equal(passed, true);
+  assert.match(sent.find(({ body }) => body?.title).body.body, /## Not tested\n\n- \*\*Scenario 1, the Helper role:\*\* the app has no Helper\.\n/);
+
+  const problem = (...lines) => testProblem(code(...lines), { issue: 5, scenarios: SCENARIOS });
+  assert.match(problem(part, trait(2)), /no test for scenario 1/);
+  for (const line of ['// Not tested: the Helper role.', '// not tested: scenario 1: why', '// Not tested: scenario 1 (the Helper role): why', 'Act(); // Not tested: scenario 1: why']) {
+    assert.match(problem(line, trait(1), trait(2)), /the PR would leave it out/, line);
+  }
 });
 
 test('a failed run, a failed build or a bad file posts nothing', async t => {
