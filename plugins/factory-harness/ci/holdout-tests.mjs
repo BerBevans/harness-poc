@@ -71,12 +71,15 @@ export const untestedScenarios = text =>
 
 /** What's wrong with the test file, or null. Every scenario must have a test or a reason it has none. */
 export function testProblem(text, { issue, scenarios }) {
-  if (!/^namespace [\w.]+;/m.test(text) || !new RegExp(`\\bclass ${testClass(issue)}\\b`).test(text)) {
+  const live = text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+  if (!/^namespace [\w.]+;/m.test(live) || !new RegExp(`\\bclass ${testClass(issue)}\\b`).test(live)) {
     return `it has no class ${testClass(issue)} in a namespace, so a holdout run wouldn't find its tests`;
   }
-  if (/\bSkip\w*\s*=/.test(text)) return 'it skips a test';
+  // A holdout run picks tests by this class's name, so one in another class, nested or not, would never run.
+  if (numbers(live, /\bclass\s+([A-Za-z_]\w*)/g).length > 1) return 'it declares more than one class, and a holdout run includes only the issue\'s own';
+  if (/\bSkip\w*\s*=/.test(live)) return 'it skips a test';
   const wanted = numbers(scenarios, /^### (\d+)\. /gm);
-  const tested = numbers(text, /\[Trait\("Scenario", "(\d+)"\)\]/g);
+  const tested = numbers(live, /\[Trait\("Scenario", "(\d+)"\)\]/g);
   const untested = untestedScenarios(text);
   const named = [...tested, ...untested.map(({ number }) => number)];
   const unknown = named.filter(number => !wanted.includes(number));
