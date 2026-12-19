@@ -6,16 +6,16 @@
 // run; so does rerunning this job, which is how a corrected holdout gets a new result.
 //
 // Usage: node holdout-check.mjs
-// Environment: HOLDOUT_REPOSITORY (owner/name), HOLDOUT_TOKEN (contents write and actions read there;
+// Environment: HOLDOUT_REPOSITORY (owner/name), HOLDOUT_TOKEN (actions write there;
 // not needed when the PR isn't the factory's), GITHUB_EVENT_NAME (pull_request_target),
 // GITHUB_EVENT_PATH, GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT.
 
 import { readFileSync } from 'node:fs';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 
-// The holdout repo's workflow file, its dispatch type and its run name, which starts "Holdouts ".
+// The holdout repo's workflow file, the branch whose copy runs, and its run name, which starts "Holdouts ".
 const WORKFLOW = 'holdouts.yml';
-const DISPATCH_TYPE = 'holdouts';
+const BRANCH = 'main';
 const RUN_NAME = 'Holdouts ';
 
 const POLL_MS = 10_000;
@@ -39,10 +39,11 @@ export async function run({
   if (!/^[\w.-]+\/[\w.-]+$/.test(env.HOLDOUT_REPOSITORY ?? '')) throw new Error('HOLDOUT_REPOSITORY must be owner/name.');
   if (!env.HOLDOUT_TOKEN) throw new Error('HOLDOUT_TOKEN is empty, so the holdouts can\'t be started.');
 
-  const repoUrl = `${env.GITHUB_API_URL}/repos/${env.HOLDOUT_REPOSITORY}`;
-  // Newest first, as the API returns them.
+  const workflowUrl = `${env.GITHUB_API_URL}/repos/${env.HOLDOUT_REPOSITORY}/actions/workflows/${WORKFLOW}`;
+  // Newest first, as the API returns them. Only the branch this check starts counts: a dispatch can run
+  // any branch's copy of the workflow and tests.
   const findRun = async prefix => {
-    const url = `${repoUrl}/actions/workflows/${WORKFLOW}/runs?event=repository_dispatch&per_page=100`;
+    const url = `${workflowUrl}/runs?event=workflow_dispatch&branch=${BRANCH}&per_page=100`;
     const { workflow_runs: runs } = await getJson(url, env.HOLDOUT_TOKEN, fetchImpl);
     return runs.find(candidate => candidate.display_title.startsWith(prefix));
   };
@@ -53,10 +54,10 @@ export async function run({
   if (!found) {
     const request = `${commitKey}${env.GITHUB_RUN_ID}-${env.GITHUB_RUN_ATTEMPT}`;
     prefix = RUN_NAME + request;
-    const response = await fetchImpl(`${repoUrl}/dispatches`, {
+    const response = await fetchImpl(`${workflowUrl}/dispatches`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.HOLDOUT_TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ event_type: DISPATCH_TYPE, client_payload: { request, sha: pr.head.sha } }),
+      body: JSON.stringify({ ref: BRANCH, inputs: { request, sha: pr.head.sha } }),
     });
     if (!response.ok) throw new Error(`GitHub API returned ${response.status} starting the holdouts.`);
   }
