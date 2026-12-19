@@ -164,6 +164,10 @@ unset endpoint headers
 
 Windows: run `Set-ClaudeAdminTelemetry`. The admin console has no sandbox, so nothing can hide the token from that session. DPAPI encryption keeps it from WSL agents, backups and other users.
 
+### Dashboard
+
+`grafana/claude-usage.json` shows cost, sessions and tokens by origin, repository, model and practice, all from the `api_request` events. Import it in Grafana (Dashboards > New > Import) and choose the stack's `-logs` data source. Importing by hand means no token with dashboard access has to exist. This file is the source of truth: after changing the dashboard in Grafana, export it back here.
+
 Test: `claude-wsl.test.mjs` and `claude-admin.test.mjs`. The second runs only on Windows, so CI skips it.
 
 ## transcripts/ - reading the factory's transcripts

@@ -1,0 +1,469 @@
+{
+  "uid": "claude-usage",
+  "title": "Claude Code usage",
+  "tags": ["claude-code"],
+  "schemaVersion": 39,
+  "editable": true,
+  "graphTooltip": 1,
+  "description": "Cost and tokens for local and factory sessions. Source: harness-poc, workstation/grafana/claude-usage.json.",
+  "time": {"from":"now-7d","to":"now"},
+  "refresh": "",
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {"name":"logs","label":"Logs source","type":"datasource","query":"loki","regex":"/-logs$/"},
+      {
+        "name": "origin",
+        "label": "Origin",
+        "type": "custom",
+        "query": "wsl,admin,factory,unlabelled",
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".*",
+        "current": {"text":["All"],"value":["$__all"]}
+      },
+      {
+        "name": "repo",
+        "label": "Repository",
+        "type": "textbox",
+        "query": ".*",
+        "current": {"text":".*","value":".*"},
+        "description": "A regular expression. .* matches everything."
+      },
+      {
+        "name": "practice",
+        "label": "Practice",
+        "type": "textbox",
+        "query": ".*",
+        "current": {"text":".*","value":".*"},
+        "description": "A regular expression. .* matches everything."
+      },
+      {
+        "name": "model",
+        "label": "Model",
+        "type": "textbox",
+        "query": ".*",
+        "current": {"text":".*","value":".*"},
+        "description": "A regular expression. .* matches everything."
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Estimated cost",
+      "description": "At API prices. Not the subscription bill, and not how much allowance is left.",
+      "gridPos": {"x":0,"y":0,"w":5,"h":4},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range]))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {"defaults":{"color":{"mode":"fixed","fixedColor":"text"},"unit":"currencyUSD","decimals":2},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Sessions",
+      "description": "Sessions that made at least one request.",
+      "gridPos": {"x":5,"y":0,"w":4,"h":4},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "count (sum by (session_id) (count_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" [$__range])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {"defaults":{"color":{"mode":"fixed","fixedColor":"text"},"unit":"none","decimals":0},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Cost per session",
+      "description": "Estimated cost divided by sessions.",
+      "gridPos": {"x":9,"y":0,"w":5,"h":4},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])) / count (sum by (session_id) (count_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" [$__range])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {"defaults":{"color":{"mode":"fixed","fixedColor":"text"},"unit":"currencyUSD","decimals":2},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Output tokens",
+      "description": "Tokens Claude wrote.",
+      "gridPos": {"x":14,"y":0,"w":5,"h":4},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap output_tokens | __error__=\"\" [$__range]))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {"defaults":{"color":{"mode":"fixed","fixedColor":"text"},"unit":"short"},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Input read from cache",
+      "description": "Cache reads as a share of all input. Cached input is much cheaper, so a fall here usually means a rise in cost.",
+      "gridPos": {"x":19,"y":0,"w":5,"h":4},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cache_read_tokens | __error__=\"\" [$__range])) / (sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cache_read_tokens | __error__=\"\" [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cache_creation_tokens | __error__=\"\" [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap input_tokens | __error__=\"\" [$__range])))",
+          "legendFormat": ""
+        }
+      ],
+      "fieldConfig": {"defaults":{"color":{"mode":"fixed","fixedColor":"text"},"unit":"percentunit","decimals":1},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "colorMode": "none",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "textMode": "value"
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Estimated cost by origin",
+      "description": "Where sessions ran. Factory runs from before claude.origin are recognised by factory.model.",
+      "gridPos": {"x":0,"y":4,"w":12,"h":9},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "range",
+          "expr": "sum by (origin) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__interval]))",
+          "legendFormat": "{{origin}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyUSD",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 90,
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "stacking": {"mode":"normal","group":"A"},
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {"matcher":{"id":"byName","options":"wsl"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#338ced"}}]},
+          {"matcher":{"id":"byName","options":"admin"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#e76624"}}]},
+          {"matcher":{"id":"byName","options":"factory"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#00a888"}}]}
+        ]
+      },
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["sum"]},"tooltip":{"mode":"multi","sort":"desc"}},
+      "interval": "1h"
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Tokens by type",
+      "description": "Cache reads usually dwarf the rest. Click a name in the legend to see one type alone.",
+      "gridPos": {"x":12,"y":4,"w":12,"h":9},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "range",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cache_read_tokens | __error__=\"\" [$__interval]))",
+          "legendFormat": "cache read"
+        },
+        {
+          "refId": "B",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "range",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cache_creation_tokens | __error__=\"\" [$__interval]))",
+          "legendFormat": "cache write"
+        },
+        {
+          "refId": "C",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "range",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap input_tokens | __error__=\"\" [$__interval]))",
+          "legendFormat": "uncached input"
+        },
+        {
+          "refId": "D",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "range",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap output_tokens | __error__=\"\" [$__interval]))",
+          "legendFormat": "output"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 90,
+            "lineWidth": 0,
+            "barAlignment": 0,
+            "stacking": {"mode":"normal","group":"A"},
+            "showPoints": "never"
+          }
+        },
+        "overrides": [
+          {"matcher":{"id":"byName","options":"cache read"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#338ced"}}]},
+          {"matcher":{"id":"byName","options":"cache write"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#e76624"}}]},
+          {
+            "matcher": {"id":"byName","options":"uncached input"},
+            "properties": [{"id":"color","value":{"mode":"fixed","fixedColor":"#00a888"}}]
+          },
+          {"matcher":{"id":"byName","options":"output"},"properties":[{"id":"color","value":{"mode":"fixed","fixedColor":"#d28e05"}}]}
+        ]
+      },
+      "options": {"legend":{"displayMode":"table","placement":"bottom","calcs":["sum"]},"tooltip":{"mode":"multi","sort":"desc"}},
+      "interval": "1h"
+    },
+    {
+      "id": 8,
+      "type": "bargauge",
+      "title": "Cost by repository",
+      "description": "The 10 most expensive. \"none\" is a session with no known repository.",
+      "gridPos": {"x":0,"y":13,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(10, sum by (repo) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])))",
+          "legendFormat": "{{repo}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"currencyUSD","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "Cost by model",
+      "description": "Includes background requests, which can use a different model from the session.",
+      "gridPos": {"x":8,"y":13,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(10, sum by (model) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])))",
+          "legendFormat": "{{model}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"currencyUSD","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Cost by request source",
+      "description": "The main conversation compared with subagents and background requests.",
+      "gridPos": {"x":16,"y":13,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(10, sum by (query_source) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])))",
+          "legendFormat": "{{query_source}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"currencyUSD","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    },
+    {
+      "id": 11,
+      "type": "bargauge",
+      "title": "Cost per session by practice",
+      "description": "Tasks vary far more than practices do: compare similar work, and check the session count beside this.",
+      "gridPos": {"x":0,"y":21,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(10, sum by (practice) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])) / count by (practice) (sum by (practice, session_id) (count_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" [$__range]))))",
+          "legendFormat": "{{practice}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"currencyUSD","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    },
+    {
+      "id": 12,
+      "type": "bargauge",
+      "title": "Sessions by practice",
+      "description": "How much evidence is behind each practice. \"baseline\" is every session without a label.",
+      "gridPos": {"x":8,"y":21,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(10, count by (practice) (sum by (practice, session_id) (count_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" [$__range]))))",
+          "legendFormat": "{{practice}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"none","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    },
+    {
+      "id": 13,
+      "type": "bargauge",
+      "title": "Most expensive sessions",
+      "description": "Resume a local one with claude --resume and its ID.",
+      "gridPos": {"x":16,"y":21,"w":8,"h":8},
+      "datasource": {"type":"loki","uid":"${logs}"},
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {"type":"loki","uid":"${logs}"},
+          "editorMode": "code",
+          "queryType": "instant",
+          "expr": "topk(5, sum by (origin, repo, session_id) (sum_over_time({service_name=\"claude-code\"} |= \"api_request\" | label_format origin=`{{ if .claude_origin }}{{ .claude_origin }}{{ else if .factory_model }}factory{{ else }}unlabelled{{ end }}` | label_format repo=`{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else if .github_repository }}{{ regexReplaceAll \"^.*/\" .github_repository \"\" | lower }}{{ else }}none{{ end }}` | label_format practice=`{{ if .claude_practice }}{{ .claude_practice }}{{ else }}baseline{{ end }}` | origin=~\"$origin\" | repo=~\"$repo\" | practice=~\"$practice\" | model=~\"$model\" | unwrap cost_usd | __error__=\"\" [$__range])))",
+          "legendFormat": "{{origin}} {{repo}} {{session_id}}"
+        }
+      ],
+      "fieldConfig": {"defaults":{"unit":"currencyUSD","min":0,"color":{"mode":"fixed","fixedColor":"#338ced"}},"overrides":[]},
+      "options": {
+        "reduceOptions": {"calcs":["lastNotNull"],"fields":"","values":false},
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": false,
+        "namePlacement": "top",
+        "sizing": "auto",
+        "minVizHeight": 16,
+        "minVizWidth": 8
+      }
+    }
+  ]
+}
