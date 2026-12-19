@@ -67,8 +67,10 @@ export async function prepare({ dir, stateFile, env, fetchImpl = fetch, readEven
 }
 
 const numbers = (text, pattern) => [...new Set([...text.matchAll(pattern)].map(match => match[1]))];
+/** The "Not tested" lines. One may name the part of a scenario it means: "scenario 3, the second member: why". */
 export const untestedScenarios = text =>
-  [...text.matchAll(/^\s*\/\/ Not tested: scenario (\d+): (\S.*)$/gm)].map(([, number, reason]) => ({ number, reason: reason.trim() }));
+  [...text.matchAll(/^\s*\/\/ Not tested: scenario (\d+)(?:, ([^:\n]+))?: (\S.*)$/gm)]
+    .map(([, number, part, reason]) => ({ number, part, reason: reason.trim() }));
 
 /** What's wrong with the test file, or null. Every scenario must have a test or a reason it has none. */
 export function testProblem(text, { issue, scenarios }) {
@@ -85,7 +87,12 @@ export function testProblem(text, { issue, scenarios }) {
   const named = [...tested, ...untested.map(({ number }) => number)];
   const unknown = named.filter(number => !wanted.includes(number));
   if (unknown.length > 0) return `it names scenarios that don't exist: ${unknown.join(', ')}`;
-  const missing = wanted.filter(number => !named.includes(number));
+  // A line about one part doesn't excuse the rest of its scenario.
+  const covered = [...tested, ...untested.filter(({ part }) => !part).map(({ number }) => number)];
+  const missing = wanted.filter(number => !covered.includes(number));
+  if ((text.match(/\/\/\s*not tested\b/gi) ?? []).length > untested.length) {
+    return 'a "Not tested" comment isn\'t written as "// Not tested: scenario 3: the reason", so the PR would leave it out';
+  }
   if (missing.length > 0) return `it has no test for scenario ${missing.join(', ')}, and no reason why`;
   if (tested.length === 0) return `no scenario could be tested:\n${untested.map(({ number, reason }) => `${number}: ${reason}`).join('\n')}`;
   return null;
@@ -94,8 +101,8 @@ export function testProblem(text, { issue, scenarios }) {
 const prBody = ({ issue, scenarios, product, commit, untested }) => [
   `Tests for the holdout scenarios of \`${product}\` issue ${issue}. Merging this approves them.`, '',
   `They were written from [the approved scenarios](../blob/${BASE}/${scenariosPath(issue)}), \`${blobSha(scenarios).slice(0, 7)}\`, and compile. A comment will say how they do against the product's \`main\` (\`${commit.slice(0, 7)}\`).`, '',
-  '## Scenarios with no test', '',
-  ...(untested.length > 0 ? untested.map(({ number, reason }) => `- **${number}:** ${reason}`) : ['None.']), '',
+  '## Not tested', '',
+  ...(untested.length > 0 ? untested.map(({ number, part, reason }) => `- **Scenario ${number}${part ? `, ${part}` : ''}:** ${reason}`) : ['None.']), '',
 ].join('\n');
 
 /** Checks the test file, commits it to its PR and starts the run that reports on it. */
