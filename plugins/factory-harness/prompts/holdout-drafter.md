@@ -27,7 +27,7 @@ If there are current scenarios, the owner may have edited them. Keep each one's 
 Write exactly these two files, and nothing else:
 
 1. `.factory/run/scenarios.md`: the scenarios, in the format below, with no title above them. If nothing is worth holding back, write one line instead: `None: <the reason>`.
-2. `.factory/run/gaps.md`: rules you looked for that the spec doesn't state, or that can be read two ways, as a short list with what the owner would need to decide. Write `None.` if there are none. A gap never becomes a scenario, because the agent building the change was never told the rule.
+2. `.factory/run/gaps.md`: rules you looked for that the spec doesn't state, or that can be read two ways, as a short list with what the owner would need to decide. Write `None.` if there are none. A gap never becomes a scenario, because the agent building the change was never told the rule. Before you list a gap, check the spec's assumptions and out-of-scope list, and what the repo's code and tests already do. If one of them settles it, leave it out. Existing behaviour settles it only if this change leaves that behaviour alone.
 
 Never put secrets, tokens or environment values in either file. Write in plain British English, with no emoji.
 
