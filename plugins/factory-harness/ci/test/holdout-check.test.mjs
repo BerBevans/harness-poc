@@ -39,11 +39,11 @@ function check({ github = fakeGitHub([[]]), readEvent = event(), ...overrides } 
   return run({ env: env(overrides), readEvent, fetchImpl: github.fetchImpl, sleep: async ms => { clock += ms; }, now: () => clock });
 }
 
-test('a push starts a run for the PR\'s head commit and waits for its result', async () => {
+test('a push starts a run for the PR\'s issue and head commit, and waits for its result', async () => {
   const request = `${KEY}77-1`;
   const github = fakeGitHub([[], [], [aRun(request, 'queued')], [aRun(request, 'in_progress')], [aRun(request, 'completed', 'success')]]);
   const result = await check({ github });
-  assert.deepEqual(github.dispatches, [{ ref: 'main', inputs: { request, sha: SHA } }]);
+  assert.deepEqual(github.dispatches, [{ ref: 'main', inputs: { request, sha: SHA, issue: '5' } }]);
   assert.equal(result.passed, true);
 });
 

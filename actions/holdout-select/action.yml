@@ -1,0 +1,27 @@
+name: Holdout select
+description: >
+  Decides which tests a holdout run for one product issue includes, and fails if its scenarios or tests aren't
+  approved or don't match. Call it in the private holdout repo, after checking that repo out.
+
+inputs:
+  issue:
+    description: The product issue's number.
+    required: true
+  test-project:
+    description: The test project's folder, such as tests/Product.Holdouts.
+    required: true
+
+outputs:
+  filter:
+    description: The dotnet test filter for the issue's tests, or empty when the owner approved having none.
+    value: ${{ steps.select.outputs.filter }}
+
+runs:
+  using: composite
+  steps:
+    - id: select
+      shell: bash
+      env:
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        TEST_PROJECT: ${{ inputs.test-project }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-select.mjs"
