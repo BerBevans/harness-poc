@@ -8,10 +8,10 @@ import { testProblem } from '../holdout-tests.mjs';
 const ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const steps = fs.readFileSync(path.join(ROOT, 'actions/holdout-tests/action.yml'), 'utf8').split(/\n {4}- /).slice(1);
 
-test('the agent can write only its test file, and has no GitHub token', () => {
+test('the agent can write only its test file, build only the test project, and has no GitHub token', () => {
   const agent = steps.find(step => step.startsWith('name: Run the holdout tester'));
   assert.doesNotMatch(agent, /github\.token|GITHUB_TOKEN|GH_TOKEN/);
-  assert.match(agent, /AGENT_ALLOWED_TOOLS: \|\n {10}Read\(\.\/\*\*\)\n {10}Edit\(\.\/\$\{\{ steps\.prepare\.outputs\.file \}\}\)\n {10}Bash\(factory build \*\)\n {8}\w/);
+  assert.match(agent, /AGENT_ALLOWED_TOOLS: \|\n {10}Read\(\.\/\*\*\)\n {10}Edit\(\.\/\$\{\{ steps\.prepare\.outputs\.file \}\}\)\n {10}Bash\(factory build \$\{\{ inputs\.test-project \}\}\*\)\n {8}\w/);
   for (const step of steps.slice(0, 2)) assert.match(step, /persist-credentials: false/);
   assert.deepEqual(steps.filter(step => step.includes('inputs.claude-code-oauth-token')).map(step => step.match(/name: (.+)/)[1]),
     ['Run the holdout tester', 'Check the tests and open their PR']);

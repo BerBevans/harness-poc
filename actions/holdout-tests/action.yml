@@ -94,6 +94,7 @@ runs:
         node "$ci/factory-launcher.mjs" "$RUNNER_TEMP/factory-bin"
         node "$ci/pull-sdk-image.mjs"
 
+    # Only the test project: building product/ would run its code beside the scenarios, with a network.
     - name: Run the holdout tester
       id: agent
       if: steps.prepare.outputs.run == 'true'
@@ -108,7 +109,7 @@ runs:
         AGENT_ALLOWED_TOOLS: |
           Read(./**)
           Edit(./${{ steps.prepare.outputs.file }})
-          Bash(factory build *)
+          Bash(factory build ${{ inputs.test-project }}*)
         CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
         FACTORY_ISSUE: ${{ steps.prepare.outputs.issue }}
         FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}

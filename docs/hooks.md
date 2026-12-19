@@ -416,7 +416,7 @@ on:
 permissions: {}
 
 concurrency:
-  group: write-holdout-tests
+  group: write-holdout-tests-${{ inputs.issue || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -444,6 +444,7 @@ jobs:
 - **Every scenario has a test or a stated reason it has none,** which the PR lists. A name the public spec doesn't give is such a reason: the agent must not guess.
 - **The agent compiles its tests but can't run them.** It builds in the same container as the implementer, so the private repo needs a `Dockerfile` with the pinned SDK image as its `build` stage, matching `global.json`.
 - **The PR says how the tests did against the product's `main`.** The action starts `holdouts.yml` on the PR's branch with the inputs `request`, `sha`, `issue` and `report-pr`. With `report-pr` set, that workflow must run the issue's tests with a TRX logger, let them fail, and call `actions/holdout-report` in a job with pull-requests write. Most should fail, because the feature isn't built yet, and nothing blocks the merge.
+- **After editing a tests PR by hand, start `holdouts.yml` on its branch** with the same inputs to run the edited tests. A push runs only the sign-in and helper tests. A rerun of the agent starts from your edits while the PR is open. Closing the PR discards them.
 - **The first real proof of a test is the implementer's PR.** A test that fails at its first step on `main` shows nothing about its later steps.
 - **A failed or timed-out run opens an issue in the holdout repo,** as for the drafter.
 
