@@ -122,6 +122,28 @@ jobs:
 
 The guardrail path check and the suppression scan are tested against the GitHub API with real PRs (the guardrail check's tree read and head re-check not yet); the PR size check only against a fake API so far. All three run as required checks in the first product repo, but so far only on the owner's PRs, which are exempt from all three, so none has yet judged an agent's PR.
 
+The holdout check is a job in the same `pull_request_target` workflow. It runs the PR's holdout tests in a private repo and shows only pass or fail:
+
+```yaml
+  holdouts:
+    name: Holdouts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: <owner>/harness-poc/actions/holdout-check@v0.20.11
+        with:
+          holdout-repository: <owner>/<private repo>
+          app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
+```
+
+- **The private repo does the work.** The check sends a `holdouts` repository dispatch with the PR's head commit, and waits for the private repo's `holdouts.yml` to finish. That workflow's `run-name` must be `Holdouts ` followed by the dispatch's `request`, which is how the check finds its run. It must build the PR's image in a job with no token permissions, secrets or checkout of the private repo, and run it in another, on a network with no way out: the PR's code could otherwise read the scenarios and send them somewhere.
+- **The public log never says why a holdout failed.** It links to the private run, which only the owner can open.
+- **One result per commit.** A label event takes the commit's existing result, so adding a label can't turn a failure into a pass. Rerun the job to run the holdouts again after correcting one.
+- **Only the repo's own `factory/issue-<N>` branches have holdouts.** Any other PR passes without a run or a token.
+- **Keep it out of the `Build` workflow,** whose failures start the fix loop: a fix run told only that a holdout failed could only guess.
+- **The test App needs Contents read and write and Actions read,** and must be installed on the private repo only.
+
 The build-settings and test-results checks run in the product repo's build workflow. That workflow is triggered by `pull_request`, because building runs the PR's code:
 
 ```yaml
