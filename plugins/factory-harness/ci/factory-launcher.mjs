@@ -1,10 +1,11 @@
 // Writes the `factory` command the implementer runs: the only way it builds, tests, formats,
-// scaffolds a migration or counts its lines. The command is a fixed shell script with everything it
-// needs written in as absolute values when the workflow generates it: the node binary, the harness's
-// ci folder, the checkout, the base commit and the issue. It ignores the agent's environment, PATH
-// and working folder: it starts its child from an empty environment with a fixed PATH, from the
-// checkout, so a planted `git`, `docker` or `node` earlier on the agent's PATH, or a variable the
-// agent sets, can't change what runs on the host. Arguments pass through as "$@", never evaluated.
+// scaffolds a migration, counts its lines or checks its PR description's Scenarios list. The command
+// is a fixed shell script with everything it needs written in as absolute values when the workflow
+// generates it: the node binary, the harness's ci folder, the checkout, the base commit and the
+// issue. It ignores the agent's environment, PATH and working folder: it starts its child from an
+// empty environment with a fixed PATH, from the checkout, so a planted `git`, `docker` or `node`
+// earlier on the agent's PATH, or a variable the agent sets, can't change what runs on the host.
+// Arguments pass through as "$@", never evaluated.
 //
 // Usage: node factory-launcher.mjs <bin folder>
 // Environment: FACTORY_REPO (absolute), FACTORY_BASE_SHA, FACTORY_ISSUE, HOME.
@@ -16,7 +17,9 @@ import { COMMIT_SHA } from './dotnet.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
 /** Each verb and the script it runs. build, test, format and ef-migration go to the container wrapper. */
-export const VERBS = { build: 'dotnet.mjs', test: 'dotnet.mjs', format: 'dotnet.mjs', 'ef-migration': 'dotnet.mjs', lines: 'pr-lines.mjs' };
+export const VERBS = { build: 'dotnet.mjs', test: 'dotnet.mjs', format: 'dotnet.mjs', 'ef-migration': 'dotnet.mjs', lines: 'pr-lines.mjs', scenarios: 'pr-scenarios.mjs' };
+// The verbs that take no arguments.
+export const NO_ARGUMENTS = ['lines', 'scenarios'];
 
 // The implementer's allow rules, which actions/implement passes to run-agent. The prompt names these
 // commands; a test keeps the two in step. Claude Code matches a rule against the command as written,
@@ -57,8 +60,8 @@ export function launcherScript({ node, ciDir = CI_DIR, repo, baseSha, issue, hom
     `PATH=${FIXED_PATH}`, `HOME=${values.home}`, 'CI=true',
     `FACTORY_REPO=${values.repo}`, `FACTORY_BASE_SHA=${values.baseSha}`, `FACTORY_ISSUE=${values.issue}`,
   ].join(' ');
-  const cases = Object.entries(VERBS).map(([verb, script]) => verb === 'lines'
-    ? `  lines)\n    [ "$#" -eq 1 ] || usage\n    exec /usr/bin/env -i ${environment} ${values.node} ${values.ciDir}/${script} ;;`
+  const cases = Object.entries(VERBS).map(([verb, script]) => NO_ARGUMENTS.includes(verb)
+    ? `  ${verb})\n    [ "$#" -eq 1 ] || usage\n    exec /usr/bin/env -i ${environment} ${values.node} ${values.ciDir}/${script} ;;`
     : `  ${verb})\n    exec /usr/bin/env -i ${environment} ${values.node} ${values.ciDir}/${script} "$@" ;;`);
   return [
     '#!/bin/sh',

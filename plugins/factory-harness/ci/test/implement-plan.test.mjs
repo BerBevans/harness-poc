@@ -5,10 +5,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FAILED_TESTS_NOTE, NOTHING_CHANGED_NOTE, UNCOMMITTED_NOTE, decide } from '../implement-plan.mjs';
+import { FAILED_TESTS_NOTE, NOTHING_CHANGED_NOTE, UNCOMMITTED_NOTE, citationsNote, decide } from '../implement-plan.mjs';
 
 const SECRET = 'oauth-token-value-for-the-test';
 const NOTE = '.factory/progress.md';
+const PR_BODY = '## Summary\n\nAdds lists.\n\n## Scenarios\n\n- A list is added: `AddsAList`.';
 
 function repo(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'implement-plan-'));
@@ -20,13 +21,14 @@ function repo(t) {
   };
   const write = (name, text) => { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); };
   const commit = message => { git('add', '-A'); git('commit', '-q', '-m', message); return git('rev-parse', 'HEAD'); };
-  const outputs = (outcome, { pr = '## Summary\n\nAdds lists.', comment = `${outcome}: lists added.` } = {}) => {
+  const outputs = (outcome, { pr = PR_BODY, comment = `${outcome}: lists added.` } = {}) => {
     write('.factory/run/outcome.json', JSON.stringify({ outcome }));
     write('.factory/run/pr.md', pr);
     write('.factory/run/comment.md', comment);
   };
   git('init', '-q');
   write('src/A.cs', 'class A {}\n');
+  write('tests/ATests.cs', 'class ATests\n{\n    [Fact]\n    public void AddsAList() { }\n}\n');
   // As in the product: the run outputs are ignored, so committing them takes a deliberate add -f.
   write('.gitignore', '.factory/run/\n');
   const base = commit('base');
@@ -42,7 +44,7 @@ test('a done run with green tests pushes and marks the PR ready, with the agent\
   const head = r.commit('add B');
   r.outputs('done');
   assert.deepEqual(r.plan().plan, {
-    head, push: true, pr: { draft: false, body: '## Summary\n\nAdds lists.' }, comment: 'done: lists added.', outcome: 'done',
+    head, push: true, pr: { draft: false, body: PR_BODY }, comment: 'done: lists added.', outcome: 'done',
   });
 });
 
@@ -54,6 +56,38 @@ test('a done run whose workflow test run failed becomes a draft, and the comment
   const { plan } = r.plan({ testsOutcome: 'failure' });
   assert.equal(plan.pr.draft, true);
   assert.ok(plan.comment.endsWith(FAILED_TESTS_NOTE));
+});
+
+test('a done run whose Scenarios list cites a name that isn\'t a test method at the head becomes a draft, and the comment names it', t => {
+  const r = repo(t);
+  r.write('tests/BTests.cs', 'class BTests\n{\n    [Theory]\n    [InlineData(1)]\n    public async Task RenamesAList(int n) { }\n}\n');
+  r.commit('add B');
+  // Uncommitted, so the push wouldn't carry it: the plan reads the committed head.
+  r.write('tests/CTests.cs', 'class CTests\n{\n    [Fact]\n    public void DeletesAList() { }\n}\n');
+  r.outputs('done', { pr: '## Scenarios\n\n- Renaming: `BTests.RenamesAList` and `AddsAList`.\n  - Deleting: `DeletesAList`.\n- Ordering: the assertions in `ATests`.\n\n## Assumptions\n\nNone.' });
+  const { plan, lines } = r.plan();
+  assert.equal(plan.pr.draft, true);
+  assert.ok(plan.comment.endsWith(citationsNote([
+    '`DeletesAList` on Scenarios line 2 isn\'t a test method',
+    '`ATests` on Scenarios line 3 isn\'t a test method',
+  ])));
+  assert.ok(lines.includes('::warning::`ATests` on Scenarios line 3 isn\'t a test method.'));
+});
+
+test('only a done run\'s Scenarios list is checked, and failed tests and bad citations both get their note', t => {
+  const r = repo(t);
+  r.write('src/B.cs', 'class B {}\n');
+  r.commit('add B');
+  r.write(NOTE, 'Next: the rest.\n');
+  r.commit('progress note');
+  r.outputs('blocked', { pr: '## Scenarios\n\nNone yet.' });
+  assert.equal(r.plan().plan.comment, 'blocked: lists added.');
+  const s = repo(t);
+  s.write('src/B.cs', 'class B {}\n');
+  s.commit('add B');
+  s.outputs('done', { pr: '## Summary\n\nAdds lists.' });
+  const { plan } = s.plan({ testsOutcome: 'failure' });
+  assert.equal(plan.comment, `done: lists added.\n\n${FAILED_TESTS_NOTE}\n\n${citationsNote(['the Scenarios list has no lines'])}`);
 });
 
 test('a done run that left uncommitted changes becomes a draft, since the test run saw files the push won\'t carry', t => {
