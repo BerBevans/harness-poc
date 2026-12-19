@@ -222,6 +222,8 @@ const isTelemetrySetting = name => name.startsWith('OTEL_') || TELEMETRY_SWITCHE
 /** OTEL_RESOURCE_ATTRIBUTES for the run, so metrics split by role, model, issue and workflow run. */
 export function resourceAttributes(env) {
   const attributes = {
+    // The workstation launchers send wsl or admin to the same Grafana stack.
+    'claude.origin': 'factory',
     'factory.role': env.AGENT_ROLE,
     'factory.model': env.AGENT_MODEL || 'default',
     'factory.issue': env.FACTORY_ISSUE,

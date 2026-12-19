@@ -712,6 +712,7 @@ jobs:
           EXPECTED_TEXT: |
             claude_code.token.usage
             claude_code.api_request
+            claude.origin
             factory.role
             run-agent-check
             factory.model
