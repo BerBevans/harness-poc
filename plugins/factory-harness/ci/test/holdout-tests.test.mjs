@@ -134,7 +134,7 @@ test('every scenario needs a test or a reason, in a class the holdout run finds'
   const problem = text => testProblem(text, { issue: 5, scenarios: SCENARIOS });
   assert.equal(problem(code(trait(1), trait(2), trait(2))), null);
   assert.match(problem(code(trait(1))), /no test for scenario 2, and no reason/);
-  assert.match(problem(code(trait(1), '// Not tested: scenario 2:')), /no test for scenario 2/);
+  assert.match(problem(code(trait(1), '// Not tested: scenario 2:')), /the PR would leave it out/);
   assert.match(problem(code(trait(1), trait(2), trait(3))), /don't exist: 3/);
   assert.match(problem(code('// Not tested: scenario 1: a.', '// Not tested: scenario 2: b.')), /no scenario could be tested:\n1: a\.\n2: b\./);
   assert.match(problem(code(trait(1), `// ${trait(2)}`)), /no test for scenario 2/);

@@ -20,7 +20,7 @@ test('the agent can write only its test file, build only the test project, and h
 test('what the prompt asks for is what the script accepts', () => {
   const prompt = fs.readFileSync(path.join(ROOT, 'plugins/factory-harness/prompts/holdout-tester.md'), 'utf8');
   const trait = prompt.match(/`(\[Trait\(.+?\)\])`/)[1];
-  const untested = prompt.match(/`(\/\/ Not tested: .+?)`/)[1].replace('scenario 3', 'scenario 4');
-  const text = `namespace P;\n\npublic class Issue5Tests\n{\n    ${trait}\n    ${untested}\n}\n`;
+  const [whole, part] = [...prompt.matchAll(/`(\/\/ Not tested: .+?)`/g)].map(([, line]) => line);
+  const text = `namespace P;\n\npublic class Issue5Tests\n{\n    ${trait}\n    ${part}\n    ${whole.replace('scenario 3', 'scenario 4')}\n}\n`;
   assert.equal(testProblem(text, { issue: 5, scenarios: '### 3. One\n\n### 4. Two\n' }), null);
 });

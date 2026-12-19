@@ -90,10 +90,10 @@ export function testProblem(text, { issue, scenarios }) {
   // A line about one part doesn't excuse the rest of its scenario.
   const covered = [...tested, ...untested.filter(({ part }) => !part).map(({ number }) => number)];
   const missing = wanted.filter(number => !covered.includes(number));
-  if (missing.length > 0) return `it has no test for scenario ${missing.join(', ')}, and no reason why`;
   if ((text.match(/\/\/\s*not tested\b/gi) ?? []).length > untested.length) {
     return 'a "Not tested" comment isn\'t written as "// Not tested: scenario 3: the reason", so the PR would leave it out';
   }
+  if (missing.length > 0) return `it has no test for scenario ${missing.join(', ')}, and no reason why`;
   if (tested.length === 0) return `no scenario could be tested:\n${untested.map(({ number, reason }) => `${number}: ${reason}`).join('\n')}`;
   return null;
 }
