@@ -68,17 +68,20 @@ export const BASH_TIMEOUTS = { BASH_DEFAULT_TIMEOUT_MS: String(35 * 60 * 1000), 
 
 /**
  * The environment the agent (and so its hooks) runs with: without the runner's file commands or the
- * caller's GIT_CONFIG_* or R2_* settings, and with FACTORY_DOTNET=container, background tasks off and
- * GIT_SETTINGS set last, so a caller can't switch them off. Background tasks off: the agent reads only
- * while nothing of its code runs in the build container (the guard's factory-background rule backs it). Throws without a full FACTORY_BASE_SHA, which the hooks need to pin
- * the build image.
+ * caller's GIT_CONFIG_* or R2_* settings, and with FACTORY_DOTNET=container, background tasks off, the
+ * shell kept in the checkout and GIT_SETTINGS set last, so a caller can't switch them off. Background
+ * tasks off: the agent reads only while nothing of its code runs in the build container (the guard's
+ * factory-background rule backs it). Shell kept in the checkout: a `./` allow rule follows the shell's
+ * folder, so after a `cd` into a subfolder the agent could no longer write `.factory/run` (issue #147's
+ * spec round, 2026-12-19). Throws without a full FACTORY_BASE_SHA, which the hooks need to pin the build
+ * image.
  */
 export function agentEnvironment(env) {
   if (!COMMIT_SHA.test(env.FACTORY_BASE_SHA ?? '')) {
     throw new Error('FACTORY_BASE_SHA must be the full SHA of the trusted commit the run starts from, so the hooks can pin the build image.');
   }
   const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG') && !name.startsWith('R2_')));
-  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', ...BASH_TIMEOUTS, ...gitEnvironment() });
+  return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', ...BASH_TIMEOUTS, ...gitEnvironment() });
 }
 
 /** Installs the pinned Claude Code into `toolDir`, unless it's there already. Returns the command to run. */
