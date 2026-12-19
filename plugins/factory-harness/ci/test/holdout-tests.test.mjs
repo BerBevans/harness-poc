@@ -137,6 +137,10 @@ test('every scenario needs a test or a reason, in a class the holdout run finds'
   assert.match(problem(code(trait(1), '// Not tested: scenario 2:')), /no test for scenario 2/);
   assert.match(problem(code(trait(1), trait(2), trait(3))), /don't exist: 3/);
   assert.match(problem(code('// Not tested: scenario 1: a.', '// Not tested: scenario 2: b.')), /no scenario could be tested:\n1: a\.\n2: b\./);
+  assert.match(problem(code(trait(1), `// ${trait(2)}`)), /no test for scenario 2/);
+  assert.match(problem(code(trait(1), `/* ${trait(2)} */`)), /no test for scenario 2/);
+  assert.match(problem(code(trait(1), 'public class Nested', '{', trait(2), '}')), /more than one class/);
+  assert.match(problem(`${code(trait(1))}\npublic class Other\n{\n${trait(2)}\n}\n`), /more than one class/);
   assert.match(problem(code(trait(1), trait(2), '[Fact(Skip = "later")]')), /skips/);
   assert.match(problem(code(trait(1), trait(2)).replace('Issue5Tests', 'Issue55Tests')), /no class Issue5Tests/);
   assert.match(problem(code(trait(1), trait(2)).replace('namespace P;', '')), /no class Issue5Tests in a namespace/);
