@@ -395,6 +395,58 @@ jobs:
 - **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
 - **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.
 
+## The holdout tester
+
+The `holdout-tests` action turns approved scenarios into tests and opens a second PR with them. It runs in the private holdout repo too, when the owner merges a change to an issue's scenarios:
+
+```yaml
+name: Write holdout tests
+
+on:
+  push:
+    branches: [main]
+    paths: ['scenarios/issue-*.md']
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: The product issue's number.
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: write-holdout-tests
+  cancel-in-progress: false
+
+jobs:
+  write:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: <owner>/harness-poc/actions/holdout-tests@v0.22.1
+        with:
+          product-repository: <owner>/<product repo>
+          issue: ${{ inputs.issue }}
+          test-project: tests/<Product>.Holdouts
+          owner-user-ids: <your numeric user ID>
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # and the otel- and r2- inputs, as for the spec agent
+```
+
+- **Merging the PR approves the tests.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
+- **The agent can write one file,** `Issue<N>Tests.cs` in the test project, and `ci/holdout-tests.mjs` puts only that file in the PR. The helpers the tests share are the owner's to change.
+- **Every scenario has a test or a stated reason it has none,** which the PR lists. A name the public spec doesn't give is such a reason: the agent must not guess.
+- **The agent compiles its tests but can't run them.** It builds in the same container as the implementer, so the private repo needs a `Dockerfile` with the pinned SDK image as its `build` stage, matching `global.json`.
+- **The PR says how the tests did against the product's `main`.** The action starts `holdouts.yml` on the PR's branch with the inputs `request`, `sha`, `issue` and `report-pr`. With `report-pr` set, that workflow must run the issue's tests with a TRX logger, let them fail, and call `actions/holdout-report` in a job with pull-requests write. Most should fail, because the feature isn't built yet, and nothing blocks the merge.
+- **The first real proof of a test is the implementer's PR.** A test that fails at its first step on `main` shows nothing about its later steps.
+- **A failed or timed-out run opens an issue in the holdout repo,** as for the drafter.
+
 ## The implementer
 
 The `implement` action runs one implementer run on an issue: the trigger check, branch preparation, the agent, the checks, then the posting, with the implementer App's token created only after the agent and the test run have finished.

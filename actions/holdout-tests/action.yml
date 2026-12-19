@@ -1,0 +1,169 @@
+name: Holdout tests
+description: >
+  Turns a product issue's approved holdout scenarios into tests and opens a PR with them. Call it from the
+  private holdout repo, on a push to main that changes scenarios or by workflow_dispatch. The job needs
+  actions, contents, issues and pull-requests write, and the repo must allow Actions to create pull
+  requests. Don't check anything out first: this action checks out both repos, without credentials.
+
+inputs:
+  product-repository:
+    description: The public product repo, as owner/name.
+    required: true
+  issue:
+    description: The product issue's number. Leave it empty on a push, where the changed scenarios file names it.
+    default: ''
+  test-project:
+    description: The test project's folder, such as tests/Product.Holdouts.
+    required: true
+  owner-user-ids:
+    description: Numeric GitHub user IDs who can open a product issue that gets tests, comma-separated.
+    required: true
+  claude-code-oauth-token:
+    description: Token from claude setup-token, so usage stays within the subscription.
+    required: true
+  model:
+    description: The model for the run.
+    default: sonnet
+  max-turns:
+    description: The most turns the run may take.
+    default: '40'
+  otel-endpoint:
+    description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
+    default: ''
+  otel-headers:
+    description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
+    default: ''
+  r2-endpoint:
+    description: R2's S3 endpoint for keeping the transcript, as for spec-agent. With every r2 input empty, it isn't kept.
+    default: ''
+  r2-bucket:
+    description: The private R2 bucket for transcripts. No factory agent may be able to read it.
+    default: ''
+  r2-access-key-id:
+    description: The access key ID of an R2 token scoped to that bucket.
+    default: ''
+  r2-secret-access-key:
+    description: That token's secret access key.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      id: checkout
+      with:
+        ref: main
+        persist-credentials: false
+
+    - uses: actions/checkout@v7
+      id: product
+      with:
+        repository: ${{ inputs.product-repository }}
+        path: product
+        persist-credentials: false
+
+    # The build wrapper removes nested repos and links and fails the build over them, and run-agent
+    # refuses instruction files that the holdout repo's own commit doesn't have.
+    - name: Keep only the product's files
+      shell: bash
+      run: |
+        rm -rf product/.git
+        find product -type l -delete
+        find product -type f '(' -iname claude.md -o -iname claude.local.md -o -iname agents.md ')' -delete
+
+    - name: Read the scenarios and the spec
+      id: prepare
+      shell: bash
+      env:
+        PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        TEST_PROJECT: ${{ inputs.test-project }}
+        OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-tests.mjs" prepare .factory/run "$RUNNER_TEMP/holdout-tests/state.json"
+
+    - name: Write the factory command and pull the SDK image
+      if: steps.prepare.outputs.run == 'true'
+      shell: bash
+      env:
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}
+        FACTORY_ISSUE: ${{ steps.prepare.outputs.issue }}
+      run: |
+        ci="$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci"
+        node "$ci/factory-launcher.mjs" "$RUNNER_TEMP/factory-bin"
+        node "$ci/pull-sdk-image.mjs"
+
+    - name: Run the holdout tester
+      id: agent
+      if: steps.prepare.outputs.run == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_MODEL: ${{ inputs.model }}
+        AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+        AGENT_ROLE: holdout-tests
+        AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_ALLOWED_TOOLS: |
+          Read(./**)
+          Edit(./${{ steps.prepare.outputs.file }})
+          Bash(factory build *)
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        FACTORY_ISSUE: ${{ steps.prepare.outputs.issue }}
+        FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}
+      run: |
+        plugin="$(cd "$GITHUB_ACTION_PATH/../../plugins/factory-harness" && pwd)"
+        AGENT_PROMPT="$(cat "$plugin/prompts/holdout-tester.md")" PLUGIN_DIR="$plugin" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
+          node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
+    - name: Keep the transcript
+      if: always() && steps.agent.outcome != 'skipped'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_ROLE: holdout-tests
+        FACTORY_ISSUE: ${{ steps.prepare.outputs.issue }}
+        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
+        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/upload-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    - name: Build the tests
+      id: build
+      if: steps.prepare.outputs.run == 'true' && steps.agent.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        CI: 'true'
+        FACTORY_REPO: ${{ github.workspace }}
+        FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}
+        TEST_PROJECT: ${{ inputs.test-project }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/dotnet.mjs" build "$TEST_PROJECT"
+
+    - name: Check the tests and open their PR
+      if: steps.prepare.outputs.run == 'true'
+      shell: bash
+      env:
+        AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        BUILD_OUTCOME: ${{ steps.build.outcome }}
+        PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+        PRODUCT_COMMIT: ${{ steps.product.outputs.commit }}
+        SECRET_VALUES: |
+          ${{ inputs.claude-code-oauth-token }}
+          ${{ inputs.otel-headers }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-tests.mjs" post .factory/run "$RUNNER_TEMP/holdout-tests/state.json"
+
+    # Merging the scenarios starts this, so nobody is watching it. A timeout counts as cancelled.
+    - name: Tell the owner about a failure
+      if: failure() || cancelled()
+      shell: bash
+      env:
+        ISSUE_NUMBER: ${{ steps.prepare.outputs.issue || inputs.issue || 'unknown' }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh issue create --repo "$GITHUB_REPOSITORY" --title "Writing the holdout tests for issue $ISSUE_NUMBER failed" \
+          --body "@$GITHUB_REPOSITORY_OWNER the reason is in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run the workflow by hand to try again."
