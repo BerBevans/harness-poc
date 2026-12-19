@@ -22,9 +22,11 @@ const POLL_MS = 10_000;
 const APPEAR_LIMIT_MS = 3 * 60_000;
 const FINISH_LIMIT_MS = 35 * 60_000;
 
+const FACTORY_BRANCH = /^factory\/issue-(\d+)/;
+
 /** True for a PR from one of the repo's own factory branches. A fork's branch of the same name isn't. */
 export const isFactoryPr = (pr, repository) =>
-  pr.head.repo?.full_name === repository && /^factory\/issue-\d+/.test(pr.head.ref);
+  pr.head.repo?.full_name === repository && FACTORY_BRANCH.test(pr.head.ref);
 
 /** Resolves to { passed, lines }. */
 export async function run({
@@ -57,7 +59,7 @@ export async function run({
     const response = await fetchImpl(`${workflowUrl}/dispatches`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${env.HOLDOUT_TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ref: BRANCH, inputs: { request, sha: pr.head.sha } }),
+      body: JSON.stringify({ ref: BRANCH, inputs: { request, sha: pr.head.sha, issue: FACTORY_BRANCH.exec(pr.head.ref)[1] } }),
     });
     if (!response.ok) throw new Error(`GitHub API returned ${response.status} starting the holdouts.`);
   }
