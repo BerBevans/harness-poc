@@ -125,7 +125,7 @@ There is no product owner or architecture agent in the pipeline. An agent role i
 Deterministic checks come first, agent judgement second, real use last, and every escaped bug improves one of them.
 
 - **Compiler as first reviewer:** nullable reference types and warnings-as-errors in C#; strict mode in TypeScript.
-- **Holdout scenarios:** the implementer never sees the scenarios it's judged on. While a feature is in progress, its scenarios live in a separate private repo that the product's agents can't read. They are drafted in Given/When/Then, I approve them with the spec, and a separate test agent makes them executable as black-box tests. Failure details go only to me; the implementer isn't told why a holdout failed. When the feature is deployed, a workflow moves its scenarios into the product repo's regression suite, so the private repo only holds scenarios for work in progress.
+- **Holdout scenarios:** the implementer never sees the scenarios it's judged on. While a feature is in progress, its scenarios live in a separate private repo that the product's agents can't read. They are drafted in Given/When/Then, I approve them by merging their PR, and a separate test agent makes them executable as black-box tests. Failure details go only to me; the implementer isn't told why a holdout failed. When the feature is deployed, a workflow moves its scenarios into the product repo's regression suite, so the private repo only holds scenarios for work in progress.
   - **Drafting runs in the private repo,** so the agent that writes the public spec never knows the hidden cases. It drafts about five at most, each quoting the public rule it tests, or says why none is worth holding back. I edit the draft and merge its PR, which approves the scenarios and starts the test agent. The test agent opens a second PR with the tests.
   - **Approved scenarios stay approved when the spec changes.** I ask for a redraft by hand when a change matters.
   - **A holdout failure starts nothing.** I read the private log and decide. A comment on the public issue restates the rule, never the hidden case. A case that has been revealed is spent, and is replaced.
@@ -245,7 +245,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 - [x] Value of N for the reviewer agent's gate? 30 accepted findings for veto, 60 for merge, no significant misses and at most 2 wrong blocking findings.
 - [x] A PR size limit? 200 target, 400 hard limit (300 until December 2026), override label.
 - [x] Counting rules for the size check? Whitespace excluded; only I can apply the override.
-- [x] Where holdout scenarios live? A private repo, written by a separate test agent.
+- [x] Where holdout scenarios live? A private repo. A drafting run writes them, and a separate test agent writes their tests.
 - [x] What resumes a stopped implementer? Re-applying `ready`.
 - [x] Where the to-do app is hosted? A small VPS behind Cloudflare Tunnel and Access.
 - [x] Which telemetry backend, and where transcripts are stored? Grafana Cloud free tier; transcripts in R2.
