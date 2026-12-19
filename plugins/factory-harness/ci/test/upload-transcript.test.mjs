@@ -117,7 +117,7 @@ for (const [action, posters] of [['spec-agent', ['Check and post the round']], [
   });
 }
 
-for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['review', 'Run the reviewer']]) {
+for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['review', 'Run the reviewer'], ['holdout-draft', 'Run the holdout drafter']]) {
   test(`${action}: only the upload step, after the agent and whatever it did, sees the R2 inputs`, () => {
     const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
     const steps = text.split(/\n    - /).slice(1).map(step => ({ name: (step.match(/^(?:name|uses): (.+)$/m) ?? [])[1], step }));
