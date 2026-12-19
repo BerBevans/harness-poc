@@ -17,10 +17,12 @@
         "~/.aws",
         "~/.azure",
         "~/.claude/.credentials.json",
+        "~/.config/claude-telemetry",
         "/mnt/c/Users/<windows-user>/.ssh",
         "/mnt/c/Users/<windows-user>/.aws",
         "/mnt/c/Users/<windows-user>/.azure",
-        "/mnt/c/Users/<windows-user>/.claude/.credentials.json"
+        "/mnt/c/Users/<windows-user>/.claude/.credentials.json",
+        "/mnt/c/Users/<windows-user>/.config/claude-telemetry"
       ],
       "allowWrite": [
         "~/.npm",
