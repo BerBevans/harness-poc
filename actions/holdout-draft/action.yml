@@ -1,0 +1,127 @@
+name: Holdout draft
+description: >
+  Drafts a product issue's holdout scenarios and opens a PR with them. Call it from a workflow_dispatch
+  workflow in the private holdout repo, never in the public product repo: its log and its PR show the
+  scenarios. The job needs contents, issues and pull-requests write, and the repo must allow Actions to
+  create pull requests. Don't check anything out first: this action checks out the product, without credentials.
+
+inputs:
+  product-repository:
+    description: The public product repo, as owner/name.
+    required: true
+  issue:
+    description: The product issue's number. The spec agent must have written its spec.
+    required: true
+  automatic:
+    description: true when the spec workflow asked for the draft, so scenarios the owner has approved are left alone.
+    default: 'false'
+  owner-user-ids:
+    description: Numeric GitHub user IDs who can open a product issue that gets scenarios, comma-separated.
+    required: true
+  claude-code-oauth-token:
+    description: Token from claude setup-token, so usage stays within the subscription.
+    required: true
+  model:
+    description: The model for the run.
+    default: sonnet
+  max-turns:
+    description: The most turns the run may take.
+    default: '20'
+  otel-endpoint:
+    description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
+    default: ''
+  otel-headers:
+    description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
+    default: ''
+  r2-endpoint:
+    description: R2's S3 endpoint for keeping the transcript, as for spec-agent. With every r2 input empty, it isn't kept.
+    default: ''
+  r2-bucket:
+    description: The private R2 bucket for transcripts. No factory agent may be able to read it.
+    default: ''
+  r2-access-key-id:
+    description: The access key ID of an R2 token scoped to that bucket.
+    default: ''
+  r2-secret-access-key:
+    description: That token's secret access key.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@v7
+      id: checkout
+      with:
+        repository: ${{ inputs.product-repository }}
+        persist-credentials: false
+
+    - name: Read the spec and any current draft
+      id: prepare
+      shell: bash
+      env:
+        PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        AUTOMATIC: ${{ inputs.automatic }}
+        OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-draft.mjs" prepare .factory/run "$RUNNER_TEMP/holdout-draft/state.json"
+
+    - name: Run the holdout drafter
+      id: agent
+      if: steps.prepare.outputs.run == 'true'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_MODEL: ${{ inputs.model }}
+        AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+        AGENT_ROLE: holdout-draft
+        AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_ALLOWED_TOOLS: |
+          Read(./**)
+          Edit(./.factory/run/**)
+        CLAUDE_CODE_OAUTH_TOKEN: ${{ inputs.claude-code-oauth-token }}
+        FACTORY_ISSUE: ${{ inputs.issue }}
+        FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}
+      run: |
+        plugin="$(cd "$GITHUB_ACTION_PATH/../../plugins/factory-harness" && pwd)"
+        AGENT_PROMPT="$(cat "$plugin/prompts/holdout-drafter.md")" PLUGIN_DIR="$plugin" \
+          node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
+    - name: Keep the transcript
+      if: always() && steps.agent.outcome != 'skipped'
+      continue-on-error: true
+      shell: bash
+      env:
+        AGENT_ROLE: holdout-draft
+        FACTORY_ISSUE: ${{ inputs.issue }}
+        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
+        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/upload-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+    - name: Check the draft and open its PR
+      if: steps.prepare.outputs.run == 'true'
+      shell: bash
+      env:
+        AGENT_OUTCOME: ${{ steps.agent.outcome }}
+        PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        SECRET_VALUES: |
+          ${{ inputs.claude-code-oauth-token }}
+          ${{ inputs.otel-headers }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-draft.mjs" post .factory/run "$RUNNER_TEMP/holdout-draft/state.json"
+
+    # An App starts most runs, so nobody would be told about a failed one.
+    - name: Tell the owner about a failure
+      if: failure()
+      shell: bash
+      env:
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        gh issue create --repo "$GITHUB_REPOSITORY" --title "Drafting the holdouts for issue $ISSUE_NUMBER failed" \
+          --body "@$GITHUB_REPOSITORY_OWNER the reason is in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run the workflow by hand to try again."
