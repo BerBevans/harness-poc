@@ -115,9 +115,9 @@ runs:
         GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-draft.mjs" post .factory/run "$RUNNER_TEMP/holdout-draft/state.json"
 
-    # An App starts most runs, so nobody would be told about a failed one.
+    # An App starts most runs, so nobody would be told about a failed one. A timeout counts as cancelled.
     - name: Tell the owner about a failure
-      if: failure()
+      if: failure() || cancelled()
       shell: bash
       env:
         ISSUE_NUMBER: ${{ inputs.issue }}

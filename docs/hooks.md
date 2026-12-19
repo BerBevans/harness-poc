@@ -385,12 +385,12 @@ jobs:
           # and the otel- and r2- inputs, as for the spec agent
 ```
 
-- **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, and fails rather than overwrite an edit made while the agent ran.
+- **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
 - **Approved scenarios change only when the owner asks.** A run with `automatic` on does nothing once they're merged, even if the spec has changed since. Run the workflow by hand to redraft them.
 - **Each scenario tests a rule in the public spec.** It must quote the rule, and `ci/holdout-draft.mjs` refuses a draft whose quote isn't in the spec. That proves the rule was published, not that the scenario follows from it, which is for the owner to judge. Rules the spec doesn't state are listed in the PR instead.
 - **Five scenarios at most, or none with a reason,** which the owner approves in the same way.
 - **The agent works as the spec agent does:** it reads the product checkout, writes only under `.factory/run/` and holds no GitHub token. Its instructions are `prompts/holdout-drafter.md`.
-- **A failed run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
+- **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
 - **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.
 
 ## The implementer

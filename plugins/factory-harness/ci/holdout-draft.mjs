@@ -4,7 +4,8 @@
 //
 // The owner approves scenarios by merging that PR. After that, a run the product's spec workflow asked
 // for changes nothing: the owner starts a redraft by hand. A redraft starts from the current file, the
-// owner's own edits included, and fails rather than overwrite an edit made while the agent ran.
+// owner's own edits included, and fails rather than overwrite an edit made while the agent ran. On an open
+// PR it comments which scenarios it added, changed or removed, so it can't undo an edit unseen.
 //
 // Usage: node holdout-draft.mjs prepare|post <run folder> <state file>
 // The state file carries what prepare read to post, so keep it where the agent can't write.
@@ -65,8 +66,32 @@ export const buildInput = ({ issue, title, spec, current }) => [
   '## The current holdout scenarios', '', current?.trim() ?? '(None yet.)', '',
 ].join('\n');
 
-/** Reads the spec and any current draft. Resolves to { passed, lines, run }. */
-export async function prepare({ dir, stateFile, env, fetchImpl = fetch }) {
+const sections = text => {
+  const found = headings(text);
+  return new Map(found.map((match, i) => [match[1], text.slice(match.index, found[i + 1]?.index).trim()]));
+};
+
+/** Which scenarios a redraft added, changed or removed, by number, as a comment for the owner. */
+export function changeNote(before, after) {
+  const [was, is] = [sections(before), sections(after)];
+  const list = (label, numbers) => (numbers.length > 0 ? [`- ${label}: ${numbers.join(', ')}`] : []);
+  const lines = [
+    ...list('Added', [...is.keys()].filter(n => !was.has(n))),
+    ...list('Changed', [...is.keys()].filter(n => was.has(n) && was.get(n) !== is.get(n))),
+    ...list('Removed', [...was.keys()].filter(n => !is.has(n))),
+  ];
+  return ['The spec was refined, so the scenarios were redrafted. Check that your own edits are still there.', '',
+    ...(lines.length > 0 ? lines : ['- Only text outside the numbered scenarios changed.'])].join('\n');
+}
+
+/** Reads the spec and any current draft. Resolves to { passed, lines, run } and writes run to GITHUB_OUTPUT. */
+export async function prepare(options) {
+  const result = await prepareDraft(options);
+  if (options.env.GITHUB_OUTPUT) fs.appendFileSync(options.env.GITHUB_OUTPUT, `run=${result.run}\n`);
+  return result;
+}
+
+async function prepareDraft({ dir, stateFile, env, fetchImpl = fetch }) {
   const issue = issueNumber(env);
   const ownerUserIds = parseUserIds(env.OWNER_USER_IDS, 'OWNER_USER_IDS');
   if (!/^[\w.-]+\/[\w.-]+$/.test(env.PRODUCT_REPOSITORY ?? '')) throw new Error('PRODUCT_REPOSITORY must be owner/name.');
@@ -152,11 +177,14 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   const body = prBody({ issue, gaps: draft.gaps, product: env.PRODUCT_REPOSITORY });
   const changed = text !== current;
   if (!changed && !pr) {
-    if (draft.gaps === 'None.') return { passed: true, lines: ['The approved scenarios still fit the spec, so there is nothing to change.'] };
+    if (/^None\.?$/.test(draft.gaps)) return { passed: true, lines: ['The approved scenarios still fit the spec, so there is nothing to change.'] };
     return { passed: false, lines: [annotation(null, `The approved scenarios still fit, but the spec doesn't state these rules:\n${draft.gaps}`)] };
   }
 
   const repo = holdoutRepo({ env, fetchImpl });
+  if (pr && (await repo.get(`pulls/${pr}`)).state !== 'open') {
+    return failed(`PR #${pr} was merged or closed while the agent ran`);
+  }
   if (!pr) {
     // With no open PR, a branch of this name is left over from one the owner closed.
     const { object: { sha } } = await repo.get(`git/ref/heads/${BASE}`);
@@ -172,6 +200,7 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   }
   if (pr) {
     await repo.send('PATCH', `pulls/${pr}`, { body });
+    if (changed) await repo.send('POST', `issues/${pr}/comments`, { body: changeNote(current ?? '', text) });
     return { passed: true, lines: [`Updated PR #${pr}.`] };
   }
   const opened = await repo.send('POST', 'pulls', { title: `Holdout scenarios for issue ${issue}`, head: branch, base: BASE, body });
@@ -184,7 +213,5 @@ await runIfMain(import.meta.url, async env => {
   const [mode, dir, stateFile] = process.argv.slice(2);
   if (!['prepare', 'post'].includes(mode) || !dir || !stateFile) throw new Error('Usage: holdout-draft.mjs prepare|post <run folder> <state file>');
   if (mode === 'post') return post({ dir, stateFile, env });
-  const result = await prepare({ dir, stateFile, env });
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `run=${result.run}\n`);
-  return result;
+  return prepare({ dir, stateFile, env });
 });
