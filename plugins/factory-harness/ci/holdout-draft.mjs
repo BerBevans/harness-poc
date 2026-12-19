@@ -16,48 +16,18 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { annotation, getJson, parseUserIds, runIfMain } from './lib/pull-request.mjs';
-import { specFromBody } from './lib/spec-body.mjs';
+import { scenariosPath } from './lib/holdout-files.mjs';
+import { BASE, holdoutRepo, issueNumber, readSpec } from './lib/holdout-repo.mjs';
+import { annotation, runIfMain } from './lib/pull-request.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 
 export const MAX_SCENARIOS = 5;
 const MAX_TEXT = 20000;
 // Shorter quotes, such as "the list", would match almost any spec.
 const MIN_QUOTE = 15;
-const BASE = 'main';
 const AGENT_FILES = ['input.md', 'scenarios.md', 'gaps.md'];
 
 const branchFor = issue => `scenarios/issue-${issue}`;
-const fileFor = issue => `scenarios/issue-${issue}.md`;
-
-/** The holdout repo's API, with the calls both steps need. */
-function holdoutRepo({ env, fetchImpl }) {
-  const base = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}`;
-  const get = async resource => getJson(`${base}/${resource}`, env.GITHUB_TOKEN, fetchImpl);
-  const getOrNull = async resource => {
-    try {
-      return await get(resource);
-    } catch (error) {
-      if (error.message.startsWith('GitHub API returned 404 ')) return null;
-      throw error;
-    }
-  };
-  const send = async (method, resource, body) => {
-    const response = await fetchImpl(`${base}/${resource}`, {
-      method,
-      headers: { Authorization: `Bearer ${env.GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${method} ${resource}.`);
-    return response.json();
-  };
-  return { get, getOrNull, send };
-}
-
-function issueNumber(env) {
-  if (!/^[1-9]\d*$/.test(env.ISSUE_NUMBER ?? '')) throw new Error(`ISSUE_NUMBER must be an issue number, not "${env.ISSUE_NUMBER}".`);
-  return Number(env.ISSUE_NUMBER);
-}
 
 const headings = text => [...text.matchAll(/^### (\d+)\. \S.*$/gm)];
 
@@ -93,25 +63,17 @@ export async function prepare(options) {
 }
 
 async function prepareDraft({ dir, stateFile, env, fetchImpl = fetch }) {
-  const issue = issueNumber(env);
-  const ownerUserIds = parseUserIds(env.OWNER_USER_IDS, 'OWNER_USER_IDS');
-  if (!/^[\w.-]+\/[\w.-]+$/.test(env.PRODUCT_REPOSITORY ?? '')) throw new Error('PRODUCT_REPOSITORY must be owner/name.');
+  const issue = issueNumber(env.ISSUE_NUMBER);
+  const { title, spec } = await readSpec({ env, issue, fetchImpl });
   const repo = holdoutRepo({ env, fetchImpl });
-
-  const product = await getJson(`${env.GITHUB_API_URL}/repos/${env.PRODUCT_REPOSITORY}/issues/${issue}`, env.GITHUB_TOKEN, fetchImpl);
-  if (product.pull_request) throw new Error(`#${issue} is a pull request, not an issue.`);
-  if (!ownerUserIds.includes(product.user?.id)) throw new Error(`#${issue} wasn't opened by the owner, so someone else can edit its body.`);
-  const spec = specFromBody(product.body);
-  if (!spec) throw new Error(`#${issue} has no spec from the spec agent.`);
-
-  const [pr] = await repo.get(`pulls?state=open&base=${BASE}&head=${env.GITHUB_REPOSITORY_OWNER}:${branchFor(issue)}`);
-  const file = await repo.getOrNull(`contents/${fileFor(issue)}?ref=${pr ? branchFor(issue) : BASE}`);
+  const pr = await repo.openPr(branchFor(issue));
+  const file = await repo.getOrNull(`contents/${scenariosPath(issue)}?ref=${pr ? branchFor(issue) : BASE}`);
   if (env.AUTOMATIC === 'true' && file && !pr) {
     return { passed: true, run: false, lines: [`Not drafting: the owner has approved the scenarios for #${issue}. Run the workflow by hand to redraft them.`] };
   }
 
   const current = file && Buffer.from(file.content, 'base64').toString('utf8');
-  const state = { issue, title: product.title, spec, current, fileSha: file?.sha ?? null, pr: pr?.number ?? null };
+  const state = { issue, title, spec, current, fileSha: file?.sha ?? null, pr: pr?.number ?? null };
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
   fs.writeFileSync(stateFile, JSON.stringify(state));
   fs.mkdirSync(dir, { recursive: true });
@@ -186,15 +148,10 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   if (pr && (await repo.get(`pulls/${pr}`)).state !== 'open') {
     return failed(`PR #${pr} was merged or closed while the agent ran`);
   }
-  if (!pr) {
-    // With no open PR, a branch of this name is left over from one the owner closed.
-    const { object: { sha } } = await repo.get(`git/ref/heads/${BASE}`);
-    if (await repo.getOrNull(`git/ref/heads/${branch}`)) await repo.send('PATCH', `git/refs/heads/${branch}`, { sha, force: true });
-    else await repo.send('POST', 'git/refs', { ref: `refs/heads/${branch}`, sha });
-  }
+  if (!pr) await repo.startBranch(branch);
   if (changed) {
     // With the old file's sha, GitHub refuses the write if the file has changed since prepare read it.
-    await repo.send('PUT', `contents/${fileFor(issue)}`, {
+    await repo.send('PUT', `contents/${scenariosPath(issue)}`, {
       message: `${current ? 'Redraft' : 'Draft'} the holdout scenarios for issue ${issue}`,
       content: Buffer.from(text).toString('base64'), branch, ...(fileSha ? { sha: fileSha } : {}),
     });
@@ -204,10 +161,8 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
     if (changed) await repo.send('POST', `issues/${pr}/comments`, { body: changeNote(current ?? '', text) });
     return { passed: true, lines: [`Updated PR #${pr}.`] };
   }
-  const opened = await repo.send('POST', 'pulls', { title: `Holdout scenarios for issue ${issue}`, head: branch, base: BASE, body });
-  // So the owner is told about it.
-  await repo.send('POST', `pulls/${opened.number}/requested_reviewers`, { reviewers: [env.GITHUB_REPOSITORY_OWNER] });
-  return { passed: true, lines: [`Opened PR #${opened.number}.`] };
+  const opened = await repo.openNewPr({ title: `Holdout scenarios for issue ${issue}`, branch, body });
+  return { passed: true, lines: [`Opened PR #${opened}.`] };
 }
 
 await runIfMain(import.meta.url, async env => {

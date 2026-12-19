@@ -1,0 +1,26 @@
+name: Holdout report
+description: >
+  Comments on a test agent's PR in the private holdout repo with how its tests did against the product's
+  main. Failing tests don't fail this action; having no results does. The job needs pull-requests write.
+
+inputs:
+  results:
+    description: The folder holding the issue's .trx files. It may be missing when nothing ran.
+    required: true
+  pr:
+    description: The test agent's PR number.
+    required: true
+  product-commit:
+    description: The full SHA of the product commit the tests ran against.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        RESULTS: ${{ inputs.results }}
+        PR_NUMBER: ${{ inputs.pr }}
+        PRODUCT_COMMIT: ${{ inputs.product-commit }}
+        GITHUB_TOKEN: ${{ github.token }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-report.mjs" "$RESULTS"
