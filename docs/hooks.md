@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.23.0
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.23.1
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.23.0
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.23.1
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.23.0
+      - uses: <owner>/harness-poc/actions/pr-size@v0.23.1
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.23.0
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.23.1
 ```
 
 - **Every read from the GitHub API is retried** after a 5xx, a 429 or a network failure, three times over about 17 seconds, then fails closed. Any other error status fails at once. Writes are not retried: one that errored may still have landed, and a retry could post a comment twice.
@@ -131,7 +131,7 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
     timeout-minutes: 45
     permissions: {}
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-check@v0.23.0
+      - uses: <owner>/harness-poc/actions/holdout-check@v0.23.1
         with:
           holdout-repository: <owner>/<private repo>
           app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.23.0
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.23.1
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.23.0
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.23.1
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -221,7 +221,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.23.0 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.23.1 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -237,7 +237,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.23.0
+- uses: <owner>/harness-poc/actions/run-agent@v0.23.1
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -313,7 +313,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - id: spec
-        uses: <owner>/harness-poc/actions/spec-agent@v0.23.0
+        uses: <owner>/harness-poc/actions/spec-agent@v0.23.1
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -327,7 +327,7 @@ jobs:
           r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - if: steps.spec.outputs.outcome == 'complete'
-        uses: <owner>/harness-poc/actions/holdout-request@v0.23.0
+        uses: <owner>/harness-poc/actions/holdout-request@v0.23.1
         with:
           holdout-repository: <owner>/<private repo>
           issue: ${{ steps.spec.outputs.issue }}
@@ -378,7 +378,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-draft@v0.23.0
+      - uses: <owner>/harness-poc/actions/holdout-draft@v0.23.1
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -430,7 +430,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-tests@v0.23.0
+      - uses: <owner>/harness-poc/actions/holdout-tests@v0.23.1
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -475,7 +475,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.23.0
+      - uses: <owner>/harness-poc/actions/implement@v0.23.1
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -542,7 +542,7 @@ jobs:
       notice: ${{ steps.decide.outputs.notice }}
     steps:
       - id: decide
-        uses: <owner>/harness-poc/actions/fix-trigger@v0.23.0
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.23.1
         with:
           owner-user-ids: <your numeric user ID>
           implementer-app-slug: <the implementer App's slug>
@@ -562,7 +562,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.23.0
+      - uses: <owner>/harness-poc/actions/implement@v0.23.1
         with:
           mode: fix
           fix-issue: ${{ needs.decide.outputs.issue }}
@@ -589,7 +589,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: <owner>/harness-poc/actions/fix-notice@v0.23.0
+      - uses: <owner>/harness-poc/actions/fix-notice@v0.23.1
         with:
           issue: ${{ needs.decide.outputs.issue }}
           head: ${{ needs.decide.outputs.head }}
@@ -635,7 +635,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: <owner>/harness-poc/actions/review@v0.23.0
+      - uses: <owner>/harness-poc/actions/review@v0.23.1
         with:
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
