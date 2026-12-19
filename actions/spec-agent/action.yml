@@ -52,6 +52,14 @@ inputs:
     description: That token's secret access key.
     default: ''
 
+outputs:
+  issue:
+    description: The issue's number, or empty when no round started.
+    value: ${{ steps.trigger.outputs.issue }}
+  outcome:
+    description: questions, complete or split once the round is posted, else empty.
+    value: ${{ steps.post.outputs.outcome }}
+
 runs:
   using: composite
   steps:
@@ -118,6 +126,7 @@ runs:
         permission-issues: write
 
     - name: Check and post the round
+      id: post
       if: steps.trigger.outputs.run == 'true'
       shell: bash
       env:

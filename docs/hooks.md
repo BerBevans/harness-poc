@@ -310,7 +310,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: <owner>/harness-poc/actions/spec-agent@v0.21.0
+      - id: spec
+        uses: <owner>/harness-poc/actions/spec-agent@v0.21.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -323,13 +324,74 @@ jobs:
           r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
           r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - if: steps.spec.outputs.outcome == 'complete'
+        uses: <owner>/harness-poc/actions/holdout-request@v0.21.0
+        with:
+          holdout-repository: <owner>/<private repo>
+          issue: ${{ steps.spec.outputs.issue }}
+          app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
 ```
 
+- **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that step fails, the job fails but the round stands. Leave it out in a repo with no holdouts.
 - **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end the job with the reason in the log.
 - **The agent reads only trusted text:** `ci/factory-trigger.mjs` builds `.factory/run/input.md` from the API, with the comments by the owner and the factory Apps, each App headed with its role, and says how many others it left out. Every factory App counts, so a round reads a blocked implementer's questions.
 - **Its instructions are `prompts/spec-agent.md`,** sent as the prompt, because the deny list keeps the agent out of the plugin folder. It may write only under `.factory/run/`.
 - **`ci/spec-post.mjs` checks the files before posting:** exactly the expected files, a valid outcome, size limits, and no secret value or credential shape. The secret values are the Claude token and the OTLP headers, each header value with and without its scheme, and a Base64 `user:password` credential decoded, whole and as the password alone. A `complete` outcome estimated above 250 changed lines is refused (above 400 when the owner approved the issue's size), because the prompt says such a change must be split. The trigger reads who last applied `size-approved` from the issue's events, adds a Size approval section to the input, and passes the approval to this step. Then it replaces the body with the spec and keeps the original request below it in a collapsed section, carried between rounds by the script. A failed run, a run that reaches its turn cap or a failed check leaves the body alone and posts a failure comment.
 - **The spec App needs Issues read and write.** The action asks its token for issues write only.
+
+## The holdout drafter
+
+The `holdout-draft` action drafts an issue's holdout scenarios from its public spec and opens a PR with them. It runs in the private holdout repo, so a draft never passes through the public repo's Actions. Name the workflow `draft-holdouts.yml`, which is what the product's spec workflow starts:
+
+```yaml
+name: Draft holdouts
+run-name: Draft holdouts for issue ${{ inputs.issue }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: The product issue's number.
+        required: true
+        type: string
+      automatic:
+        description: Set by the product's spec workflow. Leave it off to redraft approved scenarios.
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: draft-${{ inputs.issue }}
+  cancel-in-progress: false
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: <owner>/harness-poc/actions/holdout-draft@v0.21.0
+        with:
+          product-repository: <owner>/<product repo>
+          issue: ${{ inputs.issue }}
+          automatic: ${{ inputs.automatic }}
+          owner-user-ids: <your numeric user ID>
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # and the otel- and r2- inputs, as for the spec agent
+```
+
+- **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
+- **Approved scenarios change only when the owner asks.** A run with `automatic` on does nothing once they're merged, even if the spec has changed since. Run the workflow by hand to redraft them.
+- **Each scenario tests a rule in the public spec.** It must quote the rule, and `ci/holdout-draft.mjs` refuses a draft whose quote isn't in the spec. That proves the rule was published, not that the scenario follows from it, which is for the owner to judge. Rules the spec doesn't state are listed in the PR instead.
+- **Five scenarios at most, or none with a reason,** which the owner approves in the same way.
+- **The agent works as the spec agent does:** it reads the product checkout, writes only under `.factory/run/` and holds no GitHub token. Its instructions are `prompts/holdout-drafter.md`.
+- **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
+- **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.
 
 ## The implementer
 
