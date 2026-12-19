@@ -23,3 +23,21 @@ test('the agent has no GitHub token, and only its step and the secret check see 
   assert.deepEqual(steps.filter(step => step.includes('inputs.claude-code-oauth-token')).map(step => step.match(/name: (.+)/)[1]),
     ['Run the holdout drafter', 'Check the draft and open its PR']);
 });
+
+test('the request starts the workflow the docs name, with a token that can\'t read the scenarios', () => {
+  const request = fs.readFileSync(path.join(ROOT, 'actions/holdout-request/action.yml'), 'utf8');
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+  const workflow = request.match(/gh workflow run (\S+)/)[1];
+  assert.ok(docs.includes(`Name the workflow \`${workflow}\``), workflow);
+  assert.deepEqual(request.match(/permission-.+/g), ['permission-actions: write']);
+  for (const input of ['issue', 'automatic']) {
+    assert.match(request, new RegExp(`-f ${input}=`));
+    assert.match(docs, new RegExp(`^ {6}${input}:$`, 'm'), input);
+  }
+});
+
+test('the spec action reports the outcome the posting step wrote', () => {
+  const spec = fs.readFileSync(path.join(ROOT, 'actions/spec-agent/action.yml'), 'utf8');
+  assert.match(spec, /value: \$\{\{ steps\.post\.outputs\.outcome \}\}/);
+  assert.match(spec, /- name: Check and post the round\n {6}id: post\n/);
+});

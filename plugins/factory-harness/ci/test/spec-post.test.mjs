@@ -107,6 +107,7 @@ test('a good round replaces the body, then comments', async t => {
   const api = fakeApi();
   const result = await run({ dir: runFolder(t), env: env(), fetchImpl: api.fetchImpl });
   assert.equal(result.passed, true);
+  assert.equal(result.outcome, 'questions');
   assert.deepEqual(api.calls.map(call => `${call.method} ${call.url}`), [
     'GET https://api.test/repos/o/r/issues/4',
     'PATCH https://api.test/repos/o/r/issues/4',
@@ -133,6 +134,7 @@ test('a failed agent run or a bad file leaves the body alone and posts only a fa
     const api = fakeApi();
     const result = await run({ dir: runFolder(t, files), env: env(overrides), fetchImpl: api.fetchImpl });
     assert.equal(result.passed, false);
+    assert.equal(result.outcome, undefined, 'no holdouts are asked for');
     assert.deepEqual(api.calls.map(call => call.method), ['POST']);
     assert.equal(api.calls[0].body, failureComment(problem));
   }
