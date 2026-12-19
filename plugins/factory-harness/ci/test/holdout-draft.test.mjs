@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { MAX_SCENARIOS, post, prepare, scenarioProblem } from '../holdout-draft.mjs';
+import { MAX_SCENARIOS, changeNote, post, prepare, scenarioProblem } from '../holdout-draft.mjs';
 import { composeBody } from '../lib/spec-body.mjs';
 
 const OWNER = 7;
@@ -19,7 +19,7 @@ const env = (overrides = {}) => ({
 });
 
 /** The two repos: `main` and `branch` are the scenario file's text there, `pr` an open PR's number. */
-function fakeGitHub({ issue = {}, main = null, branch = null, pr = null, leftover = false, refuse } = {}) {
+function fakeGitHub({ issue = {}, main = null, branch = null, pr = null, leftover = false, prState = 'open', refuse } = {}) {
   const sent = [];
   const reply = (status, body) => ({ ok: status < 300, status, json: async () => body });
   const contents = (text, sha) => text === null ? reply(404) : reply(200, { sha, content: Buffer.from(text).toString('base64') });
@@ -34,6 +34,7 @@ function fakeGitHub({ issue = {}, main = null, branch = null, pr = null, leftove
       switch (resource) {
         case 'product/issues/5': return reply(200, { title: 'Add jobs', user: { id: OWNER }, body: composeBody(SPEC, 'Jobs please'), ...issue });
         case 'private/pulls?state=open&base=main&head=o:scenarios/issue-5': return reply(200, pr ? [{ number: pr }] : []);
+        case `private/pulls/${pr}`: return reply(200, { state: prState });
         case 'private/contents/scenarios/issue-5.md?ref=main': return contents(main, 'main-file');
         case 'private/contents/scenarios/issue-5.md?ref=scenarios/issue-5': return contents(branch, 'branch-file');
         case 'private/git/ref/heads/main': return reply(200, { object: { sha: 'main-commit' } });
@@ -85,8 +86,33 @@ test('the input holds the spec without the original request, and the current sce
 test('a redraft of an open PR replaces only the version it read, and updates the PR', async t => {
   const github = fakeGitHub({ pr: 3, branch: fileText(scenario(2)) });
   assert.equal((await draft(t, github)).passed, true);
-  assert.deepEqual(calls(github), ['PUT contents/scenarios/issue-5.md', 'PATCH pulls/3']);
+  assert.deepEqual(calls(github), ['PUT contents/scenarios/issue-5.md', 'PATCH pulls/3', 'POST issues/3/comments']);
   assert.equal(github.sent[0].body.sha, 'branch-file');
+  assert.match(github.sent[2].body.body, /- Added: 1\n- Removed: 2$/);
+});
+
+test('a redraft says which scenarios it added, changed or removed', () => {
+  const before = [scenario(1), scenario(2), scenario(3)].join('\n\n');
+  const after = [scenario(1), scenario(2).replace('an owner', 'a helper'), scenario(4)].join('\n\n');
+  assert.match(changeNote(before, after), /\n\n- Added: 4\n- Changed: 2\n- Removed: 3$/);
+});
+
+test('a PR merged or closed while the agent ran isn\'t written to', async t => {
+  const github = fakeGitHub({ pr: 3, branch: fileText(scenario(2)), prState: 'closed' });
+  const result = await draft(t, github);
+  assert.equal(result.passed, false);
+  assert.match(result.lines[0], /PR #3 was merged or closed/);
+  assert.deepEqual(github.sent, []);
+});
+
+test('the run output tells the action whether to start the agent', async t => {
+  const approved = fileText(scenario(2));
+  for (const [state, expected] of [[{}, 'true'], [{ main: approved }, 'false'], [{ main: approved, branch: approved, pr: 3 }, 'true']]) {
+    const where = folders(t);
+    const GITHUB_OUTPUT = path.join(path.dirname(where.dir), 'output');
+    await prepare({ ...where, env: env({ AUTOMATIC: 'true', GITHUB_OUTPUT }), fetchImpl: fakeGitHub(state).fetchImpl });
+    assert.equal(fs.readFileSync(GITHUB_OUTPUT, 'utf8'), `run=${expected}\n`, JSON.stringify(state));
+  }
 });
 
 test('an edit made while the agent ran stops the redraft', async t => {
