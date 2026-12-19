@@ -215,3 +215,10 @@ test('the spec agent\'s prompt names the files and outcomes this script reads', 
   assert.ok(prompt.includes(`one PR of up to ${LIMIT} lines for this issue: the outcome may be \`complete\` up to ${LIMIT}`), 'the approved size');
   assert.ok(prompt.includes(`Above ${LIMIT} lines the PR fails`), 'the hard limit');
 });
+
+test('the spec agent\'s prompt asks for the page names the holdout tests rely on, and reminds the owner to approve them', () => {
+  const prompt = fs.readFileSync(new URL('../../prompts/spec-agent.md', import.meta.url), 'utf8');
+  assert.match(prompt, /the page's address, and the exact text of each field label, button, link and message/);
+  assert.match(prompt, /no element IDs, CSS classes or markup/);
+  assert.match(prompt, /- `complete`:.*holdouts, the scenarios and their tests need approving first/);
+});
