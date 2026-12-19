@@ -1,0 +1,50 @@
+name: Holdout request
+description: >
+  Asks the private holdout repo to draft an issue's holdout scenarios, by starting its
+  draft-holdouts.yml on main. Call it from the spec workflow after a round that ended complete. This
+  log is public, so it shows only that a draft was asked for. If it fails, the spec round still stands.
+
+inputs:
+  holdout-repository:
+    description: The private repo holding the holdouts, as owner/name. Its owner must be this repo's owner.
+    required: true
+  issue:
+    description: The issue's number, from the spec-agent action's issue output.
+    required: true
+  app-client-id:
+    description: The test App's Client ID. It needs Actions read and write on the private repo only.
+    required: true
+  app-private-key:
+    description: The test App's private key.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Find the holdout repo's name
+      id: repo
+      shell: bash
+      env:
+        HOLDOUT_REPOSITORY: ${{ inputs.holdout-repository }}
+      run: echo "name=${HOLDOUT_REPOSITORY#*/}" >> "$GITHUB_OUTPUT"
+
+    - name: Create the test App's token
+      id: token
+      uses: actions/create-github-app-token@v3
+      with:
+        client-id: ${{ inputs.app-client-id }}
+        private-key: ${{ inputs.app-private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ steps.repo.outputs.name }}
+        # Not Contents, so this token can't change the scenarios or read their files. It can read the runs' logs.
+        permission-actions: write
+
+    - name: Ask for the draft
+      shell: bash
+      env:
+        HOLDOUT_REPOSITORY: ${{ inputs.holdout-repository }}
+        ISSUE_NUMBER: ${{ inputs.issue }}
+        GH_TOKEN: ${{ steps.token.outputs.token }}
+      run: |
+        gh workflow run draft-holdouts.yml --repo "$HOLDOUT_REPOSITORY" --ref main -f issue="$ISSUE_NUMBER" -f automatic=true > /dev/null
+        echo "Asked for the holdout scenarios to be drafted."

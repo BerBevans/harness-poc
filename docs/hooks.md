@@ -310,7 +310,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: <owner>/harness-poc/actions/spec-agent@v0.21.0
+      - id: spec
+        uses: <owner>/harness-poc/actions/spec-agent@v0.21.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -323,8 +324,16 @@ jobs:
           r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
           r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      - if: steps.spec.outputs.outcome == 'complete'
+        uses: <owner>/harness-poc/actions/holdout-request@v0.21.0
+        with:
+          holdout-repository: <owner>/<private repo>
+          issue: ${{ steps.spec.outputs.issue }}
+          app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
+          app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
 ```
 
+- **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that step fails, the job fails but the round stands. Leave it out in a repo with no holdouts.
 - **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end the job with the reason in the log.
 - **The agent reads only trusted text:** `ci/factory-trigger.mjs` builds `.factory/run/input.md` from the API, with the comments by the owner and the factory Apps, each App headed with its role, and says how many others it left out. Every factory App counts, so a round reads a blocked implementer's questions.
 - **Its instructions are `prompts/spec-agent.md`,** sent as the prompt, because the deny list keeps the agent out of the plugin folder. It may write only under `.factory/run/`.
@@ -333,7 +342,7 @@ jobs:
 
 ## The holdout drafter
 
-The `holdout-draft` action drafts an issue's holdout scenarios from its public spec and opens a PR with them. It runs in the private holdout repo, so a draft never passes through the public repo's Actions:
+The `holdout-draft` action drafts an issue's holdout scenarios from its public spec and opens a PR with them. It runs in the private holdout repo, so a draft never passes through the public repo's Actions. Name the workflow `draft-holdouts.yml`, which is what the product's spec workflow starts:
 
 ```yaml
 name: Draft holdouts

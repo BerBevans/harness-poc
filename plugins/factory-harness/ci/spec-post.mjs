@@ -9,7 +9,8 @@
 // Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
 // the Claude token, then the OTLP headers or an empty line), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
-// Keep the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write).
+// Keep the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write),
+// GITHUB_OUTPUT, which gets outcome=<the outcome> once the round is posted.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -134,7 +135,7 @@ async function send(method, url, token, body, fetchImpl) {
   if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${method} ${url}.`);
 }
 
-/** Checks and posts the round. Resolves to { passed, lines }. */
+/** Checks and posts the round. Resolves to { passed, lines }, and writes the outcome to GITHUB_OUTPUT once it's posted. */
 export async function run({ dir, env, fetchImpl = fetch }) {
   if (!/^\d+$/.test(env.ISSUE_NUMBER ?? '')) throw new Error(`ISSUE_NUMBER must be an issue number, not "${env.ISSUE_NUMBER}".`);
   const issueUrl = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${env.ISSUE_NUMBER}`;
@@ -157,6 +158,7 @@ export async function run({ dir, env, fetchImpl = fetch }) {
   }
   await send('PATCH', issueUrl, env.GITHUB_TOKEN, { body }, fetchImpl);
   await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: result.comment }, fetchImpl);
+  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `outcome=${result.outcome}\n`);
   return { passed: true, lines: [`Posted the spec and a comment: ${result.outcome}, about ${result.estimatedLines} lines.`] };
 }
 
