@@ -223,8 +223,8 @@ test('malformed OTLP headers are refused without echoing them', () => {
 test('resource attributes name the role, model, issue and run, encoded, and skip what is unset', () => {
   assert.equal(
     resourceAttributes({ AGENT_ROLE: 'spec', AGENT_MODEL: 'sonnet', FACTORY_ISSUE: '35', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '9' }),
-    'factory.role=spec,factory.model=sonnet,factory.issue=35,github.repository=o%2Fr,github.run_id=9');
-  assert.equal(resourceAttributes({}), 'factory.model=default');
+    'claude.origin=factory,factory.role=spec,factory.model=sonnet,factory.issue=35,github.repository=o%2Fr,github.run_id=9');
+  assert.equal(resourceAttributes({}), 'claude.origin=factory,factory.model=default');
 });
 
 test('the agent always gets FACTORY_DOTNET=container, background tasks off and its shell kept in the checkout, whatever the caller set, and no runner file commands', () => {
