@@ -79,7 +79,7 @@ What the fragment does (checked in scratch runs on 2026-11-26, except the best-e
 - NuGet uses an agent-only cache, because NuGet doesn't re-check packages it has already extracted. A package tampered with in the shared cache would run in my own builds.
 - `allowUnsandboxedCommands: false` closes the `dangerouslyDisableSandbox` escape hatch. There are no `excludedCommands`. An excluded command runs with full access, and Docker's daemon runs as root, so excluding `docker` would undo the sandbox.
 - The network goes through a proxy that allows only GitHub, NuGet (`api.nuget.org` is enough for restore) and npm. Add a host only when something needs it, and never a wildcard that covers hosts anyone can rent, such as `*.blob.core.windows.net`.
-- Reads are denied for credentials agents don't need: `.ssh`, `.aws`, `.azure` and Claude Code's own `.claude/.credentials.json`, in both the WSL and the Windows home (`/mnt/c` is readable from the sandbox).
+- Reads are denied for credentials agents don't need: `.ssh`, `.aws`, `.azure`, Claude Code's own `.claude/.credentials.json` and the telemetry tokens in `.config/claude-telemetry`, in both the WSL and the Windows home (`/mnt/c` is readable from the sandbox).
 
 Accepted limits, while reads are otherwise open:
 
@@ -122,11 +122,9 @@ source ~/.bashrc
 
 Test: `claude-wsl.test.mjs` pins the allowed and refused folders.
 
-On Windows, add both functions to the PowerShell profile (`notepad $PROFILE`). `claude` passes the folder to WSL, mapping `\\wsl.localhost\<distro>\...` paths itself because `wsl.exe --cd` doesn't accept them, and uses `--exec` because Windows PowerShell 5.1 drops quotes embedded in arguments:
+On Windows, add this function to the PowerShell profile (`notepad $PROFILE`). `claude` passes the folder to WSL, mapping `\\wsl.localhost\<distro>\...` paths itself because `wsl.exe --cd` doesn't accept them, and uses `--exec` because Windows PowerShell 5.1 drops quotes embedded in arguments:
 
 ```powershell
-$global:ClaudeAdminPath = (Get-Command claude -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
-
 function claude {
     if ($PWD.Provider.Name -ne 'FileSystem') { Write-Error "claude: '$PWD' is not a folder WSL can open."; return }
     $dir = $PWD.ProviderPath
@@ -137,13 +135,40 @@ function claude {
     }
     wsl.exe @distro --cd $dir --exec /home/<user>/.local/bin/claude-wsl @args
 }
-
-function claude-admin {
-    if (-not $global:ClaudeAdminPath) { Write-Error 'claude-admin: native Claude Code not found.'; return }
-    Write-Host 'Native Windows Claude Code: UNSANDBOXED admin console.' -ForegroundColor Yellow
-    & $global:ClaudeAdminPath @args
-}
 ```
+
+`claude-admin` is in `claude-admin.ps1`. Copy it next to the profile (a folder the sandbox write-protects) and load it from the profile:
+
+```powershell
+. "$PSScriptRoot\claude-admin.ps1"
+```
+
+## Telemetry from local sessions
+
+Both launchers send Claude Code's metrics and events to the factory's Grafana Cloud stack, with the same settings as `run-agent`: no traces, and no prompts, responses, commands or tool details.
+
+- **`claude.origin`** says where a session ran: `wsl`, `admin` or `factory`. Filter on it in every factory query and alert, or local sessions are counted too.
+- **`claude.practice`** is an optional label for comparing ways of working: `claude --practice small-prompts` or `claude-admin --practice small-prompts`. It must be the first argument, and stays for the whole session. No label is the baseline.
+- **Totals come from the `api_request` events** (Loki), not the metrics. Prometheus's `increase()` misses the first value of each series, which under-counts short sessions. Cost is an estimate at API prices, not the subscription's bill or its remaining allowance.
+
+Each install has its own Grafana token, with `metrics:write` and `logs:write` only, so one can be revoked alone. If a token file is missing or malformed, the launcher says so and starts with telemetry off. A well-formed token that Grafana refuses fails silently. Sessions that skip the launchers send nothing, and neither does a `claude -p` started inside a session, because Claude Code doesn't pass `OTEL_*` on.
+
+WSL (outside Claude). The sandbox's `denyRead` keeps agents from the file:
+
+```sh
+mkdir -p ~/.config/claude-telemetry && chmod 700 ~/.config/claude-telemetry
+read -rp 'OTLP endpoint: ' endpoint && read -rsp 'OTLP headers (Authorization=Basic ...): ' headers && echo
+(umask 077 && printf 'OTLP_ENDPOINT=%s\nOTLP_HEADERS=%s\n' "$endpoint" "$headers" > ~/.config/claude-telemetry/otlp.env)
+unset endpoint headers
+```
+
+Windows: run `Set-ClaudeAdminTelemetry`. The admin console has no sandbox, so nothing can hide the token from that session. DPAPI encryption keeps it from WSL agents, backups and other users.
+
+### Dashboard
+
+`grafana/claude-usage.json` shows cost, sessions and tokens by origin, repository, model and practice, all from the `api_request` events. Import it in Grafana (Dashboards > New > Import) and choose the stack's `-logs` data source. Importing by hand means no token with dashboard access has to exist. This file is the source of truth: after changing the dashboard in Grafana, export it back here.
+
+Test: `claude-wsl.test.mjs` and `claude-admin.test.mjs`. The second runs only on Windows, so CI skips it.
 
 ## transcripts/ - reading the factory's transcripts
 

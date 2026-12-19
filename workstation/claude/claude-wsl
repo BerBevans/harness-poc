@@ -27,4 +27,62 @@ until [ -e "$dir/.git" ]; do
 done
 [ "$dir" = "$src" ] && refuse "$src itself is a repository"
 
+# An optional label for a way of working being tried out: claude --practice small-prompts
+practice=
+case "${1-}" in
+  --practice) practice=${2-}; shift; [ $# -gt 0 ] && shift; labelled=1 ;;
+  --practice=*) practice=${1#*=}; shift; labelled=1 ;;
+  *) labelled= ;;
+esac
+if [ -n "$labelled" ] && ! [[ $practice =~ ^[a-z0-9][a-z0-9._-]{0,39}$ ]]; then
+  echo "claude: --practice needs a label of lower-case letters, digits, '.', '_' or '-' (40 at most)." >&2
+  exit 1
+fi
+
+# Telemetry goes to the factory's Grafana. The settings match run-agent.mjs: metrics and events on,
+# traces and all content off, cumulative metrics because Grafana Cloud discards delta ones.
+# Whatever the shell had set is dropped first.
+for name in $(compgen -e); do
+  case $name in
+    OTEL_*|CLAUDE_CODE_ENABLE_TELEMETRY|CLAUDE_CODE_ENHANCED_TELEMETRY_BETA|ENABLE_ENHANCED_TELEMETRY_BETA|ENABLE_BETA_TRACING_DETAILED|BETA_TRACING_ENDPOINT) unset "$name" ;;
+  esac
+done
+
+# The file is read, never sourced, and no message repeats what it holds.
+otlp_file="$HOME/.config/claude-telemetry/otlp.env"
+endpoint= headers= problem=
+if [ -r "$otlp_file" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line=${line%$'\r'}
+    case $line in
+      OTLP_ENDPOINT=*) endpoint=${line#*=} ;;
+      OTLP_HEADERS=*) headers=${line#*=} ;;
+    esac
+  done < "$otlp_file"
+  # Claude Code sends headers as given, and Grafana refuses the %20 its own guides use.
+  headers=${headers//%20/ }
+  headers=${headers//%3D/=}
+  [[ $endpoint =~ ^(https://|http://127\.0\.0\.1:)[^[:space:]]+$ ]] || problem="OTLP_ENDPOINT in $otlp_file is missing or isn't an https URL"
+  [[ $headers =~ ^Authorization=Basic\ [A-Za-z0-9+/]+=*$ ]] || problem="OTLP_HEADERS in $otlp_file is missing or isn't 'Authorization=Basic <base64>'"
+else
+  problem="$otlp_file is missing or unreadable"
+fi
+
+if [ -n "$problem" ]; then
+  export CLAUDE_CODE_ENABLE_TELEMETRY=0
+  echo "claude: telemetry is OFF for this session: $problem." >&2
+  # The full-screen interface hides the line as soon as it starts.
+  [ -t 2 ] && sleep 3
+else
+  export CLAUDE_CODE_ENABLE_TELEMETRY=1
+  export OTEL_METRICS_EXPORTER=otlp OTEL_LOGS_EXPORTER=otlp OTEL_TRACES_EXPORTER=none
+  export OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=cumulative
+  export OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf
+  export OTEL_EXPORTER_OTLP_ENDPOINT="$endpoint" OTEL_EXPORTER_OTLP_HEADERS="$headers"
+  export OTEL_METRICS_INCLUDE_REPOSITORY=true
+  export OTEL_RESOURCE_ATTRIBUTES="claude.origin=wsl${practice:+,claude.practice=$practice}"
+  export OTEL_LOG_USER_PROMPTS=0 OTEL_LOG_TOOL_DETAILS=0 OTEL_LOG_TOOL_CONTENT=0
+  export OTEL_LOG_ASSISTANT_RESPONSES=0 OTEL_LOG_RAW_API_BODIES=0
+fi
+
 exec "$HOME/.local/bin/claude" "$@"
