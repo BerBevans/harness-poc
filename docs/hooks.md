@@ -129,6 +129,7 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
     name: Holdouts
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions: {}
     steps:
       - uses: <owner>/harness-poc/actions/holdout-check@v0.20.11
         with:
@@ -139,10 +140,11 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
 
 - **The private repo does the work.** The check sends a `holdouts` repository dispatch with the PR's head commit, and waits for the private repo's `holdouts.yml` to finish. That workflow's `run-name` must be `Holdouts ` followed by the dispatch's `request`, which is how the check finds its run. It must build the PR's image in a job with no token permissions, secrets or checkout of the private repo, and run it in another, on a network with no way out: the PR's code could otherwise read the scenarios and send them somewhere.
 - **The public log never says why a holdout failed.** It links to the private run, which only the owner can open.
-- **One result per commit.** A label event takes the commit's existing result, so adding a label can't turn a failure into a pass. Rerun the job to run the holdouts again after correcting one.
+- **One result per commit.** A label event takes the commit's existing result, so adding a label later can't turn a failure into a pass. Two events arriving together can each start a run. Rerun the job to run the holdouts again after correcting one.
 - **Only the repo's own `factory/issue-<N>` branches have holdouts.** Any other PR passes without a run or a token.
 - **Keep it out of the `Build` workflow,** whose failures start the fix loop: a fix run told only that a holdout failed could only guess.
-- **The test App needs Contents read and write and Actions read,** and must be installed on the private repo only.
+- **The test App needs Contents read and write and Actions read,** and must be installed on the private repo only. Its key is a secret in the product repo, so it is safe only while no factory App can change a workflow, as for the Claude token.
+- **It tests the PR's head commit, not its merge with `main`,** so a branch behind `main` can pass and still break once merged.
 
 The build-settings and test-results checks run in the product repo's build workflow. That workflow is triggered by `pull_request`, because building runs the PR's code:
 
