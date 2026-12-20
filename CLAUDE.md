@@ -2,6 +2,8 @@
 
 Strictness tier: Enterprise practice.
 
+The goal is the factory, not the products it builds. The to-do app is there to give the factory real work. Fix a fault in how the factory works before building the next feature, even if it looks small, and save product issues for testing factory changes. Product polish still has to be worth it for an app with one or two users.
+
 Working notes for sessions in the harness repo. The design is `docs/decisions.md`; the hooks and CI checks are in `docs/hooks.md`.
 
 ## Releasing
