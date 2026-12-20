@@ -1,0 +1,141 @@
+name: Reviewer replay
+run-name: Replay ${{ inputs.cases }} x${{ inputs.repeats }} on ${{ inputs.model }} (${{ github.ref_name }})
+
+# Runs the reviewer again on product PRs it has already reviewed, to compare a prompt or model change
+# with the scored findings. Started by hand only, because each review uses the subscription. Start it
+# on a branch to try that branch's prompt. The cases are in .github/reviewer-replay/cases.json.
+
+on:
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Case names, comma-separated, or all
+        default: all
+      repeats:
+        description: Reviews of each case, 1 to 5
+        default: '1'
+      model:
+        description: The model for the review
+        default: opus
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reviewer-replay
+  cancel-in-progress: false
+
+env:
+  PRODUCT_REPOSITORY: BerBevans/house-todo-list
+
+jobs:
+  plan:
+    name: Choose the cases
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      include: ${{ steps.matrix.outputs.include }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - id: matrix
+        env:
+          CASES: ${{ inputs.cases }}
+          REPEATS: ${{ inputs.repeats }}
+        run: node .github/reviewer-replay/replay.mjs matrix
+
+  replay:
+    name: ${{ matrix.name }}, review ${{ matrix.attempt }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.include) }}
+    steps:
+      # Beside the product, not around it: Claude Code can load a CLAUDE.md from a parent folder, and a
+      # real review has no harness CLAUDE.md above it.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          path: harness
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # Only the merge commit and its ancestors. A normal full checkout would bring today's main,
+      # where the reviewer could find the fixes for what it's being asked to spot.
+      - name: Check out the PR as it was
+        env:
+          MERGE_SHA: ${{ matrix.mergeSha }}
+        run: |
+          git init -q product && cd product
+          git fetch -q --no-tags "https://github.com/$PRODUCT_REPOSITORY.git" "$MERGE_SHA"
+          git checkout -q --detach "$MERGE_SHA"
+          rm .git/FETCH_HEAD
+          if [ -n "$(git for-each-ref)" ]; then echo "::error::The checkout has refs, so later history may be visible."; exit 1; fi
+
+      - name: Write the reviewer's input
+        id: input
+        working-directory: product
+        env:
+          CASE: ${{ matrix.name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$GITHUB_WORKSPACE/harness/.github/reviewer-replay/replay.mjs" input "$CASE"
+
+      - name: Run the reviewer
+        id: agent
+        continue-on-error: true
+        working-directory: product
+        env:
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_MAX_TURNS: '40'
+          AGENT_ROLE: reviewer
+          # The review action's rules; a test keeps the two the same.
+          AGENT_ALLOWED_TOOLS: |
+            Read(./**)
+            Edit(./.factory/run/**)
+            Bash(git diff *)
+            Bash(git log *)
+            Bash(git show *)
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          FACTORY_ISSUE: ${{ steps.input.outputs.issue }}
+          FACTORY_BASE_SHA: ${{ steps.input.outputs.base-sha }}
+          FACTORY_START_SHA: ${{ matrix.mergeSha }}
+        run: |
+          plugin="$GITHUB_WORKSPACE/harness/plugins/factory-harness"
+          AGENT_PROMPT="$(cat "$plugin/prompts/reviewer.md")" PLUGIN_DIR="$plugin" \
+            node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+      - name: Check and keep the findings
+        working-directory: product
+        env:
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          PR_NUMBER: ${{ steps.input.outputs.pr }}
+          ISSUE_NUMBER: ${{ steps.input.outputs.issue }}
+          HEAD_SHA: ${{ steps.input.outputs.head-sha }}
+          BASE_SHA: ${{ steps.input.outputs.base-sha }}
+          MERGE_SHA: ${{ matrix.mergeSha }}
+          # A replay keeps no transcript.
+          TRANSCRIPT_KEPT: ''
+          TRANSCRIPT_KEY: ''
+          SECRET_VALUES: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CASE: ${{ matrix.name }}
+          ATTEMPT: ${{ matrix.attempt }}
+          MODEL: ${{ inputs.model }}
+        # GITHUB_SHA is this repo's commit, and a step's env can't change it. replay.json says which
+        # harness commit and model gave the findings.
+        run: |
+          GITHUB_SHA="$MERGE_SHA" node "$GITHUB_WORKSPACE/harness/plugins/factory-harness/ci/review-post.mjs" .factory/run "$RUNNER_TEMP/review"
+          node "$GITHUB_WORKSPACE/harness/.github/reviewer-replay/replay.mjs" record "$RUNNER_TEMP/review/replay.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: replay-${{ matrix.name }}-${{ matrix.attempt }}
+          path: ${{ runner.temp }}/review/
+          retention-days: 90
