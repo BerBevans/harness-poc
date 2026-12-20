@@ -3,6 +3,7 @@
 //
 // Usage: node replay.mjs matrix                 writes the jobs to run, from CASES and REPEATS
 //        node replay.mjs input <case>           run in the checked-out merge commit, writes the input
+//        node replay.mjs record <file>          writes what gave the findings, from CASE, ATTEMPT, MODEL and GITHUB_SHA
 // Environment: GITHUB_OUTPUT; for input also GITHUB_GRAPHQL_URL, GITHUB_TOKEN and PRODUCT_REPOSITORY.
 
 import { execFileSync } from 'node:child_process';
@@ -79,12 +80,24 @@ export async function writeInput({ name, env, fetchImpl, revParse = rev => git('
   return { pr: replayed.pr, issue: replayed.issue, 'head-sha': replayed.headSha, 'base-sha': revParse('HEAD^1') };
 }
 
+/** What gave a replay's findings, so two runs' artifacts can be told apart. */
+export function replayRecord(env) {
+  const record = { case: env.CASE, attempt: Number(env.ATTEMPT), model: env.MODEL, harnessSha: env.GITHUB_SHA };
+  const missing = Object.keys(record).find(key => !record[key]);
+  if (missing) throw new Error(`The replay's ${missing} is missing.`);
+  return record;
+}
+
 await runIfMain(import.meta.url, async env => {
   const [command, name] = process.argv.slice(2);
+  if (command === 'record' && name) {
+    fs.writeFileSync(name, `${JSON.stringify(replayRecord(env), null, 2)}\n`);
+    return { passed: true, lines: [] };
+  }
   let outputs;
   if (command === 'matrix') outputs = { include: JSON.stringify(matrix({ names: env.CASES ?? '', repeats: env.REPEATS })) };
   else if (command === 'input' && name) outputs = await writeInput({ name, env });
-  else throw new Error('Usage: replay.mjs matrix | input <case>');
+  else throw new Error('Usage: replay.mjs matrix | input <case> | record <file>');
   const text = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join('');
   if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, text);
   return { passed: true, lines: [text.trim()] };

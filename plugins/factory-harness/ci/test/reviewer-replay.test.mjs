@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { CASES, matrix, readIssue, specAt, writeInput } from '../../../../.github/reviewer-replay/replay.mjs';
+import { CASES, matrix, readIssue, replayRecord, specAt, writeInput } from '../../../../.github/reviewer-replay/replay.mjs';
 import { composeBody } from '../lib/spec-body.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -63,6 +63,16 @@ test('the input holds the spec as reviewed, and only for the case\'s own merge c
   assert.doesNotMatch(input, /Later spec/);
   await assert.rejects(write({ ...commits, HEAD: 'other' }), /isn't a's merge commit/);
   await assert.rejects(write({ ...commits, 'HEAD^2': 'other' }), /isn't a's merge commit/);
+});
+
+test('the kept findings name the case, the model and the harness commit', () => {
+  const env = { CASE: 'a', ATTEMPT: '2', MODEL: 'opus', GITHUB_SHA: 'abc' };
+  assert.deepEqual(replayRecord(env), { case: 'a', attempt: 2, model: 'opus', harnessSha: 'abc' });
+  assert.throws(() => replayRecord({ ...env, MODEL: '' }), /model is missing/);
+});
+
+test('the harness is checked out beside the product, so its CLAUDE.md isn\'t in a parent folder', () => {
+  assert.match(WORKFLOW.slice(WORKFLOW.indexOf('  replay:')), /actions\/checkout@v7\n\s+with:\n\s+persist-credentials: false\n\s+path: harness\n/);
 });
 
 test('every case is complete and named once', () => {
