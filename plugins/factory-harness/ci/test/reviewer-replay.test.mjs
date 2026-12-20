@@ -24,9 +24,16 @@ const answer = (edits, hasNextPage = false) => async () => Response.json({
 test('each chosen case runs as many times as asked', () => {
   const cases = [{ name: 'a', mergeSha: '1' }, { name: 'b', mergeSha: '2' }];
   assert.deepEqual(matrix({ names: 'b, b', repeats: '2', cases }), [
-    { name: 'b', mergeSha: '2', attempt: 1 }, { name: 'b', mergeSha: '2', attempt: 2 },
+    { name: 'b', mergeSha: '2', prompt: 'reviewer', attempt: 1 }, { name: 'b', mergeSha: '2', prompt: 'reviewer', attempt: 2 },
   ]);
   assert.deepEqual(matrix({ names: 'all', repeats: '1', cases }).map(job => job.name), ['a', 'b']);
+});
+
+test('each prompt reviews every chosen case, and an unknown prompt starts nothing', () => {
+  const jobs = prompts => matrix({ names: 'a', repeats: '2', prompts, cases: [{ name: 'a', mergeSha: '1' }] }).map(job => `${job.prompt} ${job.attempt}`);
+  assert.deepEqual(jobs('reviewer-tests, reviewer-code'), ['reviewer-tests 1', 'reviewer-tests 2', 'reviewer-code 1', 'reviewer-code 2']);
+  for (const prompts of ['reviewer-nope', 'implementer', '../prompts/reviewer']) assert.throws(() => jobs(prompts), /no reviewer prompt called/);
+  assert.throws(() => jobs(' '), /at least one prompt/);
 });
 
 test('an unknown case or a bad repeat count starts nothing', () => {
@@ -65,9 +72,9 @@ test('the input holds the spec as reviewed, and only for the case\'s own merge c
   await assert.rejects(write({ ...commits, 'HEAD^2': 'other' }), /isn't a's merge commit/);
 });
 
-test('the kept findings name the case, the model and the harness commit', () => {
-  const env = { CASE: 'a', ATTEMPT: '2', MODEL: 'opus', GITHUB_SHA: 'abc' };
-  assert.deepEqual(replayRecord(env), { case: 'a', attempt: 2, model: 'opus', harnessSha: 'abc' });
+test('the kept findings name the case, the prompt, the model and the harness commit', () => {
+  const env = { CASE: 'a', ATTEMPT: '2', PROMPT: 'reviewer', MODEL: 'opus', GITHUB_SHA: 'abc' };
+  assert.deepEqual(replayRecord(env), { case: 'a', attempt: 2, prompt: 'reviewer', model: 'opus', harnessSha: 'abc' });
   assert.throws(() => replayRecord({ ...env, MODEL: '' }), /model is missing/);
 });
 

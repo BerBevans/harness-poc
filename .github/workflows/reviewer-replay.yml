@@ -1,5 +1,5 @@
 name: Reviewer replay
-run-name: Replay ${{ inputs.cases }} x${{ inputs.repeats }} on ${{ inputs.model }} (${{ github.ref_name }})
+run-name: Replay ${{ inputs.cases }} x${{ inputs.repeats }} with ${{ inputs.prompts }} on ${{ inputs.model }} (${{ github.ref_name }})
 
 # Runs the reviewer again on product PRs it has already reviewed, to compare a prompt or model change
 # with the scored findings. Started by hand only, because each review uses the subscription. Start it
@@ -12,8 +12,11 @@ on:
         description: Case names, comma-separated, or all
         default: all
       repeats:
-        description: Reviews of each case, 1 to 5
+        description: Reviews of each case with each prompt, 1 to 5
         default: '1'
+      prompts:
+        description: Files in the plugin's prompts folder without .md, comma-separated
+        default: reviewer
       model:
         description: The model for the review
         default: opus
@@ -44,10 +47,11 @@ jobs:
         env:
           CASES: ${{ inputs.cases }}
           REPEATS: ${{ inputs.repeats }}
+          PROMPTS: ${{ inputs.prompts }}
         run: node .github/reviewer-replay/replay.mjs matrix
 
   replay:
-    name: ${{ matrix.name }}, review ${{ matrix.attempt }}
+    name: ${{ matrix.name }}, ${{ matrix.prompt }} ${{ matrix.attempt }}
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -96,6 +100,7 @@ jobs:
           AGENT_MODEL: ${{ inputs.model }}
           AGENT_MAX_TURNS: '40'
           AGENT_ROLE: reviewer
+          PROMPT: ${{ matrix.prompt }}
           # The review action's rules; a test keeps the two the same.
           AGENT_ALLOWED_TOOLS: |
             Read(./**)
@@ -109,7 +114,7 @@ jobs:
           FACTORY_START_SHA: ${{ matrix.mergeSha }}
         run: |
           plugin="$GITHUB_WORKSPACE/harness/plugins/factory-harness"
-          AGENT_PROMPT="$(cat "$plugin/prompts/reviewer.md")" PLUGIN_DIR="$plugin" \
+          AGENT_PROMPT="$(cat "$plugin/prompts/$PROMPT.md")" PLUGIN_DIR="$plugin" \
             node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
 
       - name: Check and keep the findings
@@ -127,6 +132,7 @@ jobs:
           SECRET_VALUES: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           CASE: ${{ matrix.name }}
           ATTEMPT: ${{ matrix.attempt }}
+          PROMPT: ${{ matrix.prompt }}
           MODEL: ${{ inputs.model }}
         # GITHUB_SHA is this repo's commit, and a step's env can't change it. replay.json says which
         # harness commit and model gave the findings.
@@ -136,6 +142,6 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: replay-${{ matrix.name }}-${{ matrix.attempt }}
+          name: replay-${{ matrix.name }}-${{ matrix.prompt }}-${{ matrix.attempt }}
           path: ${{ runner.temp }}/review/
           retention-days: 90

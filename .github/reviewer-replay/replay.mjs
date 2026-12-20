@@ -1,9 +1,10 @@
 // Replays the reviewer on factory PRs it has already reviewed, so a prompt or model change can be
 // compared with the scored findings without spending a new feature on it.
 //
-// Usage: node replay.mjs matrix                 writes the jobs to run, from CASES and REPEATS
+// Usage: node replay.mjs matrix                 writes the jobs to run, from CASES, REPEATS and PROMPTS
 //        node replay.mjs input <case>           run in the checked-out merge commit, writes the input
-//        node replay.mjs record <file>          writes what gave the findings, from CASE, ATTEMPT, MODEL and GITHUB_SHA
+//        node replay.mjs record <file>          writes what gave the findings, from CASE, ATTEMPT, PROMPT, MODEL
+//                                               and GITHUB_SHA
 // Environment: GITHUB_OUTPUT; for input also GITHUB_GRAPHQL_URL, GITHUB_TOKEN and PRODUCT_REPOSITORY.
 
 import { execFileSync } from 'node:child_process';
@@ -16,15 +17,22 @@ import { specFromBody } from '../../plugins/factory-harness/ci/lib/spec-body.mjs
 export const CASES = JSON.parse(fs.readFileSync(new URL('./cases.json', import.meta.url), 'utf8'));
 const INPUT_FILE = '.factory/run/input.md';
 const MAX_REPEATS = 5;
+const PROMPTS = new URL('../../plugins/factory-harness/prompts/', import.meta.url);
 
-/** The matrix: every chosen case, `repeats` times, since two reviews of one diff can differ. */
-export function matrix({ names, repeats, cases = CASES }) {
+/** The matrix: every chosen case, `repeats` times with each prompt, since two reviews of one diff can differ. */
+export function matrix({ names, repeats, prompts = 'reviewer', cases = CASES }) {
   const count = Number(repeats);
   if (!Number.isInteger(count) || count < 1 || count > MAX_REPEATS) throw new Error(`Repeats must be 1 to ${MAX_REPEATS}.`);
   const wanted = names.split(/[\s,]+/).filter(Boolean);
   if (wanted.length === 0) throw new Error('Name at least one case, or all.');
   const chosen = wanted.includes('all') ? cases : [...new Set(wanted)].map(name => findCase(name, cases));
-  return chosen.flatMap(({ name, mergeSha }) => Array.from({ length: count }, (_, i) => ({ name, mergeSha, attempt: i + 1 })));
+  const roles = [...new Set(prompts.split(/[\s,]+/).filter(Boolean))];
+  if (roles.length === 0) throw new Error('Name at least one prompt.');
+  for (const role of roles) {
+    if (!/^reviewer(-[a-z]+)?$/.test(role) || !fs.existsSync(new URL(`${role}.md`, PROMPTS))) throw new Error(`There's no reviewer prompt called "${role}".`);
+  }
+  return chosen.flatMap(({ name, mergeSha }) => roles.flatMap(prompt =>
+    Array.from({ length: count }, (_, i) => ({ name, mergeSha, prompt, attempt: i + 1 }))));
 }
 
 export function findCase(name, cases = CASES) {
@@ -82,7 +90,7 @@ export async function writeInput({ name, env, fetchImpl, revParse = rev => git('
 
 /** What gave a replay's findings, so two runs' artifacts can be told apart. */
 export function replayRecord(env) {
-  const record = { case: env.CASE, attempt: Number(env.ATTEMPT), model: env.MODEL, harnessSha: env.GITHUB_SHA };
+  const record = { case: env.CASE, attempt: Number(env.ATTEMPT), prompt: env.PROMPT, model: env.MODEL, harnessSha: env.GITHUB_SHA };
   const missing = Object.keys(record).find(key => !record[key]);
   if (missing) throw new Error(`The replay's ${missing} is missing.`);
   return record;
@@ -95,7 +103,7 @@ await runIfMain(import.meta.url, async env => {
     return { passed: true, lines: [] };
   }
   let outputs;
-  if (command === 'matrix') outputs = { include: JSON.stringify(matrix({ names: env.CASES ?? '', repeats: env.REPEATS })) };
+  if (command === 'matrix') outputs = { include: JSON.stringify(matrix({ names: env.CASES ?? '', repeats: env.REPEATS, prompts: env.PROMPTS })) };
   else if (command === 'input' && name) outputs = await writeInput({ name, env });
   else throw new Error('Usage: replay.mjs matrix | input <case> | record <file>');
   const text = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join('');
