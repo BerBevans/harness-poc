@@ -18,8 +18,9 @@ import { withTranscriptNote } from './lib/transcript.mjs';
 export const SEVERITIES = ['blocking', 'should-fix', 'nit'];
 export const AREAS = ['security', 'correctness', 'tests', 'compatibility', 'spec', 'design', 'readability'];
 export const NO_FINDINGS = 'No findings.';
-const AGENT_FILES = ['input.md', 'review.md'];
+const AGENT_FILES = ['input.md', 'working.md', 'review.md'];
 const MAX_REVIEW = 20000;
+const MAX_WORKING = 60000;
 // A finding starts "1. [blocking, tests] path:line - what's wrong"; the place is optional.
 const NUMBERED = /^\d+\.\s/;
 const FINDING = new RegExp(`^\\d+\\. \\[(${SEVERITIES.join('|')}), (${AREAS.join('|')})\\] \\S`);
@@ -52,6 +53,22 @@ export function readReview(dir, secretValues) {
   return { review, counts };
 }
 
+/**
+ * Reads the reviewer's working, which shows how it got to its findings. Returns { problem } or
+ * { working }. A problem never fails the review: the findings stand without it.
+ */
+export function readWorking(dir, secretValues) {
+  const file = path.join(dir, 'working.md');
+  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!stat) return { problem: 'it wrote none' };
+  if (!stat.isFile()) return { problem: 'working.md isn\'t a plain file' };
+  const working = fs.readFileSync(file, 'utf8').trim();
+  if (!working || working.length > MAX_WORKING) return { problem: `working.md is empty or over ${MAX_WORKING} characters` };
+  const secrets = findSecrets(working, secretValues);
+  if (secrets.length > 0) return { problem: `it looked like it held ${[...new Set(secrets)].join(' and ')}` };
+  return { working };
+}
+
 /** Checks the findings and keeps them. Resolves to { passed, lines }. */
 export async function run({ dir, artifactDir, env }) {
   for (const name of ['PR_NUMBER', 'ISSUE_NUMBER']) {
@@ -72,6 +89,8 @@ export async function run({ dir, artifactDir, env }) {
   }
   fs.mkdirSync(artifactDir, { recursive: true });
   fs.writeFileSync(path.join(artifactDir, 'review.md'), `${result.review}\n`);
+  const notes = readWorking(dir, knownSecrets(env.SECRET_VALUES));
+  if (notes.working) fs.writeFileSync(path.join(artifactDir, 'working.md'), `${notes.working}\n`);
   const record = {
     pr: Number(env.PR_NUMBER), issue: Number(env.ISSUE_NUMBER), headSha: env.HEAD_SHA, baseSha: env.BASE_SHA, mergeSha: env.GITHUB_SHA, counts: result.counts,
   };
@@ -79,7 +98,8 @@ export async function run({ dir, artifactDir, env }) {
   summary(result.review);
   const total = Object.values(result.counts).reduce((sum, count) => sum + count, 0);
   const detail = SEVERITIES.map(severity => `${result.counts[severity]} ${severity}`).join(', ');
-  return { passed: true, lines: [total === 0 ? 'The reviewer found nothing.' : `The reviewer made ${total} finding${total === 1 ? '' : 's'}: ${detail}.`] };
+  const workingLine = notes.problem ? [`::warning::The reviewer's working wasn't kept: ${notes.problem}.`] : [];
+  return { passed: true, lines: [...workingLine, total === 0 ? 'The reviewer found nothing.' : `The reviewer made ${total} finding${total === 1 ? '' : 's'}: ${detail}.`] };
 }
 
 await runIfMain(import.meta.url, env => {
