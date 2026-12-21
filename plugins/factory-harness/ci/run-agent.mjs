@@ -20,7 +20,7 @@
 //
 // Usage: node run-agent.mjs <tool folder> <transcript file>
 // Environment: AGENT_PROMPT, PLUGIN_DIR, AGENT_MAX_TURNS, AGENT_ALLOWED_TOOLS (one rule per line),
-// optional AGENT_MODEL, AGENT_ROLE, AGENT_OTEL_ENDPOINT and AGENT_OTEL_HEADERS, plus
+// optional AGENT_MODEL, AGENT_EFFORT, AGENT_ROLE, AGENT_OTEL_ENDPOINT and AGENT_OTEL_HEADERS, plus
 // CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), and FACTORY_START_SHA (optional,
 // the commit the run starts from when it isn't the base, for the Stop hook), which pass through. The run
 // sets FACTORY_DOTNET=container, so the hooks build and test only in the container.
@@ -294,6 +294,15 @@ export function telemetryEnvironment(env) {
   };
 }
 
+const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+/** The effort level, or undefined for the model's default. An unknown one fails, or a typo could run at the default unnoticed. */
+export function parseEffort(text) {
+  if (!text) return undefined;
+  if (!EFFORT_LEVELS.includes(text)) throw new Error(`The effort level must be one of ${EFFORT_LEVELS.join(', ')}, not "${text}".`);
+  return text;
+}
+
 /**
  * Claude Code's arguments. No --bare: bare mode ignores CLAUDE_CODE_OAUTH_TOKEN. An empty
  * --setting-sources loads no user, project or local settings file, so a checked-out
@@ -301,7 +310,7 @@ export function telemetryEnvironment(env) {
  * get past the telemetry strip, or allow rules that get past the fence. It isn't documented to keep
  * out the worktree's CLAUDE.md, so changedInstructionFiles makes any copy there match the base commit.
  */
-export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTools, deny, instructions }) {
+export function agentArguments({ prompt, pluginDir, model, effort, maxTurns, allowedTools, deny, instructions }) {
   return [
     '-p', prompt,
     // One word, so a file that starts with - or --- (front matter) is never read as an option.
@@ -314,6 +323,7 @@ export function agentArguments({ prompt, pluginDir, model, maxTurns, allowedTool
     '--allowedTools', ...allowedTools,
     '--disallowedTools', ...deny,
     ...(model ? ['--model', model] : []),
+    ...(effort ? ['--effort', effort] : []),
   ];
 }
 
@@ -389,7 +399,8 @@ export function runAgent({ command, args, pluginDir, transcriptFile, env = proce
       if (result.is_error || result.subtype !== 'success' || code !== 0) {
         return { passed: false, lines: [...lines, `::error::The agent run failed: ${describeResult(result)}, exit code ${code}.${errorDetail(result)}`] };
       }
-      return { passed: true, lines: [...lines, `The agent finished: ${describeResult(result)}.`] };
+      const tokens = result.usage?.output_tokens;
+      return { passed: true, lines: [...lines, `The agent finished: ${describeResult(result)}${tokens === undefined ? '' : `, ${tokens} output tokens`}.`] };
     };
 
     // Resolve only once the transcript is fully written, so none of it is lost.
@@ -425,6 +436,7 @@ await runIfMain(import.meta.url, async env => {
     prompt: env.AGENT_PROMPT,
     pluginDir: env.PLUGIN_DIR,
     model: env.AGENT_MODEL,
+    effort: parseEffort(env.AGENT_EFFORT),
     maxTurns: parseMaxTurns(env.AGENT_MAX_TURNS),
     allowedTools: parseAllowedTools(env.AGENT_ALLOWED_TOOLS),
     deny: deniedTools({ runnerTemp: env.RUNNER_TEMP, pluginDir: env.PLUGIN_DIR }),

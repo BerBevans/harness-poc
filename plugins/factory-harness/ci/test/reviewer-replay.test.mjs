@@ -65,10 +65,11 @@ test('the input holds the spec as reviewed, and only for the case\'s own merge c
   await assert.rejects(write({ ...commits, 'HEAD^2': 'other' }), /isn't a's merge commit/);
 });
 
-test('the kept findings name the case, the model and the harness commit', () => {
-  const env = { CASE: 'a', ATTEMPT: '2', MODEL: 'opus', GITHUB_SHA: 'abc' };
-  assert.deepEqual(replayRecord(env), { case: 'a', attempt: 2, model: 'opus', harnessSha: 'abc' });
+test('the kept findings name the case, the model, the effort level and the harness commit', () => {
+  const env = { CASE: 'a', ATTEMPT: '2', MODEL: 'opus', EFFORT: 'high', GITHUB_SHA: 'abc' };
+  assert.deepEqual(replayRecord(env), { case: 'a', attempt: 2, model: 'opus', effort: 'high', harnessSha: 'abc' });
   assert.throws(() => replayRecord({ ...env, MODEL: '' }), /model is missing/);
+  assert.throws(() => replayRecord({ ...env, EFFORT: '' }), /effort is missing/);
 });
 
 test('the harness is checked out beside the product, so its CLAUDE.md isn\'t in a parent folder', () => {
@@ -89,6 +90,10 @@ test('a replay runs the reviewer with the action\'s rules and turn cap', () => {
   assert.deepEqual(rules(WORKFLOW), rules(ACTION));
   const cap = ACTION.match(/max-turns:\n.*\n\s+default: '(\d+)'/)[1];
   assert.match(WORKFLOW, new RegExp(`AGENT_MAX_TURNS: '${cap}'`));
+});
+
+test('a chosen effort level reaches the reviewer, and default leaves it unset', () => {
+  assert.match(WORKFLOW, /AGENT_EFFORT: \$\{\{ inputs\.effort != 'default' && inputs\.effort \|\| '' \}\}\n/);
 });
 
 test('the reviewer can\'t see what came after the PR', () => {

@@ -1,5 +1,5 @@
 name: Reviewer replay
-run-name: Replay ${{ inputs.cases }} x${{ inputs.repeats }} on ${{ inputs.model }} (${{ github.ref_name }})
+run-name: Replay ${{ inputs.cases }} x${{ inputs.repeats }} on ${{ inputs.model }}, effort ${{ inputs.effort }} (${{ github.ref_name }})
 
 # Runs the reviewer again on product PRs it has already reviewed, to compare a prompt or model change
 # with the scored findings. Started by hand only, because each review uses the subscription. Start it
@@ -17,6 +17,11 @@ on:
       model:
         description: The model for the review
         default: opus
+      effort:
+        description: The effort level
+        type: choice
+        options: [default, low, medium, high, xhigh, max]
+        default: default
 
 permissions:
   contents: read
@@ -94,6 +99,7 @@ jobs:
         working-directory: product
         env:
           AGENT_MODEL: ${{ inputs.model }}
+          AGENT_EFFORT: ${{ inputs.effort != 'default' && inputs.effort || '' }}
           AGENT_MAX_TURNS: '40'
           AGENT_ROLE: reviewer
           # The review action's rules; a test keeps the two the same.
@@ -128,6 +134,7 @@ jobs:
           CASE: ${{ matrix.name }}
           ATTEMPT: ${{ matrix.attempt }}
           MODEL: ${{ inputs.model }}
+          EFFORT: ${{ inputs.effort }}
         # GITHUB_SHA is this repo's commit, and a step's env can't change it. replay.json says which
         # harness commit and model gave the findings.
         run: |
