@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { AREAS, NO_FINDINGS, readReview, run, SEVERITIES } from '../review-post.mjs';
+import { AREAS, NO_FINDINGS, readReview, readWorking, run, SEVERITIES } from '../review-post.mjs';
 
 const prompt = fs.readFileSync(new URL('../../prompts/reviewer.md', import.meta.url), 'utf8');
 
@@ -56,7 +56,7 @@ test('kept findings go to the summary and the artifact; a failed run keeps nothi
   const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-artifact-'));
   const summaryFile = path.join(artifactDir, 'summary.md');
   const env = { PR_NUMBER: '7', ISSUE_NUMBER: '4', GITHUB_SHA: 'merge-sha', HEAD_SHA: 'head-sha', BASE_SHA: 'base-sha', GITHUB_STEP_SUMMARY: summaryFile };
-  const kept = await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'out'), env: { ...env, AGENT_OUTCOME: 'success' } });
+  const kept = await run({ dir: runFolder(FINDINGS, { 'working.md': 'Coverage' }), artifactDir: path.join(artifactDir, 'out'), env: { ...env, AGENT_OUTCOME: 'success' } });
   assert.deepEqual(kept, { passed: true, lines: ['The reviewer made 2 findings: 1 blocking, 0 should-fix, 1 nit.'] });
   assert.equal(fs.readFileSync(path.join(artifactDir, 'out/review.md'), 'utf8'), `${FINDINGS}\n`);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(artifactDir, 'out/review.json'), 'utf8')),
@@ -72,6 +72,40 @@ test('kept findings go to the summary and the artifact; a failed run keeps nothi
   assert.match(fs.readFileSync(summaryFile, 'utf8'), /turn cap\. The run's transcript is kept as `house-todo-list\/issue-4\/49627243051-1-reviewer\.jsonl\.gz`\.\n$/);
   await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, PR_NUMBER: '' } }), /PR_NUMBER must be a number/);
   await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, HEAD_SHA: '' } }), /HEAD_SHA is missing/);
+});
+
+test('the reviewer\'s working is kept beside the findings, and bad working never costs the findings', async () => {
+  const env = { AGENT_OUTCOME: 'success', PR_NUMBER: '7', ISSUE_NUMBER: '4', GITHUB_SHA: 'm', HEAD_SHA: 'h', BASE_SHA: 'b', SECRET_VALUES: 'token-value-12345' };
+  const keep = async extra => {
+    const artifactDir = fs.mkdtempSync(path.join(os.tmpdir(), 'review-working-'));
+    const result = await run({ dir: runFolder(FINDINGS, extra), artifactDir, env });
+    assert.equal(result.passed, true);
+    assert.equal(fs.readFileSync(path.join(artifactDir, 'review.md'), 'utf8'), `${FINDINGS}\n`);
+    return { lines: result.lines, files: fs.readdirSync(artifactDir).sort() };
+  };
+
+  const good = await keep({ 'working.md': 'Coverage\n' });
+  assert.deepEqual(good.files, ['review.json', 'review.md', 'working.md']);
+  for (const [extra, problem] of [
+    [{}, /working wasn't kept: it wrote none/],
+    [{ 'working.md': ' ' }, /empty/],
+    [{ 'working.md': 'Saw token-value-12345.' }, /held a secret value/],
+  ]) {
+    const { lines, files } = await keep(extra);
+    assert.match(lines[0], problem);
+    assert.deepEqual(files, ['review.json', 'review.md']);
+  }
+});
+
+test('the reviewer\'s working is never read through a link', () => {
+  const dir = runFolder(FINDINGS);
+  fs.symlinkSync(path.join(runFolder(FINDINGS), 'review.md'), path.join(dir, 'working.md'));
+  assert.match(readWorking(dir, []).problem, /isn't a plain file/);
+});
+
+test('the prompt asks for the working before the findings', () => {
+  const working = prompt.indexOf('write `.factory/run/working.md`');
+  assert.ok(working > 0 && working < prompt.indexOf('Then write `.factory/run/review.md`'));
 });
 
 test('the prompt names the output file, every severity and area, and the no-findings line', () => {
