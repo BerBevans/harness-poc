@@ -402,3 +402,8 @@ test('instruction files in the worktree must match the base commit', t => {
   for (const bad of ['', 'main', 'abc123']) assert.throws(() => changedInstructionFiles(repo, bad), /must be a full commit SHA/, bad);
 });
 
+
+test('a finished run names the models that answered', async t => {
+  const run = await runFake(t, [init(), { ...success, modelUsage: { 'claude-opus-5-6': {} } }]);
+  assert.match(run.lines.join('\n'), /, on claude-opus-5-6\.$/);
+});

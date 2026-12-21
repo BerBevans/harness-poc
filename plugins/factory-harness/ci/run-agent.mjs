@@ -34,7 +34,7 @@ import readline from 'node:readline';
 import { COMMIT_SHA, plumbingEnvironment, readAtCommit } from './dotnet.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 
-export const CLAUDE_CODE_VERSION = '2.1.310';
+export const CLAUDE_CODE_VERSION = '2.1.354';
 export const PLUGIN_NAME = 'factory-harness';
 
 // The runner's file commands. Code the agent runs could append to them and change later steps in
@@ -400,7 +400,9 @@ export function runAgent({ command, args, pluginDir, transcriptFile, env = proce
         return { passed: false, lines: [...lines, `::error::The agent run failed: ${describeResult(result)}, exit code ${code}.${errorDetail(result)}`] };
       }
       const tokens = result.usage?.output_tokens;
-      return { passed: true, lines: [...lines, `The agent finished: ${describeResult(result)}${tokens === undefined ? '' : `, ${tokens} output tokens`}.`] };
+      // The models that answered, which an alias or a fallback can make different from the one asked for.
+      const models = Object.keys(result.modelUsage ?? {}).join(', ');
+      return { passed: true, lines: [...lines, `The agent finished: ${describeResult(result)}${tokens === undefined ? '' : `, ${tokens} output tokens`}${models ? `, on ${models}` : ''}.`] };
     };
 
     // Resolve only once the transcript is fully written, so none of it is lost.
