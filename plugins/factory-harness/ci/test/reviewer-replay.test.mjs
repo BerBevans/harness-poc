@@ -92,6 +92,13 @@ test('a replay runs the reviewer with the action\'s rules and turn cap', () => {
   assert.match(WORKFLOW, new RegExp(`AGENT_MAX_TURNS: '${cap}'`));
 });
 
+test('a replay defaults to the live reviewer\'s model and effort level', () => {
+  for (const input of ['model', 'effort']) {
+    const live = ACTION.match(new RegExp(`\\n  ${input}:\\n.*\\n    default: (\\S+)\\n`))[1];
+    assert.match(WORKFLOW, new RegExp(`\\n      ${input}:\\n(?: {8}.*\\n)*? {8}default: ${live}\\n`), input);
+  }
+});
+
 test('a chosen effort level reaches the reviewer, and default leaves it unset', () => {
   assert.match(WORKFLOW, /AGENT_EFFORT: \$\{\{ inputs\.effort != 'default' && inputs\.effort \|\| '' \}\}\n/);
 });

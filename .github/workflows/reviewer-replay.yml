@@ -16,12 +16,12 @@ on:
         default: '1'
       model:
         description: The model for the review
-        default: opus
+        default: claude-opus-5-6
       effort:
         description: The effort level
         type: choice
         options: [default, low, medium, high, xhigh, max]
-        default: default
+        default: medium
 
 permissions:
   contents: read

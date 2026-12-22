@@ -16,8 +16,11 @@ inputs:
     description: Token from claude setup-token, so usage stays within the subscription.
     required: true
   model:
-    description: The model for the review.
-    default: opus
+    description: The model for the review, by full name, so a Claude Code upgrade can't change it.
+    default: claude-opus-5-6
+  effort:
+    description: The effort level (low, medium, high, xhigh or max). Empty is the model's default.
+    default: medium
   max-turns:
     description: The most turns the review may take. A review that reaches it fails.
     default: '40'
@@ -66,6 +69,7 @@ runs:
       shell: bash
       env:
         AGENT_MODEL: ${{ inputs.model }}
+        AGENT_EFFORT: ${{ inputs.effort }}
         AGENT_MAX_TURNS: ${{ inputs.max-turns }}
         AGENT_ROLE: reviewer
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
