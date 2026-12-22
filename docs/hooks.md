@@ -120,7 +120,7 @@ jobs:
 - **Make `Guardrail paths`, `Suppression scan`, `PR size`, `Build` and `Mutation testing` required checks** in the repo's ruleset. In a repo with holdouts, make `Holdouts` required too, once you trust it.
 - **Copy `templates/CODEOWNERS.example` to `.github/CODEOWNERS`** and replace `@harness-owner`. Then add a second ruleset on the default branch: require a pull request with one approval and review from code owners, and add the owner as a bypass actor for pull requests only. The template's first rule, `*`, makes the owner the code owner of everything, so that approval must be the owner's: without it, any App with pull request write could approve an agent's PR and it could merge. Keep it separate from the status-check ruleset, which has no bypass.
 
-The guardrail path check and the suppression scan are tested against the GitHub API with real PRs (the guardrail check's tree read and head re-check not yet); the PR size check's own tests use only a fake API. All three run as required checks in the first product repo, where they judge every factory PR. The owner's PRs are exempt from all three.
+The guardrail path check and the suppression scan are tested against the GitHub API with real PRs; the PR size check's own tests use only a fake API. All three run as required checks in the first product repo, where they judge every factory PR. The owner's PRs are exempt from all three.
 
 The holdout check is a job in the same `pull_request_target` workflow. It runs the PR's holdout tests in a private repo and shows only pass or fail:
 
