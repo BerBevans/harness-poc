@@ -89,6 +89,7 @@ test('the reviewer\'s working is kept beside the findings, and bad working never
   for (const [extra, problem] of [
     [{}, /working wasn't kept: it wrote none/],
     [{ 'working.md': ' ' }, /empty/],
+    [{ 'working.md': 'x'.repeat(60001) }, /over 60000 characters/],
     [{ 'working.md': 'Saw token-value-12345.' }, /held a secret value/],
   ]) {
     const { lines, files } = await keep(extra);

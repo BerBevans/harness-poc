@@ -136,7 +136,7 @@ jobs:
           MODEL: ${{ inputs.model }}
           EFFORT: ${{ inputs.effort }}
         # GITHUB_SHA is this repo's commit, and a step's env can't change it. replay.json says which
-        # harness commit and model gave the findings.
+        # harness commit, model and effort level gave the findings.
         run: |
           GITHUB_SHA="$MERGE_SHA" node "$GITHUB_WORKSPACE/harness/plugins/factory-harness/ci/review-post.mjs" .factory/run "$RUNNER_TEMP/review"
           node "$GITHUB_WORKSPACE/harness/.github/reviewer-replay/replay.mjs" record "$RUNNER_TEMP/review/replay.json"
