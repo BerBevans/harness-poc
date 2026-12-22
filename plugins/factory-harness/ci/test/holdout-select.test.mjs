@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { select, selectShipped } from '../holdout-select.mjs';
 import { blobSha, hasNoHoldouts, versionMark } from '../lib/holdout-files.mjs';
 
@@ -94,4 +100,39 @@ test('a shipped issue whose tests are missing or out of date fails, and an unfin
 test('an issue that can\'t be read is an error, never left out', async () => {
   await assert.rejects(shipped({ 9: { state: null } }).result, /404/);
   await assert.rejects(shipped({}, { env: { PRODUCT_REPOSITORY: 'product' } }).result, /owner\/name/);
+});
+
+test('run as the action runs it, it writes both outputs, and without a product repo it asks for no issue', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'holdout-select-'));
+  const asked = [];
+  const server = http.createServer((request, response) => {
+    asked.push(request.url);
+    response.end(JSON.stringify(COMPLETED));
+  });
+  try {
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    for (const issue of [5, 9]) {
+      for (const [file, text] of [[`scenarios/issue-${issue}.md`, SCENARIOS], [`tests/P/Issue${issue}Tests.cs`, versionMark(issue, blobSha(SCENARIOS))]]) {
+        fs.mkdirSync(path.dirname(path.join(folder, file)), { recursive: true });
+        fs.writeFileSync(path.join(folder, file), `${text}${file.endsWith('.cs') ? '\n' : ''}`);
+      }
+    }
+    const script = fileURLToPath(new URL('../holdout-select.mjs', import.meta.url));
+    const outputs = async product => {
+      const output = path.join(folder, 'output');
+      fs.writeFileSync(output, '');
+      await promisify(execFile)(process.execPath, [script], {
+        cwd: folder,
+        env: { PATH: process.env.PATH, ISSUE_NUMBER: '5', TEST_PROJECT: 'tests/P', GITHUB_OUTPUT: output, GITHUB_TOKEN: 'x', PRODUCT_REPOSITORY: product, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}` },
+      });
+      return fs.readFileSync(output, 'utf8');
+    };
+    assert.equal(await outputs(''), 'filter=FullyQualifiedName~.Issue5Tests.\nshipped=\n');
+    assert.deepEqual(asked, []);
+    assert.equal(await outputs('o/product'), 'filter=FullyQualifiedName~.Issue5Tests.\nshipped=Issue9Tests\n');
+    assert.deepEqual(asked, ['/repos/o/product/issues/9']);
+  } finally {
+    server.close();
+    fs.rmSync(folder, { recursive: true });
+  }
 });
