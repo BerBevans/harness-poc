@@ -10,11 +10,17 @@ inputs:
   test-project:
     description: The test project's folder, such as tests/Product.Holdouts.
     required: true
+  product-repository:
+    description: The public product repo, as owner/name, to also choose the tests of shipped issues. Empty leaves them out.
+    default: ''
 
 outputs:
   filter:
     description: The dotnet test filter for the issue's tests, or empty when the owner approved having none.
     value: ${{ steps.select.outputs.filter }}
+  shipped:
+    description: The test classes of the issues already shipped, separated by spaces. Run each on its own, so one that matches no tests fails.
+    value: ${{ steps.select.outputs.shipped }}
 
 runs:
   using: composite
@@ -24,4 +30,6 @@ runs:
       env:
         ISSUE_NUMBER: ${{ inputs.issue }}
         TEST_PROJECT: ${{ inputs.test-project }}
+        PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+        GITHUB_TOKEN: ${{ github.token }}
       run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/holdout-select.mjs"
