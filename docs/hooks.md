@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.24.0
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.25.0
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.24.0
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.25.0
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.24.0
+      - uses: <owner>/harness-poc/actions/pr-size@v0.25.0
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.24.0
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.25.0
 ```
 
 - **Every read from the GitHub API is retried** after a 5xx, a 429 or a network failure, three times over about 17 seconds, then fails closed. Any other error status fails at once. Writes are not retried: one that errored may still have landed, and a retry could post a comment twice.
@@ -131,7 +131,7 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
     timeout-minutes: 45
     permissions: {}
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-check@v0.24.0
+      - uses: <owner>/harness-poc/actions/holdout-check@v0.25.0
         with:
           holdout-repository: <owner>/<private repo>
           app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
@@ -171,7 +171,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.24.0
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.25.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -184,7 +184,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.24.0
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.25.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -221,7 +221,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.24.0 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.25.0 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -237,7 +237,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.24.0
+- uses: <owner>/harness-poc/actions/run-agent@v0.25.0
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -313,7 +313,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - id: spec
-        uses: <owner>/harness-poc/actions/spec-agent@v0.24.0
+        uses: <owner>/harness-poc/actions/spec-agent@v0.25.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -327,7 +327,7 @@ jobs:
           r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - if: steps.spec.outputs.outcome == 'complete'
-        uses: <owner>/harness-poc/actions/holdout-request@v0.24.0
+        uses: <owner>/harness-poc/actions/holdout-request@v0.25.0
         with:
           holdout-repository: <owner>/<private repo>
           issue: ${{ steps.spec.outputs.issue }}
@@ -378,7 +378,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-draft@v0.24.0
+      - uses: <owner>/harness-poc/actions/holdout-draft@v0.25.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -430,7 +430,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-tests@v0.24.0
+      - uses: <owner>/harness-poc/actions/holdout-tests@v0.25.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -475,7 +475,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.24.0
+      - uses: <owner>/harness-poc/actions/implement@v0.25.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -495,7 +495,7 @@ jobs:
 - **Two commits matter.** The main commit merged in is the trusted one: the hooks, the SDK image pin, the line count and the product's CLAUDE.md come from it. The commit after preparation is where the agent starts, and its commits must sit on top of it.
 - **The agent builds only through `factory`,** a fixed script that `ci/factory-launcher.mjs` writes outside the checkout, first on the agent's PATH. Its allow rules are `IMPLEMENTER_ALLOWED_TOOLS` in that file, and a test keeps the action's list the same.
 - **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the run before any later step runs host git. The App token isn't created either, because a changed hook may already have run on the host. Such a run ends loudly in Actions with `ready` left on, and posts nothing.
-- **The model and turn cap default to Sonnet 5.5 and 60,** as the design says. Every role's action names its model in full, because an alias such as `sonnet` can move to a new model when Claude Code is upgraded; `run-agent` itself leaves the model to its caller. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
+- **The model and turn cap default to Sonnet 5.6 and 60,** as the design says. Every role's action names its model in full, because an alias such as `sonnet` can move to a new model when Claude Code is upgraded; `run-agent` itself leaves the model to its caller. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
 - **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
 - **A `done` run's Scenarios list must cite tests that exist.** `ci/lib/scenario-citations.mjs` reads the PR description's Scenarios list, and every line must name in backticks, after its first ": ", at least one xUnit test method (`[Fact]` or `[Theory]`) in the committed head's C# files. A line with indented parts under it needn't cite one itself. A name that isn't a test method (a renamed test, a class), a line with no test, or no Scenarios list at all makes the PR a draft, and the comment names each line by number. The agent is told to run the same check on its worktree with `factory scenarios` before it ends; the plan step is there because it may not. It proves a cited test exists, not that its assertions prove the part: that is the reviewer's check. Known limit: Build stays green, so no fix run follows. When the tests exist, the owner corrects the description and marks the PR ready; re-applying `ready` reruns the implementer on finished work, so it is only for a part that has no test.
 - **Every comment the post step writes ends with a run marker,** `<!-- factory-run kind=implement outcome=done head=<sha> -->`: the run's kind, its outcome (`failed` when it didn't end validly) and the commit it pushed (`none` when it pushed nothing, or when the post step failed after pushing, so the loop never acts on that commit). Only the comment's last line counts, and the plan step refuses an agent comment holding anything like a marker, so the agent can't forge one. The fix loop's trigger reads it to tell whether the implementer pushed the PR's head and ended `done`.
@@ -542,7 +542,7 @@ jobs:
       notice: ${{ steps.decide.outputs.notice }}
     steps:
       - id: decide
-        uses: <owner>/harness-poc/actions/fix-trigger@v0.24.0
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.25.0
         with:
           owner-user-ids: <your numeric user ID>
           implementer-app-slug: <the implementer App's slug>
@@ -562,7 +562,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.24.0
+      - uses: <owner>/harness-poc/actions/implement@v0.25.0
         with:
           mode: fix
           fix-issue: ${{ needs.decide.outputs.issue }}
@@ -589,7 +589,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: <owner>/harness-poc/actions/fix-notice@v0.24.0
+      - uses: <owner>/harness-poc/actions/fix-notice@v0.25.0
         with:
           issue: ${{ needs.decide.outputs.issue }}
           head: ${{ needs.decide.outputs.head }}
@@ -635,7 +635,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: <owner>/harness-poc/actions/review@v0.24.0
+      - uses: <owner>/harness-poc/actions/review@v0.25.0
         with:
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

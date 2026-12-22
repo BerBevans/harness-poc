@@ -88,7 +88,7 @@ test('the checks between the agent and the plan stop the run, and posting runs w
 });
 
 test('the model and turn cap default to the design\'s Sonnet, named in full, and 60', () => {
-  assert.match(ACTION, /  model:\n    description: .+\n    default: claude-sonnet-5-5\n/);
+  assert.match(ACTION, /  model:\n    description: .+\n    default: claude-sonnet-5-6\n/);
   assert.match(ACTION, /  max-turns:\n    description: .+\n    default: '60'\n/);
 });
 
