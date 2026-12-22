@@ -27,7 +27,7 @@ inputs:
     required: true
   model:
     description: The model for the round.
-    default: sonnet
+    default: claude-sonnet-5-5
   max-turns:
     description: The most turns the round may take. A round that reaches it posts a failure comment.
     default: '20'

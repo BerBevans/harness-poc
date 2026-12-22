@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   agentEnvironment,
-  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseMaxTurns, parseProductClaudeMd, productClaudeMd, changedInstructionFiles, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
+  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseEffort, parseMaxTurns, parseProductClaudeMd, productClaudeMd, changedInstructionFiles, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
 } from '../run-agent.mjs';
 
 const pluginDir = path.resolve('/h/plugins/factory-harness');
@@ -50,6 +50,7 @@ test('the arguments load no settings files, load the plugin, stream JSON, fence 
     '--allowedTools', 'Read(./**)', 'Bash(git status *)', '--disallowedTools', 'Read(//proc/**)',
   ]);
   assert.deepEqual(agentArguments({ prompt: 'p', pluginDir, model: 'haiku', ...fence }).slice(-2), ['--model', 'haiku']);
+  assert.deepEqual(agentArguments({ prompt: 'p', pluginDir, model: 'opus', effort: 'high', ...fence }).slice(-4), ['--model', 'opus', '--effort', 'high']);
 });
 
 test('allow rules are read one per line, so a command rule keeps its spaces', () => {
@@ -218,6 +219,12 @@ test('malformed OTLP headers are refused without echoing them', () => {
   for (const headers of ['Basic secret-token', '=secret-token', 'Authorization=Basic%2secret-token', 'Authorization=secret%2Ctoken']) {
     assert.throws(() => decodeHeaders(headers), error => /AGENT_OTEL_HEADERS/.test(error.message) && !error.message.includes('secret'), headers);
   }
+});
+
+test('an unset effort level leaves the model\'s default, and an unknown one stops the run', () => {
+  for (const unset of [undefined, '']) assert.equal(parseEffort(unset), undefined);
+  for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) assert.equal(parseEffort(level), level);
+  for (const wrong of ['High', 'hihg', 'ultracode']) assert.throws(() => parseEffort(wrong), /effort level must be one of/);
 });
 
 test('resource attributes name the role, model, issue and run, encoded, and skip what is unset', () => {
@@ -395,3 +402,7 @@ test('instruction files in the worktree must match the base commit', t => {
   for (const bad of ['', 'main', 'abc123']) assert.throws(() => changedInstructionFiles(repo, bad), /must be a full commit SHA/, bad);
 });
 
+test('a finished run gives its output tokens and the models that answered', async t => {
+  const run = await runFake(t, [init(), { ...success, usage: { output_tokens: 6855 }, modelUsage: { 'claude-opus-5-6': {} } }]);
+  assert.match(run.lines.join('\n'), /, 6855 output tokens, on claude-opus-5-6\.$/);
+});

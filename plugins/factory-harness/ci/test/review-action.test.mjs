@@ -19,11 +19,26 @@ test('the reviewer can only read the checkout, use read-only git and write its r
     ['Read(./**)', 'Edit(./.factory/run/**)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)']);
 });
 
-test('the fixture probe runs the reviewer with the action\'s rules', () => {
+test('the reviewer runs at the action\'s effort level', () => {
+  assert.match(step('Run the reviewer'), /AGENT_EFFORT: \$\{\{ inputs\.effort \}\}\n/);
+});
+
+test('every role names its model in full, so a Claude Code upgrade can\'t change it', () => {
+  for (const action of ['review', 'implement', 'spec-agent', 'holdout-draft', 'holdout-tests']) {
+    const text = fs.readFileSync(path.join(ROOT, `actions/${action}/action.yml`), 'utf8');
+    assert.match(text, /\n  model:\n.*\n    default: claude-[a-z]+-\d+-\d+\n/, action);
+  }
+});
+
+test('the fixture probe runs the reviewer with the action\'s rules, model and effort level', () => {
   const probe = fs.readFileSync(path.join(ROOT, '.github/workflows/run-agent-check.yml'), 'utf8');
   const job = probe.slice(probe.indexOf('  reviewer-fixtures:'));
   const rules = text => text.match(/^( *)AGENT_ALLOWED_TOOLS: \|\n((?:\1  .+\n)+)/m)[2].trim().split('\n').map(line => line.trim());
   assert.deepEqual(rules(job), rules(step('Run the reviewer')));
+  for (const input of ['model', 'effort']) {
+    const live = ACTION.match(new RegExp(`\\n  ${input}:\\n.*\\n    default: (\\S+)\\n`))[1];
+    assert.match(job, new RegExp(`AGENT_${input.toUpperCase()}: ${live}\\n`), input);
+  }
   // Every variable the action gives the findings check, the probe gives it too, in the step or the job.
   const names = [...step('Check and keep the findings').matchAll(/^ {8}([A-Z_]+):/gm)].map(match => match[1]);
   assert.ok(names.includes('HEAD_SHA'), 'the action passes the head');

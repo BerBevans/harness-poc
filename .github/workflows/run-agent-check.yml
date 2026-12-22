@@ -631,6 +631,7 @@ jobs:
       ENABLE_ENHANCED_TELEMETRY_BETA: '1'
       ENABLE_BETA_TRACING_DETAILED: '1'
       BETA_TRACING_ENDPOINT: http://127.0.0.1:4318/beta
+      CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL: '1'
       OTEL_LOG_USER_PROMPTS: '1'
       OTEL_LOG_TOOL_CONTENT: '1'
       OTEL_LOG_TOOL_DETAILS: '1'
@@ -782,7 +783,8 @@ jobs:
         continue-on-error: true
         working-directory: fixture
         env:
-          AGENT_MODEL: opus
+          AGENT_MODEL: claude-opus-5-6
+          AGENT_EFFORT: medium
           AGENT_MAX_TURNS: '40'
           AGENT_ROLE: reviewer
           AGENT_PRODUCT_CLAUDE_MD: 'false'
