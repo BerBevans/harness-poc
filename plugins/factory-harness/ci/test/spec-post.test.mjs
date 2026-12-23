@@ -219,6 +219,8 @@ test('the spec agent\'s prompt names the files and outcomes this script reads', 
 test('the spec agent\'s prompt asks for the page names the holdout tests rely on, and reminds the owner to approve them', () => {
   const prompt = fs.readFileSync(new URL('../../prompts/spec-agent.md', import.meta.url), 'utf8');
   assert.match(prompt, /the page's address, and the kind and exact text of each field, button, link and message/);
+  assert.match(prompt, /each need their own accessible name/);
+  assert.match(prompt, /is tied to that field with `aria-describedby`/);
   assert.match(prompt, /State no other `id`, and never CSS classes or other markup/);
   assert.match(prompt, /- `complete`:.*holdouts, the scenarios and their tests need approving first/);
 });
