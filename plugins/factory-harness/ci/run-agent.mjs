@@ -259,7 +259,7 @@ export function decodeHeaders(headers, setting = 'AGENT_OTEL_HEADERS') {
       throw new Error(`${setting} holds a malformed percent-encoding.`);
     }
     // Claude Code splits on commas without decoding, so a decoded comma would split a value.
-    if (decoded.includes(',')) throw new Error(`${setting} holds an encoded comma, which Claude Code can't send.`);
+    if (decoded.includes(',')) throw new Error(`${setting} holds an encoded comma, which can't be sent.`);
     return decoded;
   }).join(',');
 }

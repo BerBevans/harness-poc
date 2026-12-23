@@ -270,7 +270,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - **Telemetry is Claude Code's OpenTelemetry export of metrics, events and, with `otel-traces`, traces,** over OTLP/HTTP to `otel-endpoint`, and off when that's empty. The script sets every `OTEL_` variable itself and drops Claude Code's telemetry beta switches, including `BETA_TRACING_ENDPOINT`, so a job's `env` can't switch on prompts, tool content, responses, request bodies or traces, or send telemetry elsewhere. An inherited `TRACEPARENT` is dropped too. The resource attributes are `claude.origin` (always `factory`; local sessions send `wsl` or `admin`), `factory.role`, `factory.model` (the run's `model` input, or `default`), `factory.issue`, `github.repository` and `github.run_id`, so cost and tokens split by role and by the model a run was started with. Claude Code's own `model` attribute is per request and includes its background Haiku calls. Keep the whole header, such as `Authorization=Basic%20<base64 of instance ID:token>` (the space percent-encoded or literal: `run-agent` URL-decodes header names and values, because Claude Code sends them as given and Grafana refuses `Basic%20`), in one secret so the log masks it, and use a token that can only write metrics, logs and traces: the agent's commands can see the environment. Metrics are exported with cumulative temporality: Claude Code defaults to delta, which Grafana Cloud discards. On a subscription token, `claude_code.cost.usage` is an estimate at API prices, not the bill.
 - **Traces join each run to its issue.** They are a beta feature of Claude Code, so check them whenever `CLAUDE_CODE_VERSION` moves. The `spec-agent`, `implement` and `review` actions send them when telemetry is on; the two hidden-test actions don't yet.
   - `ci/trace.mjs` hashes the product repo's name and the issue number into the trace ID, so every workflow works out the same one with nothing stored or passed on. A workflow in another repo names the product repo in `run-agent`'s `trace-repository`. A run with no issue number gets no trace.
-  - Each run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
+  - Each agent run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
   - Sending a span never fails the job. A refusal is a warning in the log with the HTTP status, and most likely means the token can't write traces.
   - **`actions/trace-run` adds the steps around the agents.** GitHub starts the product's `Trace` workflow whenever one of the others finishes. It asks GitHub how that run went, and sends a span for the run with one under it for each job that ran, cancelled and timed-out ones included. A run that isn't for a factory issue sends nothing.
 
@@ -308,11 +308,11 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
               otel-headers: ${{ secrets.GRAFANA_TRACE_HEADERS }}
     ```
 
-    - Being separate, it can't fail, delay or block the factory. It runs only from the default branch, so a change to it is proved only after the merge. Never add a step that checks out or runs a PR's code: this workflow holds a secret.
+    - Being separate, it can't fail, delay or block the factory. The runs GitHub starts use the default branch's copy, so those are proved only after a merge. A run started by hand uses the copy on the branch it's started from, and sends the latest attempt. Never add a step that checks out or runs a PR's code: this workflow holds a secret.
     - Give it a secret of its own, with a token that can only write traces and that no agent's job gets.
-    - A PR's run is matched to its issue by the `factory/issue-<N>` branch, a push by its merged PR's branch, and a fix run by its run name and the commit's PR. A fork's branch never counts. GitHub's API doesn't say which issue started a `Spec` or `Implement` run, so those workflows must set the `run-name` shown in their examples.
+    - A PR's run is matched to its issue by the `factory/issue-<N>` branch, a push by its merged PR's branch, and a fix run by its run name and the commit's PR. A run started by hand is matched to none. A fork's PR never counts, but a fix run started by one can't be told apart if its branch has the same name and is at the same commit as the real one. GitHub's API doesn't say which issue started a `Spec` or `Implement` run, so those workflows must set the `run-name` shown in their examples.
     - The hidden tests' result comes from the public `Holdouts` job, so the private repo needs no trace workflow for it.
-  - An agent could send a false span with the token it can see, so a trace is never evidence for a gate or for giving the factory more autonomy.
+  - An agent could send a false span, for any step, with the token it can see, so a trace is never evidence for a gate or for giving the factory more autonomy.
 - **It doesn't pass `--bare`.** Bare mode still loads `--plugin-dir`, but it doesn't read `CLAUDE_CODE_OAUTH_TOKEN`. It would need an API key, which is billed separately from the subscription.
 - **The token** comes from `claude setup-token`, lasts a year and is stored as the `CLAUDE_CODE_OAUTH_TOKEN` repository secret. CI usage counts against the same subscription allowance as interactive sessions.
 
@@ -341,7 +341,8 @@ The `spec-agent` action runs one round of spec refinement on an issue: the trigg
 
 ```yaml
 name: Spec
-# The Trace workflow finds the issue by this name. Keep both forms: the first is for a round that runs.
+# The Trace workflow finds the issue by this name. Keep both forms: the first is for
+# an event that can start a round. It needs the repo's owner to be a user, not an organisation.
 run-name: ${{ github.event.sender.login == github.repository_owner && !github.event.issue.pull_request && (github.event.label.name == 'needs-spec' || (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'needs-spec'))) && 'Spec issue' || 'Spec not needed for issue' }} ${{ github.event.issue.number }}
 
 on:

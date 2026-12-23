@@ -18,16 +18,15 @@ const BRANCH = /^factory\/issue-([1-9]\d*)$/;
 
 /**
  * The run name the spec and implement workflows must use for a run that does something: GitHub's API
- * doesn't say which issue started a run. Without a run name the title is the issue's own, which anyone
- * can choose, so the workflow must always set one.
+ * doesn't say which issue started a run.
  */
 export const ISSUE_RUN_NAME = /^(?:Spec|Implement) issue ([1-9]\d*)$/;
 
 const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
 
 /**
- * The issue a run belongs to, or null. `pullsOf` lists the PRs of a commit. A fork's branch doesn't count,
- * whatever its name. A run's title is read only for events that always use the default branch's workflow
+ * The issue a run belongs to, or null. `pullsOf` lists the PRs of a commit. A fork's PR doesn't count,
+ * whatever its branch is called. A run's title is read only for events that always use the default branch's workflow
  * file, because a PR can change the run name in its own.
  */
 export async function runIssue(run, repository, pullsOf) {
@@ -36,12 +35,14 @@ export async function runIssue(run, repository, pullsOf) {
   switch (run.event) {
     case 'issues':
     case 'issue_comment':
-      return ISSUE_RUN_NAME.exec(run.display_title)?.[1] ?? null;
+      // With no run name the title is the issue's own, which anyone can choose, and `name` is the workflow's.
+      return run.name === run.display_title ? ISSUE_RUN_NAME.exec(run.display_title)?.[1] ?? null : null;
     case 'pull_request':
     case 'pull_request_target':
       return own(run.head_branch, run.head_repository?.full_name);
     case 'workflow_run': {
-      // The title has the branch but not whose it is, so one of the commit's PRs has to confirm it.
+      // The title has the branch but not whose it is, so one of the commit's PRs has to confirm it. A fork
+      // with the same branch name at the same commit still gets through, with a fix run that did nothing.
       const [, issue, sha] = FIX_RUN_NAME.exec(run.display_title) ?? [];
       return issue && (await pullsOf(sha)).some(pull => ofPull(pull) === issue) ? issue : null;
     }

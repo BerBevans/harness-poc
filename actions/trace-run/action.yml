@@ -17,7 +17,7 @@ inputs:
   otel-headers:
     description: >
       OTLP headers, as for run-agent, from one secret. Use a token that can only write traces and that
-      no agent's job is given, so an agent can't send these spans.
+      no agent's job is given.
     default: ''
   github-token:
     description: Token to read the run. Needs actions read and pull-requests read.

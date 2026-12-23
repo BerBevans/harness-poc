@@ -19,8 +19,8 @@ const RUN = { id: 100, run_attempt: 1, status: 'completed', conclusion: 'failure
 const spansFor = (jobs, run = {}) => runSpans({ repository: REPO, issue: '35', jobs, run: { ...RUN, ...run } });
 
 test('each kind of factory run is traced to its issue', async () => {
-  assert.equal(await issueOf({ event: 'issues', display_title: 'Implement issue 35' }), '35');
-  assert.equal(await issueOf({ event: 'issue_comment', display_title: 'Spec issue 35' }), '35');
+  assert.equal(await issueOf({ event: 'issues', name: 'Implement issue 35', display_title: 'Implement issue 35' }), '35');
+  assert.equal(await issueOf({ event: 'issue_comment', name: 'Spec issue 35', display_title: 'Spec issue 35' }), '35');
   assert.equal(await issueOf(branchRun('pull_request', 'factory/issue-35')), '35');
   assert.equal(await issueOf(branchRun('pull_request_target', 'factory/issue-35', 'Owner/Product')), '35');
   assert.equal(await issueOf(FIX, [pullFrom('factory/issue-35')]), '35');
@@ -29,8 +29,9 @@ test('each kind of factory run is traced to its issue', async () => {
 
 test('a run that isn\'t for a factory issue belongs to no trace', async () => {
   const others = [
-    [{ event: 'issues', display_title: 'Add a description to a job' }],
-    [{ event: 'issue_comment', display_title: 'Spec not needed for issue 35' }],
+    [{ event: 'issue_comment', name: 'Spec not needed for issue 35', display_title: 'Spec not needed for issue 35' }],
+    // No run name, so this is the title of someone's issue.
+    [{ event: 'issues', name: 'Spec', display_title: 'Implement issue 35' }],
     [branchRun('pull_request', 'fix-typo')],
     [branchRun('pull_request', 'factory/issue-35', 'stranger/product')],
     [branchRun('pull_request', 'factory/issue-35', null)],
