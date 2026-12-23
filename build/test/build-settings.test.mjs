@@ -36,7 +36,7 @@ function build(...extraArgs) {
     ...extraArgs,
   ], { encoding: 'utf8' });
   const solution = path.join(repo, 'Consumer.slnx');
-  const report = evaluate({ projects: solutionProjects(solution), recorded: recordedProjects(reportDir) });
+  const report = evaluate({ projects: solutionProjects(solution), recorded: recordedProjects(reportDir), committed: [] });
   return { status: result.status, output: result.stdout + result.stderr, report };
 }
 
