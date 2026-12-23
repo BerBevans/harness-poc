@@ -1,104 +1,120 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { issueTrace } from '../trace.mjs';
-import { runIssue, runSpans, traceRun } from '../trace-run.mjs';
+import { ISSUE_RUN_NAME, runIssue, runSpans, traceRun } from '../trace-run.mjs';
 
 const REPO = 'owner/product';
 const SHA = 'a'.repeat(40);
-const head = (ref, repo = REPO) => ({ ref, repo: { full_name: repo } });
-const merged = { number: 9, merged_at: '2026-12-20T18:02:09Z', merge_commit_sha: SHA, head: head('factory/issue-35') };
-const issueOf = (event, pulls = []) => runIssue(event, REPO, async () => pulls);
-const job = (name, conclusion, from = '10:00:00', to = '10:01:00') =>
+const pullFrom = (ref, repo = REPO) => ({ number: 9, merged_at: '2026-12-20T18:02:09Z', merge_commit_sha: SHA, head: { ref, repo: repo && { full_name: repo } } });
+const issueOf = (run, pulls = []) => runIssue({ head_sha: SHA, ...run }, REPO, async sha => (sha === SHA ? pulls : assert.fail(`unexpected commit ${sha}`)));
+const branchRun = (event, ref, repo = REPO) => ({ event, head_branch: ref, head_repository: repo && { full_name: repo } });
+const FIX = { event: 'workflow_run', head_branch: 'main', display_title: `Fix factory/issue-35 at ${SHA}` };
+
+const job = (name, conclusion, from = '10:00:10', to = '10:01:10') =>
   ({ id: name.length, name, status: conclusion ? 'completed' : 'in_progress', conclusion, started_at: `2026-12-20T${from}Z`, completed_at: conclusion && `2026-12-20T${to}Z`, html_url: `https://github.com/${REPO}/job` });
-const RUN = { id: '100', attempt: '1', workflow: 'Build' };
-const spansFor = (jobs, more = {}) => runSpans({ event: {}, repository: REPO, issue: '35', jobs, run: RUN, ...more });
+const RUN = { id: 100, run_attempt: 1, status: 'completed', conclusion: 'failure', event: 'pull_request', path: '.github/workflows/pr-checks.yml', run_started_at: '2026-12-20T10:00:00Z', head_branch: 'factory/issue-35', head_repository: { full_name: REPO }, html_url: `https://github.com/${REPO}/run` };
+const spansFor = (jobs, run = {}) => runSpans({ repository: REPO, issue: '35', jobs, run: { ...RUN, ...run } });
 
 test('each kind of factory run is traced to its issue', async () => {
-  assert.deepEqual(await issueOf({ issue: { number: 35 } }), { issue: '35' });
-  assert.deepEqual(await issueOf({ pull_request: { number: 9, head: head('factory/issue-35') } }), { issue: '35', pull: { number: 9 } });
-  assert.deepEqual(await issueOf({ workflow_run: { head_branch: 'factory/issue-35', head_repository: { full_name: REPO } } }), { issue: '35' });
-  assert.deepEqual(await issueOf({ after: SHA }, [merged]), { issue: '35', pull: { number: 9, mergedAt: merged.merged_at } });
+  assert.equal(await issueOf({ event: 'issues', display_title: 'Implement issue 35' }), '35');
+  assert.equal(await issueOf({ event: 'issue_comment', display_title: 'Spec issue 35' }), '35');
+  assert.equal(await issueOf(branchRun('pull_request', 'factory/issue-35')), '35');
+  assert.equal(await issueOf(branchRun('pull_request_target', 'factory/issue-35', 'Owner/Product')), '35');
+  assert.equal(await issueOf(FIX, [pullFrom('factory/issue-35')]), '35');
+  assert.equal(await issueOf({ event: 'push', head_branch: 'main' }, [pullFrom('factory/issue-35')]), '35');
 });
 
 test('a run that isn\'t for a factory issue belongs to no trace', async () => {
   const others = [
-    { issue: { number: 9, pull_request: {} } },
-    { pull_request: { number: 9, head: head('fix-typo') } },
-    { pull_request: { number: 9, head: head('factory/issue-35', 'stranger/product') } },
-    { pull_request: { number: 9, head: { ref: 'factory/issue-35', repo: null } } },
-    { workflow_run: { head_branch: 'main', head_repository: { full_name: REPO } } },
-    { workflow_run: { head_branch: 'factory/issue-35', head_repository: { full_name: 'stranger/product' } } },
-    {},
+    [{ event: 'issues', display_title: 'Add a description to a job' }],
+    [{ event: 'issue_comment', display_title: 'Spec not needed for issue 35' }],
+    [branchRun('pull_request', 'fix-typo')],
+    [branchRun('pull_request', 'factory/issue-35', 'stranger/product')],
+    [branchRun('pull_request', 'factory/issue-35', null)],
+    [{ ...FIX, display_title: `Fix main at ${SHA}` }],
+    [FIX, []],
+    [FIX, [pullFrom('factory/issue-35', 'stranger/product')]],
+    [FIX, [pullFrom('factory/issue-36')]],
+    [{ event: 'push' }, []],
+    [{ event: 'push' }, [pullFrom('deps')]],
+    [{ event: 'push' }, [{ ...pullFrom('factory/issue-35'), merged_at: null }]],
+    [{ event: 'push' }, [{ ...pullFrom('factory/issue-35'), merge_commit_sha: 'b'.repeat(40) }]],
+    [{ event: 'workflow_dispatch', display_title: 'Implement issue 35' }],
   ];
-  for (const event of others) assert.equal(await issueOf(event), null, JSON.stringify(event));
-  for (const pull of [{ ...merged, merged_at: null }, { ...merged, merge_commit_sha: 'b'.repeat(40) }, { ...merged, head: head('deps') }]) {
-    assert.equal(await issueOf({ after: SHA }, [pull]), null, JSON.stringify(pull));
-  }
+  for (const [run, pulls] of others) assert.equal(await issueOf(run, pulls), null, JSON.stringify([run, pulls]));
 });
 
-test('every job that ran becomes a span under the issue, with how it ended', () => {
-  const spans = spansFor([job('Build', 'success'), job('Mutation', 'failure'), job('Slow', 'timed_out'), job('Stopped one', 'cancelled'), job('Not needed', 'skipped'), job('Trace itself', null)]);
-  assert.deepEqual(spans.map(({ name, status }) => [name, status?.code]), [['Build / Build', 1], ['Build / Mutation', 2], ['Build / Slow', 2], ['Build / Stopped one', undefined]]);
+test('a PR can\'t choose its issue by changing its run name', async () => {
+  assert.equal(await issueOf({ ...branchRun('pull_request', 'factory/issue-35'), display_title: 'Implement issue 36' }), '35');
+  assert.equal(await issueOf({ ...branchRun('pull_request', 'fix-typo'), display_title: 'Implement issue 36' }), null);
+});
+
+test('a run becomes a span under the issue, with each job that ran under it and how it ended', () => {
+  const [run, ...jobs] = spansFor([job('Size', 'success'), job('Holdouts', 'failure', '10:00:10', '10:05:00'), job('Slower', 'timed_out'), job('Stopped one', 'cancelled'), job('Not needed', 'skipped'), job('Running', null)]);
   const { traceId, rootSpanId } = issueTrace(REPO, '35');
-  for (const span of spans) assert.deepEqual([span.traceId, span.parentSpanId], [traceId, rootSpanId]);
-  assert.equal(new Set(spans.map(span => span.spanId)).size, spans.length);
-  assert.equal(spans[0].endTimeUnixNano - spans[0].startTimeUnixNano, 60e9);
-  assert.deepEqual(spansFor([job('Build', 'success')])[0].spanId, spans[0].spanId, 'sending a run again repeats its IDs');
+  assert.deepEqual([run.name, run.status.code, run.traceId, run.parentSpanId], ['pr-checks', 2, traceId, rootSpanId]);
+  assert.equal(run.endTimeUnixNano - run.startTimeUnixNano, 300e9, 'from the request to the last job\'s end');
+  assert.deepEqual(jobs.map(({ name, status }) => [name, status?.code]), [['pr-checks / Size', 1], ['pr-checks / Holdouts', 2], ['pr-checks / Slower', 2], ['pr-checks / Stopped one', undefined]]);
+  for (const span of jobs) assert.deepEqual([span.traceId, span.parentSpanId], [traceId, run.spanId]);
+  assert.equal(new Set([run, ...jobs].map(span => span.spanId)).size, 5);
+  assert.deepEqual(spansFor([job('Size', 'success')]).map(span => span.spanId), [run.spanId, jobs[0].spanId], 'sending a run again repeats its IDs');
 });
 
-test('a job GitHub says ended before it started gets no negative length', () => {
-  const [span] = spansFor([job('Build', 'cancelled', '10:01:00', '10:00:00')]);
+test('a re-run sends only the jobs it ran again', () => {
+  const again = spansFor([job('Size', 'success'), job('Holdouts', 'success', '11:00:10', '11:01:00')], { run_attempt: 2, run_started_at: '2026-12-20T11:00:00Z' });
+  assert.deepEqual(again.map(span => span.name), ['pr-checks', 'pr-checks / Holdouts']);
+  assert.notEqual(again[0].spanId, spansFor([job('Size', 'success')])[0].spanId);
+});
+
+test('a job GitHub says ended before it started gets no negative length, and a run with no jobs no span', () => {
+  const span = spansFor([job('Size', 'cancelled', '10:01:00', '10:00:30')])[1];
   assert.equal(span.startTimeUnixNano, span.endTimeUnixNano);
+  assert.deepEqual(spansFor([job('Not needed', 'skipped')]), []);
 });
 
-test('the label or merge that started a run is a step of its own', () => {
-  const label = name => spansFor([], { event: { action: 'labeled', label: { name }, issue: { number: 35, updated_at: '2026-12-20T17:00:00Z' } } }).map(span => span.name);
-  assert.deepEqual([label('ready'), label('needs-spec'), label('bug')], [['label ready'], ['label needs-spec'], []]);
-  const [merge] = spansFor([], { pull: { number: 9, mergedAt: merged.merged_at } });
-  assert.deepEqual([merge.name, merge.startTimeUnixNano], ['merge PR 9', `${Date.parse(merged.merged_at)}000000`]);
-});
-
-function environment(t, event) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'trace-run-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'event.json'), JSON.stringify(event));
-  return {
-    GITHUB_EVENT_PATH: path.join(dir, 'event.json'), GITHUB_REPOSITORY: REPO, GITHUB_API_URL: 'https://api.example.net', GITHUB_TOKEN: 'read-token',
-    GITHUB_RUN_ID: '100', GITHUB_RUN_ATTEMPT: '2', GITHUB_WORKFLOW: 'Build', TRACE_OTEL_ENDPOINT: 'https://otlp.example.net', TRACE_OTEL_HEADERS: 'Authorization=Basic%20abc',
-  };
-}
+const ENV = {
+  GITHUB_REPOSITORY: REPO, GITHUB_API_URL: 'https://api.example.net', GITHUB_TOKEN: 'read-token', TRACE_RUN_ID: '100', TRACE_RUN_ATTEMPT: '',
+  TRACE_OTEL_ENDPOINT: 'https://otlp.example.net', TRACE_OTEL_HEADERS: 'Authorization=Basic%20abc',
+};
 const answering = answers => async url => ({ ok: true, json: async () => answers[url.replace(`https://api.example.net/repos/${REPO}/`, '')] ?? assert.fail(`unexpected read of ${url}`) });
+const JOBS = { jobs: [job('Size', 'success')] };
 
-test('a merged factory PR\'s deploy sends its merge and its jobs, with the decoded header', async t => {
+test('a run is read by its ID and sent with the decoded header', async () => {
   const sent = [];
-  const lines = await traceRun(environment(t, { after: SHA }), {
-    fetchImpl: answering({ [`commits/${SHA}/pulls`]: [merged], 'actions/runs/100/attempts/2/jobs?per_page=100': { jobs: [job('Deploy', 'success')] } }),
-    send: async request => { sent.push(request); return 'sent'; },
-  });
+  const send = async request => { sent.push(request); return 'sent'; };
+  assert.deepEqual(await traceRun(ENV, { send, fetchImpl: answering({ 'actions/runs/100': { ...RUN, run_attempt: 2 }, 'actions/runs/100/attempts/2/jobs?per_page=100': JOBS }) }), ['Issue 35: pr-checks, pr-checks / Size.', 'sent']);
   assert.deepEqual(sent[0].headers, { Authorization: 'Basic abc' });
-  assert.deepEqual(sent[0].body.resourceSpans[0].scopeSpans[0].spans.map(span => span.name), ['Build / Deploy', 'merge PR 9']);
-  assert.deepEqual(lines, ['Build / Deploy, merge PR 9.', 'sent']);
+  await traceRun({ ...ENV, TRACE_RUN_ATTEMPT: '1' }, { send, fetchImpl: answering({ 'actions/runs/100/attempts/1': RUN, 'actions/runs/100/attempts/1/jobs?per_page=100': JOBS }) });
+  assert.equal(sent.length, 2);
 });
 
-test('nothing is read or sent when traces are off, and nothing sent for other runs', async t => {
+test('nothing is read when traces are off or the ID is no number, and nothing sent for other runs', async () => {
   const refuse = { fetchImpl: () => assert.fail('read'), send: () => assert.fail('sent') };
-  assert.match((await traceRun({ ...environment(t, { issue: { number: 35 } }), TRACE_OTEL_ENDPOINT: '' }, refuse))[0], /off/);
-  assert.match((await traceRun(environment(t, { pull_request: { number: 9, head: head('fix-typo') } }), refuse))[0], /isn't for a factory issue/);
-  const skipped = answering({ 'actions/runs/100/attempts/2/jobs?per_page=100': { jobs: [job('Fix', 'skipped')] } });
-  assert.match((await traceRun(environment(t, { issue: { number: 35 } }), { ...refuse, fetchImpl: skipped }))[0], /Nothing to send/);
+  assert.match((await traceRun({ ...ENV, TRACE_OTEL_ENDPOINT: '' }, refuse))[0], /off/);
+  for (const change of [{ TRACE_RUN_ID: '' }, { TRACE_RUN_ID: '1/../2' }, { TRACE_RUN_ATTEMPT: 'x' }]) await assert.rejects(traceRun({ ...ENV, ...change }, refuse), /must be a number/);
+  assert.match((await traceRun(ENV, { ...refuse, fetchImpl: answering({ 'actions/runs/100': { ...RUN, head_branch: 'main' } }) }))[0], /isn't for a factory issue/);
+  await assert.rejects(traceRun(ENV, { ...refuse, fetchImpl: answering({ 'actions/runs/100': { ...RUN, status: 'in_progress' } }) }), /hasn't finished/);
 });
 
-test('a problem is a warning and the job still passes, without the header in the log', t => {
+test('a problem is a warning that holds no header, and the job still passes', async () => {
   const script = fileURLToPath(new URL('../trace-run.mjs', import.meta.url));
-  const run = change => spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...environment(t, 'not an event'), ...change } });
-  for (const { status, stdout } of [run({ GITHUB_EVENT_PATH: '/nowhere/event.json' }), run({ GITHUB_REPOSITORY: '' })]) {
-    assert.equal(status, 0);
-    assert.doesNotMatch(stdout, /abc/);
+  const { status, stdout } = spawnSync(process.execPath, [script], { encoding: 'utf8', env: { ...ENV, TRACE_RUN_ID: 'x' } });
+  assert.equal(status, 0);
+  assert.match(stdout, /^::warning::The run wasn't added/);
+  const badHeader = traceRun({ ...ENV, TRACE_OTEL_HEADERS: 'secret-with-no-name' }, { fetchImpl: answering({ 'actions/runs/100': RUN, 'actions/runs/100/attempts/1/jobs?per_page=100': JOBS }) });
+  await assert.rejects(badHeader, error => /TRACE_OTEL_HEADERS/.test(error.message) && !/secret/.test(error.message));
+});
+
+test('the documented workflows set the run names the trace reads', () => {
+  const docs = fs.readFileSync(fileURLToPath(new URL('../../../../docs/hooks.md', import.meta.url)), 'utf8');
+  const names = [...docs.matchAll(/^run-name: (.*issue.*github\.event\.issue\.number.*)$/gm)].map(([, name]) => name);
+  assert.equal(names.length, 2);
+  // Spec's name has two forms; the first is for a round that runs.
+  for (const name of names) {
+    const shown = name.replace(/\$\{\{ .*&& '([^']*)' \|\| '[^']*' \}\}/, '$1').replace('${{ github.event.issue.number }}', '35');
+    assert.match(shown, ISSUE_RUN_NAME);
   }
-  assert.match(run({ GITHUB_EVENT_PATH: '/nowhere/event.json' }).stdout, /^::warning::The run wasn't added/);
 });

@@ -272,28 +272,46 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
   - `ci/trace.mjs` hashes the product repo's name and the issue number into the trace ID, so every workflow works out the same one with nothing stored or passed on. A workflow in another repo names the product repo in `run-agent`'s `trace-repository`. A run with no issue number gets no trace.
   - Each run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
   - Sending a span never fails the job. A refusal is a warning in the log with the HTTP status, and most likely means the token can't write traces.
-  - **`actions/trace-run` adds the steps around the agents.** It is the last job of a product workflow. It asks GitHub how the run's jobs went and sends a span for each that ran, cancelled and timed-out ones included, with the `needs-spec` or `ready` label or the merge that started the run. The issue comes from the event: the issue itself, the `factory/issue-<N>` branch, or the merged PR's branch after a push. Any other run sends nothing.
+  - **`actions/trace-run` adds the steps around the agents.** GitHub starts the product's `Trace` workflow whenever one of the others finishes. It asks GitHub how that run went, and sends a span for the run with one under it for each job that ran, cancelled and timed-out ones included. A run that isn't for a factory issue sends nothing.
 
     ```yaml
+    name: Trace
+
+    on:
+      workflow_run:
+        workflows: [Spec, Implement, Build, PR checks, Review, Fix, Deploy]
+        types: [completed]
+      workflow_dispatch:
+        inputs:
+          run-id:
+            description: A finished run to send again.
+            required: true
+            type: string
+
+    permissions:
+      actions: read
+      pull-requests: read
+
+    jobs:
       trace:
         name: Trace
-        # Every other job of the workflow, so this runs last.
-        needs: [implement]
-        # always() covers a failed or cancelled job. Without the second part, every label would start a runner.
-        if: always() && needs.implement.result != 'skipped'
+        # A skipped run did nothing: every label on an issue makes one.
+        if: github.event.workflow_run.conclusion != 'skipped'
         runs-on: ubuntu-latest
         timeout-minutes: 5
-        permissions:
-          actions: read
-          pull-requests: read # Only for a workflow that runs on a push.
         steps:
           - uses: <owner>/harness-poc/actions/trace-run@v0.27.0
             with:
+              run-id: ${{ github.event.workflow_run.id || inputs.run-id }}
+              run-attempt: ${{ github.event.workflow_run.run_attempt }}
               otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
               otel-headers: ${{ secrets.GRAFANA_TRACE_HEADERS }}
     ```
 
-    Give it a secret of its own, with a token that can only write traces and that no agent's job gets. In the `Build` workflow it delays the fix loop by the length of this job, because the loop waits for the whole run. Never make it a required check. The hidden tests' result comes from the public `Holdouts` job, so the private repo needs no trace job for it.
+    - Being separate, it can't fail, delay or block the factory. It runs only from the default branch, so a change to it is proved only after the merge. Never add a step that checks out or runs a PR's code: this workflow holds a secret.
+    - Give it a secret of its own, with a token that can only write traces and that no agent's job gets.
+    - A PR's run is matched to its issue by the `factory/issue-<N>` branch, a push by its merged PR's branch, and a fix run by its run name and the commit's PR. A fork's branch never counts. GitHub's API doesn't say which issue started a `Spec` or `Implement` run, so those workflows must set the `run-name` shown in their examples.
+    - The hidden tests' result comes from the public `Holdouts` job, so the private repo needs no trace workflow for it.
   - An agent could send a false span with the token it can see, so a trace is never evidence for a gate or for giving the factory more autonomy.
 - **It doesn't pass `--bare`.** Bare mode still loads `--plugin-dir`, but it doesn't read `CLAUDE_CODE_OAUTH_TOKEN`. It would need an API key, which is billed separately from the subscription.
 - **The token** comes from `claude setup-token`, lasts a year and is stored as the `CLAUDE_CODE_OAUTH_TOKEN` repository secret. CI usage counts against the same subscription allowance as interactive sessions.
@@ -323,6 +341,8 @@ The `spec-agent` action runs one round of spec refinement on an issue: the trigg
 
 ```yaml
 name: Spec
+# The Trace workflow finds the issue by this name. Keep both forms: the first is for a round that runs.
+run-name: ${{ github.event.sender.login == github.repository_owner && !github.event.issue.pull_request && (github.event.label.name == 'needs-spec' || (github.event_name == 'issue_comment' && contains(github.event.issue.labels.*.name, 'needs-spec'))) && 'Spec issue' || 'Spec not needed for issue' }} ${{ github.event.issue.number }}
 
 on:
   issues:
@@ -486,6 +506,8 @@ The `implement` action runs one implementer run on an issue: the trigger check, 
 
 ```yaml
 name: Implement
+# The Trace workflow finds the issue by this name. Keep this exact form.
+run-name: Implement issue ${{ github.event.issue.number }}
 
 on:
   issues:

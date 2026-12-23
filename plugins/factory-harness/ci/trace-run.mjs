@@ -1,78 +1,103 @@
-// Adds a workflow run's jobs to its issue's trace, from the last job of the workflow. GitHub says when
-// each job ran and how it ended, so a job that was cancelled or timed out is there too.
+// Adds a finished workflow run to its issue's trace: the run, and under it each job that ran. GitHub says
+// when each one ran and how it ended, so a job that was cancelled or timed out is there too.
 //
-// Runs in a job of its own, which starts no agent and checks nothing out, so its telemetry token never
-// meets one. It never fails: every problem is a warning, because a trace is only for looking at.
+// Runs in a workflow of its own that starts when another finishes, so nothing here can fail or delay the
+// factory, and its telemetry token never meets an agent. Every problem is a warning, because a trace is
+// only for looking at. It needs only the run's ID, so any run can be sent again by hand.
 //
-// Environment: GITHUB_TOKEN (actions read, and pull-requests read for pushes to the default branch),
-// TRACE_OTEL_ENDPOINT, TRACE_OTEL_HEADERS and what GitHub sets.
+// Environment: GITHUB_TOKEN (actions read and pull-requests read), TRACE_RUN_ID, TRACE_RUN_ATTEMPT (empty
+// for the latest), TRACE_OTEL_ENDPOINT, TRACE_OTEL_HEADERS and what GitHub sets.
 
-import fs from 'node:fs';
+import path from 'node:path';
+import { FIX_RUN_NAME } from './fix-trigger.mjs';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 import { decodeHeaders, headersObject } from './run-agent.mjs';
 import { id, issueTrace, sendSpans, span, spanBody } from './trace.mjs';
 
 const BRANCH = /^factory\/issue-([1-9]\d*)$/;
-// The labels that start a factory step. Others say nothing about the issue's progress.
-const STEP_LABELS = ['needs-spec', 'ready'];
-
-const branchIssue = (ref, headRepository, repository) =>
-  headRepository?.toLowerCase() === repository.toLowerCase() ? BRANCH.exec(ref ?? '')?.[1] ?? null : null;
 
 /**
- * The issue a run belongs to, as { issue, pull }, or null. `pullsOf` lists the PRs of a commit; a push
- * needs it, because only its merged PR says which issue it was. A fork's branch name doesn't count.
+ * The run name the spec and implement workflows must use for a run that does something: GitHub's API
+ * doesn't say which issue started a run. Without a run name the title is the issue's own, which anyone
+ * can choose, so the workflow must always set one.
  */
-export async function runIssue(event, repository, pullsOf) {
-  if (event.issue) return event.issue.pull_request ? null : { issue: String(event.issue.number) };
-  const found = (issue, pull) => (issue ? { issue, ...(pull ? { pull } : {}) } : null);
-  if (event.pull_request) {
-    const { head, number } = event.pull_request;
-    return found(branchIssue(head.ref, head.repo?.full_name, repository), { number });
+export const ISSUE_RUN_NAME = /^(?:Spec|Implement) issue ([1-9]\d*)$/;
+
+const same = (a, b) => a?.toLowerCase() === b?.toLowerCase();
+
+/**
+ * The issue a run belongs to, or null. `pullsOf` lists the PRs of a commit. A fork's branch doesn't count,
+ * whatever its name. A run's title is read only for events that always use the default branch's workflow
+ * file, because a PR can change the run name in its own.
+ */
+export async function runIssue(run, repository, pullsOf) {
+  const own = (ref, headRepository) => (same(headRepository, repository) ? BRANCH.exec(ref ?? '')?.[1] ?? null : null);
+  const ofPull = pull => (pull ? own(pull.head.ref, pull.head.repo?.full_name) : null);
+  switch (run.event) {
+    case 'issues':
+    case 'issue_comment':
+      return ISSUE_RUN_NAME.exec(run.display_title)?.[1] ?? null;
+    case 'pull_request':
+    case 'pull_request_target':
+      return own(run.head_branch, run.head_repository?.full_name);
+    case 'workflow_run': {
+      // The title has the branch but not whose it is, so one of the commit's PRs has to confirm it.
+      const [, issue, sha] = FIX_RUN_NAME.exec(run.display_title) ?? [];
+      return issue && (await pullsOf(sha)).some(pull => ofPull(pull) === issue) ? issue : null;
+    }
+    case 'push':
+      return ofPull((await pullsOf(run.head_sha)).find(pull => pull.merged_at && pull.merge_commit_sha === run.head_sha));
+    default:
+      return null;
   }
-  if (event.workflow_run) return found(branchIssue(event.workflow_run.head_branch, event.workflow_run.head_repository?.full_name, repository));
-  if (!event.after) return null;
-  const pull = (await pullsOf(event.after)).find(candidate => candidate.merged_at && candidate.merge_commit_sha === event.after);
-  return pull ? found(branchIssue(pull.head.ref, pull.head.repo?.full_name, repository), { number: pull.number, mergedAt: pull.merged_at }) : null;
 }
 
-/** The spans for a run: its finished jobs, and the label or merge that started it. Skipped jobs are left out. */
-export function runSpans({ event, repository, issue, pull, jobs, run }) {
+const PASSED = { success: true, failure: false, timed_out: false };
+
+/** The spans for a run and its jobs, or none if no job ran. */
+export function runSpans({ repository, issue, run, jobs }) {
+  const started = Date.parse(run.run_started_at);
+  // Re-running some jobs lists the others again, with new IDs but their old times.
+  const ran = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped' && Date.parse(job.started_at) >= started && job.completed_at)
+    // GitHub can give a job cancelled in the queue an end before its start.
+    .map(job => ({ ...job, from: Date.parse(job.started_at), to: Math.max(Date.parse(job.started_at), Date.parse(job.completed_at)) }));
+  if (ran.length === 0) return [];
   const { traceId, rootSpanId } = issueTrace(repository, issue);
-  const add = (spanId, name, rest) => span({ traceId, spanId, parentSpanId: rootSpanId, name, ...rest });
-  const about = { 'factory.issue': issue, 'github.repository': repository, 'github.pull_request': pull?.number };
-  const spans = jobs.filter(job => job.status === 'completed' && job.conclusion !== 'skipped' && job.started_at && job.completed_at).map(job => {
-    const from = Date.parse(job.started_at);
-    return add(id(8, 'job', repository.toLowerCase(), run.id, run.attempt, String(job.id)), `${run.workflow} / ${job.name}`, {
-      // GitHub can give a job cancelled in the queue an end before its start.
-      from, to: Math.max(from, Date.parse(job.completed_at)),
-      passed: { success: true, failure: false, timed_out: false }[job.conclusion] ?? null,
-      attributes: { ...about, 'github.workflow': run.workflow, 'github.run_id': run.id, 'github.run_attempt': run.attempt, 'github.conclusion': job.conclusion, 'url.full': job.html_url },
-    });
+  const key = [repository.toLowerCase(), String(run.id), String(run.run_attempt)];
+  const runSpanId = id(8, 'run', ...key);
+  // The file's name, because GitHub gives the run name in place of the workflow's.
+  const workflow = path.posix.basename(run.path.split('@')[0]).replace(/\.ya?ml$/, '');
+  const step = (spanId, parentSpanId, name, from, to, { conclusion, html_url: url }) => span({
+    traceId, spanId, parentSpanId, name, from, to, passed: PASSED[conclusion] ?? null,
+    attributes: { 'factory.issue': issue, 'github.repository': repository, 'github.workflow': workflow, 'github.run_id': run.id, 'github.run_attempt': run.run_attempt, 'github.conclusion': conclusion, 'url.full': url },
   });
-  if (event.action === 'labeled' && event.issue && STEP_LABELS.includes(event.label?.name)) {
-    spans.push(add(id(8, 'label', repository.toLowerCase(), issue, event.label.name, event.issue.updated_at), `label ${event.label.name}`, { from: Date.parse(event.issue.updated_at), attributes: about }));
-  }
-  if (pull?.mergedAt) spans.push(add(id(8, 'merge', repository.toLowerCase(), String(pull.number)), `merge PR ${pull.number}`, { from: Date.parse(pull.mergedAt), attributes: about }));
-  return spans;
+  return [
+    // From when it was asked for, so time spent queued shows as a gap before the first job.
+    step(runSpanId, rootSpanId, workflow, started, Math.max(...ran.map(job => job.to)), run),
+    ...ran.map(job => step(id(8, 'job', ...key, String(job.id)), runSpanId, `${workflow} / ${job.name}`, job.from, job.to, job)),
+  ];
 }
+
+const timedFetch = (url, options) => fetch(url, { ...options, signal: AbortSignal.timeout(10_000) });
 
 /** Works out and sends the run's spans. Returns lines for the log. Throws if GitHub can't be read; the caller turns that into a warning. */
-export async function traceRun(env, { fetchImpl = fetch, delays, send = sendSpans } = {}) {
+export async function traceRun(env, { fetchImpl = timedFetch, send = sendSpans } = {}) {
   if (!env.TRACE_OTEL_ENDPOINT) return ['Traces are off: no endpoint was given.'];
+  for (const [name, value] of [['run ID', env.TRACE_RUN_ID], ['run attempt', env.TRACE_RUN_ATTEMPT || '1']]) {
+    if (!/^[1-9]\d*$/.test(value ?? '')) throw new Error(`the ${name} must be a number.`);
+  }
   const repository = env.GITHUB_REPOSITORY;
-  const api = `${env.GITHUB_API_URL}/repos/${repository}`;
-  const read = path => getJson(`${api}/${path}`, env.GITHUB_TOKEN, fetchImpl, { ...(delays ? { delays } : {}) });
-  const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
-  const found = await runIssue(event, repository, sha => read(`commits/${sha}/pulls`));
-  if (!found) return ['No trace: this run isn\'t for a factory issue.'];
-  const run = { id: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT || '1', workflow: env.GITHUB_WORKFLOW };
+  const read = resource => getJson(`${env.GITHUB_API_URL}/repos/${repository}/${resource}`, env.GITHUB_TOKEN, fetchImpl);
+  const run = await read(`actions/runs/${env.TRACE_RUN_ID}${env.TRACE_RUN_ATTEMPT ? `/attempts/${env.TRACE_RUN_ATTEMPT}` : ''}`);
+  if (run.status !== 'completed') throw new Error(`run ${run.id} hasn't finished.`);
+  const issue = await runIssue(run, repository, sha => read(`commits/${sha}/pulls`));
+  if (!issue) return ['No trace: this run isn\'t for a factory issue.'];
   // One page: no factory workflow comes near 100 jobs.
-  const { jobs } = await read(`actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`);
-  const spans = runSpans({ event, repository, ...found, jobs, run });
+  const { jobs } = await read(`actions/runs/${run.id}/attempts/${run.run_attempt}/jobs?per_page=100`);
+  const spans = runSpans({ repository, issue, run, jobs });
   if (spans.length === 0) return ['Nothing to send: no job of this run did anything.'];
-  const headers = headersObject(env.TRACE_OTEL_HEADERS ? decodeHeaders(env.TRACE_OTEL_HEADERS) : '');
-  return [`${spans.map(({ name }) => name).join(', ')}.`, await send({ endpoint: env.TRACE_OTEL_ENDPOINT, headers, body: spanBody(spans) })];
+  const headers = headersObject(decodeHeaders(env.TRACE_OTEL_HEADERS ?? '', 'TRACE_OTEL_HEADERS'));
+  return [`Issue ${issue}: ${spans.map(({ name }) => name).join(', ')}.`, await send({ endpoint: env.TRACE_OTEL_ENDPOINT, headers, body: spanBody(spans) })];
 }
 
 await runIfMain(import.meta.url, async env => {
