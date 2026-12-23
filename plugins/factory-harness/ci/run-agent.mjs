@@ -264,6 +264,10 @@ export function decodeHeaders(headers) {
   }).join(',');
 }
 
+/** Decoded OTLP headers as an object, for fetch. */
+export const headersObject = decoded =>
+  Object.fromEntries(decoded.split(',').filter(Boolean).map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
+
 /**
  * The agent's environment: the caller's, with every telemetry setting replaced by the run's own.
  * Telemetry is off unless AGENT_OTEL_ENDPOINT is set, and traces unless AGENT_OTEL_TRACES is true too.
@@ -307,7 +311,7 @@ export function telemetryEnvironment(env) {
     summary: `Telemetry: metrics${ids ? ', events and traces' : ' and events'} to ${host}, content off.${ids ? '' : noTrace}`,
     trace: ids && {
       ids, endpoint,
-      headers: Object.fromEntries(decoded.split(',').filter(Boolean).map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])),
+      headers: headersObject(decoded),
     },
   };
 }

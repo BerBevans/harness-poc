@@ -272,6 +272,28 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
   - `ci/trace.mjs` hashes the product repo's name and the issue number into the trace ID, so every workflow works out the same one with nothing stored or passed on. A workflow in another repo names the product repo in `run-agent`'s `trace-repository`. A run with no issue number gets no trace.
   - Each run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
   - Sending a span never fails the job. A refusal is a warning in the log with the HTTP status, and most likely means the token can't write traces.
+  - **`actions/trace-run` adds the steps around the agents.** It is the last job of a product workflow. It asks GitHub how the run's jobs went and sends a span for each that ran, cancelled and timed-out ones included, with the `needs-spec` or `ready` label or the merge that started the run. The issue comes from the event: the issue itself, the `factory/issue-<N>` branch, or the merged PR's branch after a push. Any other run sends nothing.
+
+    ```yaml
+      trace:
+        name: Trace
+        # Every other job of the workflow, so this runs last.
+        needs: [implement]
+        # always() covers a failed or cancelled job. Without the second part, every label would start a runner.
+        if: always() && needs.implement.result != 'skipped'
+        runs-on: ubuntu-latest
+        timeout-minutes: 5
+        permissions:
+          actions: read
+          pull-requests: read # Only for a workflow that runs on a push.
+        steps:
+          - uses: <owner>/harness-poc/actions/trace-run@v0.27.0
+            with:
+              otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+              otel-headers: ${{ secrets.GRAFANA_TRACE_HEADERS }}
+    ```
+
+    Give it a secret of its own, with a token that can only write traces and that no agent's job gets. In the `Build` workflow it delays the fix loop by the length of this job, because the loop waits for the whole run. Never make it a required check. The hidden tests' result comes from the public `Holdouts` job, so the private repo needs no trace job for it.
   - An agent could send a false span with the token it can see, so a trace is never evidence for a gate or for giving the factory more autonomy.
 - **It doesn't pass `--bare`.** Bare mode still loads `--plugin-dir`, but it doesn't read `CLAUDE_CODE_OAUTH_TOKEN`. It would need an API key, which is billed separately from the subscription.
 - **The token** comes from `claude setup-token`, lasts a year and is stored as the `CLAUDE_CODE_OAUTH_TOKEN` repository secret. CI usage counts against the same subscription allowance as interactive sessions.

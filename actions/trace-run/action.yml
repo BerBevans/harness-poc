@@ -1,0 +1,30 @@
+name: Trace run
+description: >
+  Adds a workflow run's finished jobs to its issue's trace, with the label or merge that started it.
+  Call it from a last job of its own that needs every other job and runs whatever happened to them.
+  It checks nothing out, starts no agent and never fails: a problem is a warning in the log. A run
+  that isn't for a factory issue sends nothing.
+
+inputs:
+  otel-endpoint:
+    description: OTLP/HTTP endpoint for the spans, as for run-agent. Empty turns this off.
+    default: ''
+  otel-headers:
+    description: >
+      OTLP headers, as for run-agent, from one secret. Use a token that can only write traces and that
+      no agent's job is given, so an agent can't send these spans.
+    default: ''
+  github-token:
+    description: Token to read the run's jobs. Needs actions read, and pull-requests read after a merge.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Add the run to its issue's trace
+      shell: bash
+      env:
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        TRACE_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+        TRACE_OTEL_HEADERS: ${{ inputs.otel-headers }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/trace-run.mjs"

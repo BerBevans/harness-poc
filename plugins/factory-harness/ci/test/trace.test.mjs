@@ -76,7 +76,7 @@ test('spans are posted as JSON to the endpoint\'s traces path, with its headers'
   assert.equal(seen[0].headers.authorization, 'Basic abc');
   assert.equal(seen[0].headers['content-type'], 'application/json');
   assert.deepEqual(JSON.parse(seen[0].text), bodyFor());
-  assert.match(line, /^Sent the run's span to trace [0-9a-f]{32}\.$/);
+  assert.match(line, /^Sent spans to trace [0-9a-f]{32}\.$/);
 });
 
 test('a refused, redirected, unanswered or impossible send is a warning without the header or the reply', async t => {
