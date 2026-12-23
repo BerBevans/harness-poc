@@ -1,8 +1,9 @@
 // Checks that build/BuildSettings.targets ran for every project in the solution. Each project it
 // checks leaves a record in the report folder. A project with no record stopped the file being
-// imported, or never compiled, and either way its settings weren't checked. A project committed to the
-// repo but not listed in the solution fails too: it is neither built nor tested, so taking a test
-// project out of the solution would switch its tests off with nothing to show for it.
+// imported, or never compiled, and either way its settings weren't checked. A .csproj committed
+// in the solution's folder or below it, but not listed in the solution, fails too: its tests don't run
+// and it may not be built, so taking a test project out of the solution would switch its tests off
+// with nothing to show for it.
 //
 // Usage: node build-settings-report.mjs <solution> <report folder>
 
@@ -16,7 +17,7 @@ const FIX =
   "targets being imported, or the project didn't compile. Don't change how the build imports files; " +
   'comment on the issue to explain what you needed.';
 
-const UNLISTED_FIX = 'A project outside the solution is neither built nor tested. Add it to the solution, or delete the project.';
+const UNLISTED_FIX = "A project outside the solution may not be built, and its tests don't run. Add it to the solution, or delete the project.";
 
 // Paths compared case-insensitively, with one separator style, so Windows and Linux agree.
 const samePath = p => path.resolve(p).replace(/\\/g, '/').toLowerCase();

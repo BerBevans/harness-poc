@@ -60,6 +60,28 @@ describe('build settings target', { timeout: 600_000 }, () => {
     assert.deepEqual(tests.references, [projectPath()]);
   });
 
+  test('the check that CI runs fails once a committed test project is taken out of the solution', () => {
+    // A repo of its own: git would otherwise answer for the harness's, which this copy sits in.
+    for (const args of [['init', '-q'], ['add', 'Consumer.slnx', 'src', 'tests']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
+    const solution = path.join(repo, 'Consumer.slnx');
+    const script = path.join(harnessRoot, 'plugins/factory-harness/ci/build-settings-report.mjs');
+    const check = () => spawnSync('node', [script, solution, reportDir], { encoding: 'utf8' });
+    build();
+    const whole = check();
+    assert.equal(whole.status, 0, whole.stdout + whole.stderr);
+
+    const original = fs.readFileSync(solution, 'utf8');
+    try {
+      fs.writeFileSync(solution, original.split('\n').filter(line => !line.includes('Consumer.UnitTests')).join('\n'));
+      build();
+      const { status, stdout } = check();
+      assert.equal(status, 1, stdout);
+      assert.match(stdout, /Consumer\.UnitTests\.csproj::This project isn't in the solution\./);
+    } finally {
+      fs.writeFileSync(solution, original);
+    }
+  });
+
   test('every weakened setting in a project file is reported, not just the first', () => {
     addToProject(`  <PropertyGroup>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>

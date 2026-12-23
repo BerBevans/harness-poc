@@ -2,7 +2,7 @@ name: .NET build and test
 description: >
   Builds a solution with the harness's BuildSettings.targets imported last, so the build fails if
   any project's settings are weaker than the factory requires, then fails if any project in the
-  solution wasn't checked. Then runs every test project, and fails unless every test ran and
+  solution wasn't checked, or a committed .csproj beside or below the solution isn't in it. Then runs every test project, and fails unless every test ran and
   passed and every test project follows the naming convention. Then measures coverage as two
   groups, core code from unit tests and *.Adapters projects from integration tests: on a push,
   stores it, line by line, as the branch's baseline, and on a PR, fails if under 90% of the lines

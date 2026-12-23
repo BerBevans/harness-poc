@@ -28,19 +28,19 @@ test('fails naming each committed project that is not in the solution', () => {
   assert.equal(result.passed, false);
   assert.equal(result.lines.length, 2);
   assert.match(result.lines[0], /App\.UnitTests\.csproj::This project isn't in the solution\./);
-  assert.match(result.lines[1], /neither built nor tested/);
+  assert.match(result.lines[1], /its tests don't run/);
 });
 
-test('finds the committed projects in every folder, whatever their case, and no others', t => {
+test('finds the committed projects at or below the solution, whatever their case, and no others', t => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'committed-'));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  for (const file of ['App.slnx', 'src/App/App.csproj', 'tests/Ünit Tests/Tests.CSPROJ', 'src/App/App.cs', 'obj/Untracked.csproj']) {
+  for (const file of ['all/App.slnx', 'all/App/App.csproj', 'all/tests/Ünit Tests/Tests.CSPROJ', 'all/App/App.cs', 'outside/Tool.csproj', 'untracked.csproj']) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     fs.writeFileSync(path.join(repo, file), '');
   }
-  for (const args of [['init', '-q'], ['add', 'App.slnx', 'src', 'tests']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
-  assert.deepEqual(committedProjects(path.join(repo, 'App.slnx')).sort(),
-    ['src/App/App.csproj', 'tests/Ünit Tests/Tests.CSPROJ'].map(file => path.join(repo, file)));
+  for (const args of [['init', '-q'], ['add', 'all', 'outside']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
+  assert.deepEqual(committedProjects(path.join(repo, 'all/App.slnx')).sort(),
+    ['all/App/App.csproj', 'all/tests/Ünit Tests/Tests.CSPROJ'].map(file => path.join(repo, file)));
 });
 
 test('a failing git ls-files is an error, not a pass', () => {
