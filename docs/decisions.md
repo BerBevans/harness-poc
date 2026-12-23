@@ -163,15 +163,15 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 | Layer | What it covers | Source |
 | --- | --- | --- |
 | Agent telemetry | Sessions, tokens, cost, tool calls, commits, API errors | Claude Code's native OpenTelemetry export |
-| Factory telemetry | Issue labelled, spec approved, each agent run, reviewer verdict, merge, holdout result, real-use bug | Spans emitted from the GitHub workflows |
+| Factory telemetry | Each finished workflow run for an issue, its jobs and each traced agent run. Not sent yet: the reviewer's verdict and real-use bugs | Spans emitted from the GitHub workflows |
 | Diagnosis | Why a run failed | Session transcripts |
 
-- **One trace per issue:** its ID is worked out from the product repo's name and the issue number, so no workflow has to start it or pass it on. Each agent run joins it through `TRACEPARENT`, except the two hidden-test agents, which aren't traced yet. A separate workflow adds each finished workflow run and its jobs, so tracing can't fail or delay the factory. The issue number is also set through `OTEL_RESOURCE_ATTRIBUTES`.
+- **One trace per issue:** its ID is worked out from the product repo's name and the issue number, so no workflow has to start it or pass it on. Each agent run joins it through `TRACEPARENT`, except the two hidden-test agents, which aren't traced yet. A separate workflow adds the issue's other steps, a span for each finished workflow run and its jobs, so that part can't fail or delay the factory. The issue number is also set through `OTEL_RESOURCE_ATTRIBUTES`.
 - **Conventions:** factory attribute names are defined and enforced with OpenTelemetry Weaver.
 - **Content stays redacted:** prompt and response content is left redacted, as it is by default.
 - **Transcripts are stored privately,** compressed in a Cloudflare R2 bucket on a personal account and expired after 30 days by a lifecycle rule, never as workflow artifacts on a public repo. R2 has no write-only permission, so the upload token (Object Read & Write, scoped to the bucket) goes only to a step after the agent has exited, never to an agent. Diagnosing sessions read with a separate read-only token on my workstation. The holdout drafter's transcripts go to the same bucket, so an investigation has one place to look. They show the hidden cases, so no factory agent may ever read the bucket.
 - **Backend:** Grafana Cloud's free tier, with 14-day retention, for operational telemetry, plus a local Grafana LGTM container for experimenting. Long-term history comes from GitHub for pipeline facts, and from a daily cost and token summary written to R2.
-- **Agent telemetry comes first:** `run-agent` turns on Claude Code's OpenTelemetry export for every role, with the endpoint and headers as inputs, before the implementer runs for real. Metrics and events are on; prompts and tool content stay off. The workflow spans and the trace per issue follow.
+- **Agent telemetry comes first:** `run-agent` turns on Claude Code's OpenTelemetry export for every role, with the endpoint and headers as inputs, before the implementer runs for real. Metrics and events are on; prompts and tool content stay off.
 - **Scope:** the minimum is the trace per issue, the resource attributes and private transcripts. Dashboards come once there is data, and observability does not delay the hooks.
 
 ## Harness hooks
