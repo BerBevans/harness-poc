@@ -197,6 +197,9 @@ export function parseMaxTurns(text) {
  * A `.git` anywhere in the worktree is git's config, hooks and repos, which host git trusts.
  * Subagents (Agent, once Task) are denied: no role uses them, and several run at once, so one could
  * read while another's build runs in the container.
+ * git's --output writes a file anywhere on the runner, the harness's own scripts included, and an allow
+ * rule for git log would let it. The guard hook blocks it too, in more spellings: a deny rule matches
+ * the command's text, so a quote inside the option gets past it.
  */
 export function deniedTools({ runnerTemp, pluginDir }) {
   const absolute = folder => `/${path.resolve(folder)}/**`;
@@ -204,7 +207,8 @@ export function deniedTools({ runnerTemp, pluginDir }) {
     '~/.ssh/**', '~/.config/**', '~/.gitconfig', '~/.claude/**', '~/.claude.json',
     absolute(runnerTemp), absolute(pluginDir)];
   const git = ['./.git/**', './**/.git/**', './**/.git'].map(place => `Edit(${place})`);
-  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git, 'Agent', 'Task'];
+  const gitOutput = ['diff', 'log', 'show'].map(command => `Bash(git ${command} *--output*)`);
+  return [...places.flatMap(place => [`Read(${place})`, `Edit(${place})`]), ...git, ...gitOutput, 'Agent', 'Task'];
 }
 
 // Claude Code's switches that put content (prompts, tool inputs and outputs, responses, request
