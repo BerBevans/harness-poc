@@ -106,6 +106,7 @@ runs:
         AGENT_ROLE: holdout-tests
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
         AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_OTEL_TRACES: 'false'
         AGENT_ALLOWED_TOOLS: |
           Read(./**)
           Edit(./${{ steps.prepare.outputs.file }})

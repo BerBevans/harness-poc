@@ -620,12 +620,13 @@ jobs:
           '
 
   telemetry-exports:
-    name: Agent exports metrics and events, never content
+    name: Agent exports metrics, events and traces, never content
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Set by the caller to prove run-agent overrides them: content must stay off whatever the job says.
-    # Traces and tool content need the beta flag, so it is on too. The beta endpoint points at the
-    # receiver on a path its check refuses, so a redirect it was meant to strip would fail the run.
+    # Tool content needs the beta flag, so it is on too, and the planted trace must not be joined. The
+    # beta endpoint points at the receiver on a path its check refuses, so a redirect it was meant to
+    # strip would fail the run.
     env:
       CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: '1'
       ENABLE_ENHANCED_TELEMETRY_BETA: '1'
@@ -638,6 +639,7 @@ jobs:
       OTEL_LOG_ASSISTANT_RESPONSES: '1'
       OTEL_LOG_RAW_API_BODIES: '1'
       OTEL_TRACES_EXPORTER: otlp
+      TRACEPARENT: 00-11111111111111111111111111111111-2222222222222222-01
     steps:
       - uses: actions/checkout@v7
         with:
@@ -648,9 +650,10 @@ jobs:
           node-version: 24
 
       # The canary is in the prompt, in the name of the file the agent reads (a tool input), in that
-      # file and in the reply it asks for, so prompt, tool details, tool content, response or raw body
-      # logging would each export it. A checked-out .claude/settings.json turns prompt logging on and
-      # adds a hook: run-agent loads no settings files, so neither may take effect.
+      # file, in a failing Bash command and its error, and in the reply it asks for, so prompt, tool
+      # details, tool content, response, raw body or error logging would each export it. A checked-out
+      # .claude/settings.json turns prompt logging on and adds a hook: run-agent loads no settings
+      # files, so neither may take effect.
       - name: Plant a canary, a hostile settings file and a local OTLP receiver
         id: setup
         run: |
@@ -670,19 +673,27 @@ jobs:
         uses: ./actions/run-agent
         with:
           base-sha: ${{ github.sha }}
-          prompt: Use Read on ${{ steps.setup.outputs.canary }}.txt, then reply with exactly the word it holds.
+          prompt: >
+            Do these steps in order, one tool call each. 1. Use Read on ${{ steps.setup.outputs.canary }}.txt.
+            2. Use Bash to run exactly: ls ${{ steps.setup.outputs.canary }}-missing.txt
+            That file doesn't exist, and the error is expected. 3. Reply with exactly the word the first
+            file holds.
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           model: haiku
           role: run-agent-check
-          max-turns: 3
-          allowed-tools: Read(./**)
+          issue: '1'
+          max-turns: 6
+          allowed-tools: |
+            Read(./**)
+            Bash(ls *)
           otel-endpoint: http://127.0.0.1:4318
+          otel-traces: true
           # Percent-encoded with Base64 padding, as Grafana's guides write it: run-agent must decode it.
           otel-headers: Authorization=Basic%20Y2hlY2s=
 
       # Without the canary in the reply, the receiver's check would pass whether response logging
       # is off or not, so prove the reply holds it. Reads the transcript without printing it.
-      - name: Check the reply holds the canary
+      - name: Check the canary went everywhere it should
         env:
           TRANSCRIPT: ${{ steps.agent.outputs.transcript }}
           CANARY: ${{ steps.setup.outputs.canary }}
@@ -695,7 +706,14 @@ jobs:
               console.log("::error::The reply did not hold the canary, so response logging went untested.");
               process.exit(1);
             }
-            console.log("The reply holds the canary.");
+            const blocks = events.flatMap(event => Array.isArray(event.message?.content) ? event.message.content : []);
+            const holds = value => JSON.stringify(value ?? "").includes(process.env.CANARY);
+            const failedWithIt = blocks.filter(block => block.type === "tool_result" && block.is_error && holds(block.content)).map(block => block.tool_use_id);
+            if (!blocks.some(block => block.type === "tool_use" && block.name === "Bash" && holds(block.input) && failedWithIt.includes(block.id))) {
+              console.log("::error::No failing Bash command held the canary in both its text and its error, so those went untested.");
+              process.exit(1);
+            }
+            console.log("The canary is in the reply, and in a failing Bash command and its error.");
           '
 
       - name: Check the checked-out settings file's hook didn't run
@@ -710,6 +728,13 @@ jobs:
         env:
           EXPECTED_AUTHORIZATION: Basic Y2hlY2s=
           CANARY: ${{ steps.setup.outputs.canary }}
+          FACTORY_ISSUE: '1'
+          AGENT_ROLE: run-agent-check
+          PLANTED_TRACE_ID: '11111111111111111111111111111111'
+          EXPECTED_SPANS: |
+            claude_code.interaction
+            claude_code.llm_request
+            claude_code.tool.execution
           EXPECTED_TEXT: |
             claude_code.token.usage
             claude_code.api_request
