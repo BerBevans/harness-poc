@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 // Part of every hash. Changing it, or what follows it, puts later spans in a different trace.
 const ID_SCHEME = 'factory-trace/v1';
 
-const id = (bytes, ...parts) =>
+export const id = (bytes, ...parts) =>
   createHash('sha256').update(JSON.stringify([ID_SCHEME, ...parts])).digest('hex').slice(0, bytes * 2);
 
 /** The trace ID and root span ID of an issue in the product repo. GitHub names ignore case, so the IDs do too. */
@@ -34,31 +34,35 @@ const attribute = ([key, value]) => ({ key, value: { stringValue: String(value) 
 const nanoseconds = milliseconds => `${milliseconds}000000`;
 
 /**
- * The OTLP/JSON body for an agent run: its span, and the issue's root span so the run has a parent.
- * Every run sends the root again, starting when that run did.
- * `attributes` is an object. A failed run carries no reason, because a reason can quote content.
+ * One span. `from` and `to` are in milliseconds, and `passed` is true, false or null for neither. A failed
+ * step carries no reason, because a reason can quote content. Unset attributes are left out.
+ */
+export const span = ({ traceId, spanId, parentSpanId, name, from, to = from, passed = null, attributes = {} }) => ({
+  traceId, spanId, ...(parentSpanId ? { parentSpanId } : {}), name,
+  kind: 1, // Internal.
+  startTimeUnixNano: nanoseconds(from), endTimeUnixNano: nanoseconds(to),
+  attributes: Object.entries(attributes).filter(([, value]) => value).map(attribute),
+  ...(passed === null ? {} : { status: { code: passed ? 1 : 2 } }),
+});
+
+/** The OTLP/JSON body that holds `spans`. */
+export const spanBody = spans => ({
+  resourceSpans: [{
+    resource: { attributes: Object.entries({ 'service.name': 'factory', 'claude.origin': 'factory' }).map(attribute) },
+    scopeSpans: [{ scope: { name: 'factory-harness' }, spans }],
+  }],
+});
+
+/**
+ * The body for an agent run: its span, and the issue's root span so the run has a parent. Every run
+ * sends the root again, starting when that run did. `attributes` is an object.
  */
 export function agentSpans({ trace, issue, role, startedAt, endedAt, passed, attributes }) {
-  const INTERNAL = 1;
-  const span = (spanId, name, from, to, rest) => ({
-    traceId: trace.traceId, spanId, name, kind: INTERNAL, startTimeUnixNano: nanoseconds(from), endTimeUnixNano: nanoseconds(to), ...rest,
-  });
-  return {
-    resourceSpans: [{
-      resource: { attributes: Object.entries({ 'service.name': 'factory', 'claude.origin': 'factory' }).map(attribute) },
-      scopeSpans: [{
-        scope: { name: 'factory-harness' },
-        spans: [
-          span(trace.rootSpanId, `issue ${issue}`, startedAt, startedAt, { attributes: [attribute(['factory.issue', issue])] }),
-          span(trace.spanId, `agent ${role || 'run'}`, startedAt, endedAt, {
-            parentSpanId: trace.rootSpanId,
-            attributes: Object.entries(attributes).filter(([, value]) => value).map(attribute),
-            status: { code: passed ? 1 : 2 },
-          }),
-        ],
-      }],
-    }],
-  };
+  const { traceId, rootSpanId, spanId } = trace;
+  return spanBody([
+    span({ traceId, spanId: rootSpanId, name: `issue ${issue}`, from: startedAt, attributes: { 'factory.issue': issue } }),
+    span({ traceId, spanId, parentSpanId: rootSpanId, name: `agent ${role || 'run'}`, from: startedAt, to: endedAt, passed, attributes }),
+  ]);
 }
 
 /**
@@ -77,9 +81,9 @@ export async function sendSpans({ endpoint, headers, body, timeout = 10_000 }) {
     });
     await response.body?.cancel();
     return response.ok
-      ? `Sent the run's span to trace ${body.resourceSpans[0].scopeSpans[0].spans[0].traceId}.`
-      : `::warning::The run's span was refused with HTTP status ${response.status}, so Claude Code's own spans were probably refused too. Check that the telemetry token can write traces.`;
+      ? `Sent spans to trace ${body.resourceSpans[0].scopeSpans[0].spans[0].traceId}.`
+      : `::warning::The spans were refused with HTTP status ${response.status}. Check that the telemetry token can write traces: Claude Code's own spans are refused with no message.`;
   } catch (error) {
-    return `::warning::The run's span could not be sent (${error.cause?.code ?? error.name}).`;
+    return `::warning::The spans could not be sent (${error.cause?.code ?? error.name}).`;
   }
 }

@@ -248,21 +248,25 @@ export function resourceAttributes(env) {
  * them (Authorization=Basic%20...), but Claude Code 2.1.310 sends them as given, so Grafana got
  * "Basic%20..." and refused it. A value already decoded is unchanged. Never echoes the headers.
  */
-export function decodeHeaders(headers) {
+export function decodeHeaders(headers, setting = 'AGENT_OTEL_HEADERS') {
   return headers.split(',').map(pair => pair.trim()).filter(Boolean).map(pair => {
     const equals = pair.indexOf('=');
-    if (equals < 1) throw new Error('AGENT_OTEL_HEADERS must be name=value pairs, comma-separated.');
+    if (equals < 1) throw new Error(`${setting} must be name=value pairs, comma-separated.`);
     let decoded;
     try {
       decoded = `${decodeURIComponent(pair.slice(0, equals)).trim()}=${decodeURIComponent(pair.slice(equals + 1)).trim()}`;
     } catch {
-      throw new Error('AGENT_OTEL_HEADERS holds a malformed percent-encoding.');
+      throw new Error(`${setting} holds a malformed percent-encoding.`);
     }
     // Claude Code splits on commas without decoding, so a decoded comma would split a value.
-    if (decoded.includes(',')) throw new Error('AGENT_OTEL_HEADERS holds an encoded comma, which Claude Code can\'t send.');
+    if (decoded.includes(',')) throw new Error(`${setting} holds an encoded comma, which can't be sent.`);
     return decoded;
   }).join(',');
 }
+
+/** Decoded OTLP headers as an object, for fetch. */
+export const headersObject = decoded =>
+  Object.fromEntries(decoded.split(',').filter(Boolean).map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)]));
 
 /**
  * The agent's environment: the caller's, with every telemetry setting replaced by the run's own.
@@ -307,7 +311,7 @@ export function telemetryEnvironment(env) {
     summary: `Telemetry: metrics${ids ? ', events and traces' : ' and events'} to ${host}, content off.${ids ? '' : noTrace}`,
     trace: ids && {
       ids, endpoint,
-      headers: Object.fromEntries(decoded.split(',').filter(Boolean).map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])),
+      headers: headersObject(decoded),
     },
   };
 }
