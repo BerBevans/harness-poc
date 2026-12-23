@@ -171,36 +171,60 @@ test('the owner and Dependabot are exempt', () => {
   assert.equal(scan(DEPENDABOT, files).passed, true);
 });
 
-test('fails closed when a C# file that gained lines has no diff', () => {
-  const file = { filename: 'src/Big.cs', status: 'modified', additions: 5000, deletions: 0 };
-  const result = scan(AGENT, [file]);
-  assert.equal(result.passed, false);
-  assert.match(result.lines[0], /file=src\/Big.cs::GitHub didn't return this file's diff/);
-});
+const SHA = 'a'.repeat(40);
 
-test('fails closed when GitHub reads a scanned file as binary, so it has neither a diff nor line counts', () => {
+test('fails closed when a scanned file has no diff, whatever its counts', () => {
   for (const file of [
-    { filename: 'src/Utf16.cs', status: 'added' },
-    { filename: 'src/Utf16.cs', status: 'modified' },
-    { filename: 'src/App.csproj', status: 'modified' },
-    { filename: 'src/Was.cs', previous_filename: 'notes/was.txt', status: 'renamed' },
+    { filename: 'src/Big.cs', status: 'modified', additions: 5000, deletions: 0 },
+    { filename: 'src/Big.cs', status: 'modified', additions: 5000, deletions: 10 },
+    { filename: 'src/Shorter.cs', status: 'modified', additions: 0, deletions: 9000 }, // a restore may be among them
+    { filename: 'src/Utf16.cs', status: 'added', additions: 0, deletions: 0 },
+    { filename: 'src/Utf16.cs', status: 'modified', additions: 0, deletions: 0 },
+    { filename: 'src/App.csproj', status: 'modified', additions: 0, deletions: 0 },
+    { filename: 'src/New.cs', previous_filename: 'src/Old.cs', status: 'renamed', additions: 0, deletions: 0 },
   ]) {
-    const result = scan(AGENT, [{ additions: 0, deletions: 0, sha: 'a'.repeat(40), ...file }]);
+    const result = scan(AGENT, [{ sha: SHA, ...file }]);
     assert.equal(result.passed, false, JSON.stringify(file));
     assert.match(result.lines[0], /GitHub didn't return this file's diff/);
   }
 });
 
-test('a missing diff is harmless for a removed, shortened, empty or renamed file, or a file type not scanned', () => {
+test('a missing diff is harmless for a removed or empty file, or a file type not scanned', () => {
   const files = [
-    { filename: 'src/Shorter.cs', status: 'modified', additions: 0, deletions: 900 },
+    { filename: 'src/Gone.cs', status: 'removed', additions: 0, deletions: 900, sha: SHA },
+    { filename: 'src/GoneUtf16.cs', status: 'removed', additions: 0, deletions: 0, sha: SHA },
     { filename: 'src/Empty.cs', status: 'added', additions: 0, deletions: 0, sha: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' },
-    { filename: 'src/New.cs', previous_filename: 'src/Old.cs', status: 'renamed', additions: 0, deletions: 0 },
-    { filename: 'src/Gone.cs', status: 'removed', additions: 0, deletions: 900 },
-    { filename: 'assets/logo.png', status: 'added', additions: 0, deletions: 0 },
-    { filename: 'data/big.json', status: 'modified', additions: 9000, deletions: 0 },
+    { filename: 'assets/logo.png', status: 'added', additions: 0, deletions: 0, sha: SHA },
+    { filename: 'data/big.json', status: 'modified', additions: 9000, deletions: 0, sha: SHA },
   ];
   assert.equal(scan(AGENT, files).passed, true);
+});
+
+test('a file renamed from a path scanned another way fails, with or without a diff', () => {
+  const renamed = { filename: 'src/Was.cs', previous_filename: 'notes/was.txt', status: 'renamed', sha: SHA };
+  for (const file of [{ ...renamed, additions: 0, deletions: 0 }, { ...renamed, additions: 1, deletions: 0, patch: '@@ -1 +1,2 @@\n a\n+b' }]) {
+    const result = scan(AGENT, [file]);
+    assert.equal(result.passed, false);
+    assert.match(result.lines[0], /file=src\/Was\.cs::This was renamed from notes\/was\.txt/);
+  }
+});
+
+test('run passes a rename only when the old path holds the same content on the base branch', async () => {
+  const files = [{ filename: 'src/New.cs', previous_filename: 'src/A#1/Old.cs', status: 'renamed', additions: 0, deletions: 0, sha: SHA }];
+  const event = { pull_request: { number: 7, user: AGENT, changed_files: 1, head: { sha: 'c'.repeat(40) }, base: { sha: 'b'.repeat(40) } } };
+  const env = { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_API_URL: 'https://api.test', GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 't', EXEMPT_USER_IDS: String(OWNER.id) };
+  const runWith = (oldSha, status = 200) => {
+    const list = fakeApi(files);
+    const fetchImpl = async url => {
+      if (!url.includes('/contents/')) return list.fetchImpl(url);
+      assert.equal(url, `https://api.test/repos/o/r/contents/src/A%231/Old.cs?ref=${'b'.repeat(40)}`);
+      return { ok: status === 200, status, json: async () => ({ sha: oldSha }) };
+    };
+    return run({ env, readEvent: () => event, fetchImpl });
+  };
+  assert.equal((await runWith(SHA)).passed, true);
+  assert.equal((await runWith('d'.repeat(40))).passed, false);
+  await assert.rejects(runWith(SHA, 404), /404.*needs contents: read/);
 });
 
 test('fails closed when not every changed file was listed', () => {
