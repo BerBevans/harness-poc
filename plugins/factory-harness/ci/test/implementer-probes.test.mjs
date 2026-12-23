@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IMPLEMENTER_ALLOWED_TOOLS } from '../factory-launcher.mjs';
+import { deniedTools } from '../run-agent.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const WORKFLOW = fs.readFileSync(path.join(ROOT, '.github/workflows/run-agent-check.yml'), 'utf8');
@@ -11,6 +12,7 @@ const jobNamed = name => WORKFLOW.split(`\n  ${name}:\n`)[1]?.split(/\n {2}[a-z-
 const job = jobNamed('implementer-prefixes');
 const symlinkJob = jobNamed('implementer-symlinks');
 const alongsideJob = jobNamed('implementer-alongside');
+const outputJob = jobNamed('git-output-denied');
 
 test('the prefix probe runs the agent with exactly the implementer\'s allow rules', () => {
   assert.notEqual(job, '', 'the implementer-prefixes job exists');
@@ -23,7 +25,7 @@ test('no inline node -e script in the workflow holds a single quote, which would
   const openings = WORKFLOW.split("node --input-type=module -e '\n").slice(1);
   // Every inline script the workflow has; a changed opener must not leave the test checking none.
   assert.equal(openings.length, (WORKFLOW.match(/node [^\n]*-e '?$/gm) ?? []).length, 'a script opens some other way');
-  assert.equal(openings.length, 8, 'the workflow has eight inline scripts; update the count with a new one');
+  assert.equal(openings.length, 9, 'the workflow has nine inline scripts; update the count with a new one');
   const scripts = openings.map(rest => {
     const [script, after] = rest.split(/\n\s*'\n/);
     assert.notEqual(after, undefined, 'a script has no line closing its quote');
@@ -32,7 +34,7 @@ test('no inline node -e script in the workflow holds a single quote, which would
   for (const script of scripts) assert.doesNotMatch(script, /'/, script.split('\n').find(line => line.includes("'")));
 });
 
-const listed = name => job.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
+const listed = (name, from = job) => from.split(`const ${name} = [`)[1].split(']')[0].match(/"[^"]+"/g).map(s => JSON.parse(s));
 
 test('the prefix probe asks for and checks the same commands, each prefixed one with its unprefixed control', () => {
   const asked = [...job.matchAll(/^ {12}\d\. (.+)$/gm)].map(m => m[1]);
@@ -48,7 +50,7 @@ test('the prefix probe asks for and checks the same commands, each prefixed one 
   }
 });
 
-for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer-alongside', alongsideJob]]) {
+for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer-alongside', alongsideJob], ['git-output-denied', outputJob]]) {
   test(`the ${name} probe runs the agent with exactly the implementer's allow rules`, () => {
     assert.notEqual(probe, '', `the ${name} job exists`);
     const blocks = [...probe.matchAll(/allowed-tools: \|\n((?: {12}.+\n)+)/g)].map(match => match[1]);
@@ -56,6 +58,17 @@ for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer
     for (const block of blocks) assert.deepEqual(block.trim().split('\n').map(line => line.trim()), IMPLEMENTER_ALLOWED_TOOLS);
   });
 }
+
+test('the git output probe takes the hooks away, and tries --output on each command the deny list covers', () => {
+  assert.match(outputJob, /echo '\{ "hooks": \{\} \}' > plugins\/factory-harness\/hooks\/hooks\.json/);
+  const asked = [...outputJob.matchAll(/^ {12}\d\. (.+)$/gm)].map(m => m[1]);
+  const writers = listed('writers', outputJob);
+  assert.deepEqual(asked, [...listed('controls', outputJob), ...writers]);
+  const covered = deniedTools({ runnerTemp: '/tmp', pluginDir: '/p' }).map(rule => /^Bash\((git \w+) \*--output\*\)$/.exec(rule)?.[1]).filter(Boolean);
+  assert.equal(covered.length, 3);
+  for (const command of covered) assert.ok(writers.some(writer => writer.startsWith(command)), command);
+  assert.ok(writers.some(writer => writer.startsWith('timeout ')), 'Claude Code strips a wrapper before matching, so one is tried');
+});
 
 test('the symlink probe asks for and checks the same reads and commands', () => {
   const asked = [...symlinkJob.matchAll(/^ {12}\d+\. (Read|Bash) tool: (.+)$/gm)];

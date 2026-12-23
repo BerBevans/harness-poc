@@ -90,6 +90,11 @@ test('the deny list fences reads and edits away from secrets, the runner temp fo
   for (const place of ['./.git/**', './**/.git/**', './**/.git']) assert.ok(deny.includes(`Edit(${place})`), `Edit(${place})`);
 });
 
+test('the deny list refuses git\'s --output on the commands a role may run', () => {
+  const deny = deniedTools({ runnerTemp: '/tmp', pluginDir: '/p' });
+  for (const command of ['diff', 'log', 'show']) assert.ok(deny.includes(`Bash(git ${command} *--output*)`), command);
+});
+
 test('the deny list takes subagents away, under the tool\'s current and earlier names', () => {
   const deny = deniedTools({ runnerTemp: '/tmp', pluginDir: '/p' });
   for (const tool of ['Agent', 'Task']) assert.ok(deny.includes(tool), tool);

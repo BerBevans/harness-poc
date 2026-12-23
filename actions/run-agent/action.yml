@@ -70,7 +70,7 @@ inputs:
       The role's permission rules, one per line, such as Read(./**) or Bash(dotnet test *). The run
       is in dontAsk mode, so anything else is refused. A file tool or Bash with no path or command
       is rejected. A fixed deny list, which callers can't change, fences the file tools away from
-      /proc, the runner's temp folder, home dotfiles and the plugin.
+      /proc, the runner's temp folder, home dotfiles and the plugin, and refuses git's --output.
     required: true
 
 outputs:
