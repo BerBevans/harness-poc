@@ -111,14 +111,15 @@ test('without an issue number, metrics still go out and the log says there is no
   assert.equal(env.OTEL_TRACES_EXPORTER, 'none');
   assert.equal(env.TRACEPARENT, undefined);
   assert.equal(trace, null);
-  assert.match(summary, /No trace: the run has no issue number\.$/);
+  assert.match(summary, /No trace: the issue number, repository or run ID is missing\.$/);
 });
 
 test('a mistyped traces setting stops the run instead of leaving traces off unnoticed', () => {
   assert.throws(() => telemetryEnvironment({ ...TRACED, AGENT_OTEL_TRACES: 'yes' }), /AGENT_OTEL_TRACES must be true or false/);
 });
 
-test('the public repo\'s roles send traces, and the hidden-test roles don\'t until the live check has passed', () => {
-  const tracesOn = name => fs.readFileSync(new URL(`../../../../actions/${name}/action.yml`, import.meta.url), 'utf8').includes("AGENT_OTEL_TRACES: 'true'");
-  assert.deepEqual(['spec-agent', 'implement', 'review', 'holdout-draft', 'holdout-tests'].filter(tracesOn), ['spec-agent', 'implement', 'review']);
+test('each role\'s action sets both trace settings itself, so a job\'s environment can\'t, and the hidden-test roles stay off', () => {
+  const action = name => fs.readFileSync(new URL(`../../../../actions/${name}/action.yml`, import.meta.url), 'utf8');
+  for (const name of ['spec-agent', 'implement', 'review']) assert.match(action(name), /AGENT_OTEL_TRACES: 'true'\n +AGENT_TRACE_REPOSITORY: ''\n/, name);
+  for (const name of ['holdout-draft', 'holdout-tests']) assert.match(action(name), /AGENT_OTEL_TRACES: 'false'\n/, name);
 });

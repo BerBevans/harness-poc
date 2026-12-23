@@ -22,7 +22,8 @@
 // Usage: node run-agent.mjs <tool folder> <transcript file>
 // Environment: AGENT_PROMPT, PLUGIN_DIR, AGENT_MAX_TURNS, AGENT_ALLOWED_TOOLS (one rule per line),
 // optional AGENT_MODEL, AGENT_EFFORT, AGENT_ROLE, AGENT_OTEL_ENDPOINT, AGENT_OTEL_HEADERS,
-// AGENT_OTEL_TRACES (true or false, the default) and AGENT_TRACE_REPOSITORY (the product repo, when the job runs in another), plus
+// AGENT_OTEL_TRACES (true or false, the default) and AGENT_TRACE_REPOSITORY (the product repo, when the
+// job runs in another), plus
 // CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), and FACTORY_START_SHA (optional,
 // the commit the run starts from when it isn't the base, for the Stop hook), which pass through. The run
 // sets FACTORY_DOTNET=container, so the hooks build and test only in the container.
@@ -284,7 +285,7 @@ export function telemetryEnvironment(env) {
   }
   const decoded = headers ? decodeHeaders(headers) : '';
   const ids = traces === 'true' ? agentTrace(env) : null;
-  const noTrace = traces === 'true' ? ' No trace: the run has no issue number.' : '';
+  const noTrace = traces === 'true' ? ' No trace: the issue number, repository or run ID is missing.' : '';
   return {
     env: {
       ...clean,

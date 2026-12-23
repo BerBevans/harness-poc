@@ -32,10 +32,10 @@ inputs:
     description: The most turns the round may take. A round that reaches it posts a failure comment.
     default: '20'
   otel-endpoint:
-    description: OTLP/HTTP endpoint for the agent's metrics and events, as for run-agent. Empty turns telemetry off.
+    description: OTLP/HTTP endpoint for the agent's metrics, events and traces, as for run-agent. Empty turns telemetry off.
     default: ''
   otel-headers:
-    description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
+    description: OTLP headers, as for run-agent, from one secret holding a telemetry token that can only write metrics, logs and traces.
     default: ''
   r2-endpoint:
     description: >
@@ -88,6 +88,7 @@ runs:
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
         AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
         AGENT_OTEL_TRACES: 'true'
+        AGENT_TRACE_REPOSITORY: ''
         AGENT_ALLOWED_TOOLS: |
           Read(./**)
           Edit(./.factory/run/**)

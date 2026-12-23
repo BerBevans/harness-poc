@@ -145,7 +145,7 @@ function claude {
 
 ## Telemetry from local sessions
 
-Both launchers send Claude Code's metrics and events to the factory's Grafana Cloud stack, with the same settings as `run-agent`: no traces, and no prompts, responses, commands or tool details.
+Both launchers send Claude Code's metrics and events to the factory's Grafana Cloud stack, with the same settings as `run-agent`, except that local sessions never send traces. Neither sends prompts, responses, commands or tool details.
 
 - **`claude.origin`** says where a session ran: `wsl`, `admin` or `factory`. Filter on it in every factory query and alert, or local sessions are counted too.
 - **`claude.practice`** is an optional label for comparing ways of working: `claude --practice small-prompts` or `claude-admin --practice small-prompts`. It must be the first argument, and stays for the whole session. No label is the baseline.

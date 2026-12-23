@@ -39,8 +39,8 @@ if [ -n "$labelled" ] && ! [[ $practice =~ ^[a-z0-9][a-z0-9._-]{0,39}$ ]]; then
   exit 1
 fi
 
-# Telemetry goes to the factory's Grafana. The settings match run-agent.mjs: metrics and events on,
-# traces and all content off, cumulative metrics because Grafana Cloud discards delta ones.
+# Telemetry goes to the factory's Grafana. The settings match run-agent.mjs without traces: metrics
+# and events on, all content off, cumulative metrics because Grafana Cloud discards delta ones.
 # Whatever the shell had set is dropped first.
 for name in $(compgen -e); do
   case $name in

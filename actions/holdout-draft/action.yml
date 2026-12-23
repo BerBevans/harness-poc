@@ -77,6 +77,7 @@ runs:
         AGENT_ROLE: holdout-draft
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
         AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_OTEL_TRACES: 'false'
         AGENT_ALLOWED_TOOLS: |
           Read(./**)
           Edit(./.factory/run/**)

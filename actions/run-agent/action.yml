@@ -11,7 +11,7 @@ description: >
   user, project or local settings file, so a checked-out .claude/settings.json can't add hooks, env
   values or allow rules; the product's CLAUDE.md is appended to the system prompt from the base
   commit instead, never from the worktree. With an OTLP endpoint, exports Claude Code's metrics
-  and events, never prompts or tool content.
+  and events, and traces if asked for, never prompts or tool content.
 
 inputs:
   prompt:

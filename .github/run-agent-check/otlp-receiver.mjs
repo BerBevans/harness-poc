@@ -5,6 +5,7 @@
 // node otlp-receiver.mjs serve <record file>   records each request; writes <record file>.ready when listening
 // node otlp-receiver.mjs check <record file>   checks the record; needs EXPECTED_AUTHORIZATION, CANARY and
 //                                              EXPECTED_TEXT (strings every run must send, one per line),
+//                                              EXPECTED_SPANS (span names, the same way), PLANTED_TRACE_ID
 //                                              and the job's FACTORY_ISSUE and AGENT_ROLE for its trace
 
 import fs from 'node:fs';
@@ -55,7 +56,12 @@ if (mode === 'serve') {
   if (!traces.some(i => isJson(i) && bodies[i].includes(trace.spanId) && bodies[i].includes(trace.rootSpanId))) fail('The run\'s own span never arrived.');
   const bytes = hex => Buffer.from(hex, 'hex').toString('latin1');
   const claude = traces.filter(i => !isJson(i)).map(i => bodies[i]);
-  if (!claude.some(body => body.includes(bytes(trace.traceId)) && body.includes(bytes(trace.spanId)))) fail(`None of Claude Code's ${claude.length} trace requests joined the run's span.`);
+  if (!claude.some(body => body.includes(bytes(trace.spanId)))) fail(`None of Claude Code's ${claude.length} trace requests joined the run's span.`);
+  if (claude.some(body => !body.includes(bytes(trace.traceId)) || body.includes(bytes(process.env.PLANTED_TRACE_ID)))) fail('Claude Code sent spans outside the issue\'s trace, or joined the planted one.');
+  // Looked for in the spans only: an event's name can contain a span's.
+  for (const name of process.env.EXPECTED_SPANS.split('\n').filter(Boolean)) {
+    if (!claude.some(body => body.includes(name))) fail(`No ${name} span arrived, so nothing shows that kind of span holds no content.`);
+  }
   console.log(`${requests.length} OTLP requests: ${[...new Set(paths)].join(', ')}, with the header and attributes, nothing else and no prompt or response content.`);
 } else {
   throw new Error('Usage: otlp-receiver.mjs serve|check <record file>');

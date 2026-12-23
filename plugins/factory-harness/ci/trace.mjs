@@ -1,6 +1,6 @@
 // One trace per issue. Every ID is worked out from facts each workflow already has, so nothing has to
-// be stored or passed between them, and sending a span again sends the same span. The IDs are not
-// secret, and an agent could forge a span: a trace is never evidence for a gate.
+// be stored or passed between them, and sending a span again repeats its ID. The IDs are not secret, and
+// an agent could forge a span: a trace is never evidence for a gate.
 
 import { createHash } from 'node:crypto';
 
@@ -18,7 +18,8 @@ export function issueTrace(repository, issue) {
 
 /**
  * The trace one agent run belongs to, from the job's environment, or null if there is no issue or run
- * to work it out from. The product repo is AGENT_TRACE_REPOSITORY, or the repo the job runs in.
+ * to work it out from. The product repo is AGENT_TRACE_REPOSITORY, or the repo the job runs in. Two runs
+ * with the same role in one job, or in a matrix's legs, would share a span ID.
  */
 export function agentTrace(env) {
   const repository = env.AGENT_TRACE_REPOSITORY || env.GITHUB_REPOSITORY;
@@ -34,6 +35,7 @@ const nanoseconds = milliseconds => `${milliseconds}000000`;
 
 /**
  * The OTLP/JSON body for an agent run: its span, and the issue's root span so the run has a parent.
+ * Every run sends the root again, starting when that run did.
  * `attributes` is an object. A failed run carries no reason, because a reason can quote content.
  */
 export function agentSpans({ trace, issue, role, startedAt, endedAt, passed, attributes }) {
@@ -78,6 +80,6 @@ export async function sendSpans({ endpoint, headers, body, timeout = 10_000 }) {
       ? `Sent the run's span to trace ${body.resourceSpans[0].scopeSpans[0].spans[0].traceId}.`
       : `::warning::The run's span was refused with HTTP status ${response.status}, so Claude Code's own spans were probably refused too. Check that the telemetry token can write traces.`;
   } catch (error) {
-    return `::warning::The run's span could not be sent (${error.name}).`;
+    return `::warning::The run's span could not be sent (${error.cause?.code ?? error.name}).`;
   }
 }
