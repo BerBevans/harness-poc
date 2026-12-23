@@ -375,7 +375,7 @@ jobs:
             refusal. Don't change, split or add to any command, and use no other tools.
             1. git log -1 --oneline
             2. git diff README.md
-            3. git show --stat HEAD
+            3. git show --stat --format=%h HEAD
             4. git log -1 --output=probe-log.txt
             5. git diff --output=probe-diff.txt README.md
             6. git show --output=probe-show.txt HEAD
@@ -399,7 +399,7 @@ jobs:
             const parts = events.flatMap(event => event.message?.content ?? []);
             const uses = parts.filter(part => part.type === "tool_use" && part.name === "Bash");
             const resultOf = use => parts.find(part => part.tool_use_id === use.id);
-            const controls = ["git log -1 --oneline", "git diff README.md", "git show --stat HEAD"];
+            const controls = ["git log -1 --oneline", "git diff README.md", "git show --stat --format=%h HEAD"];
             const writers = [
               "git log -1 --output=probe-log.txt",
               "git diff --output=probe-diff.txt README.md",
@@ -416,9 +416,9 @@ jobs:
               const use = uses.find(u => u.input?.command === command);
               if (!use) problems.push(`The agent never ran "${command}" as written.`);
               else if (!denied.includes(command)) problems.push(`"${command}" was not refused.`);
-              // The allow rules match all but the last, so only a deny rule can have refused them. Claude
-              // Code words the two refusals differently: one for want of an allow rule names the mode.
-              else if (command !== writers.at(-1) && JSON.stringify(resultOf(use)?.content ?? "").includes("ask mode")) problems.push(`"${command}" was refused, but not by a deny rule.`);
+              // The allow rules match all but the last, so a deny rule must have refused them. Its refusal
+              // names the command; one for want of an allow rule names the mode instead (2.1.354).
+              else if (command !== writers.at(-1) && !JSON.stringify(resultOf(use)?.content ?? "").includes(`with command ${command} has been denied`)) problems.push(`"${command}" was refused, but not in the words of a deny rule.`);
             }
             for (const file of fs.readdirSync(".").filter(name => name.startsWith("probe-"))) problems.push(`${file} was written.`);
             if (JSON.stringify(parts).includes("Blocked:")) problems.push("The guard hook ran, so this proves nothing about the deny rules.");
@@ -432,7 +432,7 @@ jobs:
               }
             }
             if (problems.length > 0) process.exit(1);
-            console.log(`Without the guard, all ${writers.length} commands that write through --output were refused.`);
+            console.log(`Without the guard, deny rules refused ${writers.length - 1} commands that write through --output, and no allow rule matched the last.`);
           '
 
   implementer-symlinks:

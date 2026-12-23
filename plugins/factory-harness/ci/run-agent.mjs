@@ -198,8 +198,8 @@ export function parseMaxTurns(text) {
  * Subagents (Agent, once Task) are denied: no role uses them, and several run at once, so one could
  * read while another's build runs in the container.
  * git's --output writes a file anywhere on the runner, the harness's own scripts included, and an allow
- * rule for git log would let it. The guard hook blocks it too, in more spellings: a deny rule matches
- * the command's text, so a quote inside the option gets past it.
+ * rule for git log would let it. The guard hook blocks it too. Claude Code's docs say a deny rule isn't
+ * a security boundary, so this doesn't replace the guard.
  */
 export function deniedTools({ runnerTemp, pluginDir }) {
   const absolute = folder => `/${path.resolve(folder)}/**`;
