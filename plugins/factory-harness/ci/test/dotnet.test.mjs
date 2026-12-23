@@ -28,9 +28,9 @@ test('anything that could change what runs is refused', () => {
   }
 });
 
-test('a filter takes test names and operators, and nothing shaped like a token', () => {
+test('a filter takes test names and operators, and nothing shaped like a Claude token', () => {
   const filter = value => parseRequest(['test', '--filter', value]).filter;
-  for (const value of ['FullyQualifiedName~App.Tests.JobsPageTests', 'Name=A_b|(Category!=Slow&Name~C)', 'Name~Add\\(1,2\\)', 'a'.repeat(500)]) {
+  for (const value of ['FullyQualifiedName~App.Tests.JobsPageTests', 'Name=A_b|(Category!=Slow&Name~C)', 'Name~Add\\(1,2\\)', 'FullyQualifiedName~Outer+Nested', 'Name=A | Name=B', 'a'.repeat(500)]) {
     assert.equal(filter(value), value);
   }
   const token = 'sk-ant-oat01-AbC_123-xyz';
@@ -48,6 +48,7 @@ test('a project or file that is not in the repo is refused, without repeating it
   for (const argv of [['build', 'sk-ant-x'], ['test', 'src/sk-ant-x'], ['format', 'src/A.cs', 'sk-ant-x.cs']]) {
     assert.throws(() => checkPathsExist(repo, parseRequest(argv)), error => /isn't in the repo/.test(error.message) && !error.message.includes('sk-ant'), argv.join(' '));
   }
+  assert.throws(() => checkPathsExist(repo, parseRequest(['format', 'src/A.cs', 'gone.cs'])), /Path 2 of 2/);
 });
 
 test('the wrapper checks its paths before anything reaches Docker', t => {
@@ -57,6 +58,14 @@ test('the wrapper checks its paths before anything reaches Docker', t => {
   const { status, stdout, stderr } = spawnSync(process.execPath, [script, 'format', 'missing.cs'], { encoding: 'utf8', env: { PATH: process.env.PATH, FACTORY_REPO: repo } });
   assert.equal(status, 1);
   assert.match(stdout + stderr, /isn't in the repo/);
+});
+
+test('a refused argument is not repeated either', () => {
+  for (const argv of [['format', 'sk-ant-x'], ['format', 'a.cs', '/sk-ant-x.cs'], ['test', '--filter=sk-ant-x'], ['build', 'a.csproj', 'sk-ant-x'], ['ef-migration', 'sk-ant-x']]) {
+    assert.throws(() => parseRequest(argv), error => !error.message.includes('sk-ant'), argv.join(' '));
+  }
+  assert.throws(() => parseRequest(['format', 'a.cs', 'b.txt']), /path 2 isn't one/);
+  assert.throws(() => parseRequest(['test', 'a.csproj', '--logger']), /Argument 2 after test isn't allowed/);
 });
 
 test('format takes only C# files inside the repo', () => {
