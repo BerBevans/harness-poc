@@ -178,8 +178,24 @@ test('fails closed when a C# file that gained lines has no diff', () => {
   assert.match(result.lines[0], /file=src\/Big.cs::GitHub didn't return this file's diff/);
 });
 
-test('a missing diff is harmless for a file that only lost lines, or a file type not scanned', () => {
+test('fails closed when GitHub reads a scanned file as binary, so it has neither a diff nor line counts', () => {
+  for (const file of [
+    { filename: 'src/Utf16.cs', status: 'added' },
+    { filename: 'src/Utf16.cs', status: 'modified' },
+    { filename: 'src/App.csproj', status: 'modified' },
+    { filename: 'src/Was.cs', previous_filename: 'notes/was.txt', status: 'renamed' },
+  ]) {
+    const result = scan(AGENT, [{ additions: 0, deletions: 0, sha: 'a'.repeat(40), ...file }]);
+    assert.equal(result.passed, false, JSON.stringify(file));
+    assert.match(result.lines[0], /GitHub didn't return this file's diff/);
+  }
+});
+
+test('a missing diff is harmless for a removed, shortened, empty or renamed file, or a file type not scanned', () => {
   const files = [
+    { filename: 'src/Shorter.cs', status: 'modified', additions: 0, deletions: 900 },
+    { filename: 'src/Empty.cs', status: 'added', additions: 0, deletions: 0, sha: 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' },
+    { filename: 'src/New.cs', previous_filename: 'src/Old.cs', status: 'renamed', additions: 0, deletions: 0 },
     { filename: 'src/Gone.cs', status: 'removed', additions: 0, deletions: 900 },
     { filename: 'assets/logo.png', status: 'added', additions: 0, deletions: 0 },
     { filename: 'data/big.json', status: 'modified', additions: 9000, deletions: 0 },

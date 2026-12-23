@@ -64,9 +64,19 @@ export function parsePatch(patch) {
   return { addedText: added.join('\n'), removedText: removed.join('\n'), lineStarts, addedLines, removedLines: removed };
 }
 
-// Files whose diff we must see: any file a suppression rule applies to that gains lines.
-// A file that only loses lines can't add a suppression, so a missing diff there is harmless.
-const needsDiff = file => file.additions > 0 && suppressionRulesFor(normalisePath(file.filename)).length > 0;
+const EMPTY_BLOB = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';
+
+// Files whose diff we must see: any file a suppression rule applies to, unless its missing diff is
+// harmless: it was removed, only lost lines, is empty, or was renamed between paths with the same rules.
+// No diff and no line counts means GitHub reads the file as binary, which a C# file saved as UTF-16 or
+// holding a NUL is, and the compiler still reads it. A change of file mode looks the same, so it fails too.
+function needsDiff(file) {
+  const rules = suppressionRulesFor(normalisePath(file.filename));
+  if (rules.length === 0 || file.status === 'removed') return false;
+  if (file.additions > 0) return true;
+  if (file.deletions > 0 || file.sha === EMPTY_BLOB) return false;
+  return !(file.status === 'renamed' && suppressionRulesFor(normalisePath(file.previous_filename ?? '')) === rules);
+}
 
 /** Decides the check from data already fetched. Returns { passed, lines }. */
 export function evaluate({ author, files, changedFileCount, exemptUserIds }) {
@@ -80,7 +90,7 @@ export function evaluate({ author, files, changedFileCount, exemptUserIds }) {
       passed: false,
       lines: [
         ...unreadable.map(file => annotation(file.filename, "GitHub didn't return this file's diff, so it can't be scanned.")),
-        'GitHub leaves out the diff for very large or binary changes. Split the change into smaller PRs.',
+        'GitHub leaves out the diff for very large or binary changes. Split a large change into smaller PRs, and save source files as UTF-8 text.',
       ],
     };
   }
