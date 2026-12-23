@@ -34,11 +34,11 @@ test('fails naming each committed project that is not in the solution', () => {
 test('finds the committed projects at or below the solution, whatever their case, and no others', t => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'committed-'));
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
-  for (const file of ['all/App.slnx', 'all/App/App.csproj', 'all/tests/Ünit Tests/Tests.CSPROJ', 'all/App/App.cs', 'outside/Tool.csproj', 'untracked.csproj']) {
+  for (const file of ['all/App.slnx', 'all/App/App.csproj', 'all/tests/Ünit Tests/Tests.CSPROJ', 'all/App/App.cs', 'outside/Tool.csproj', 'all/obj/Untracked.csproj']) {
     fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true });
     fs.writeFileSync(path.join(repo, file), '');
   }
-  for (const args of [['init', '-q'], ['add', 'all', 'outside']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
+  for (const args of [['init', '-q'], ['add', 'all/App.slnx', 'all/App', 'all/tests', 'outside']]) assert.equal(spawnSync('git', ['-C', repo, ...args]).status, 0);
   assert.deepEqual(committedProjects(path.join(repo, 'all/App.slnx')).sort(),
     ['all/App/App.csproj', 'all/tests/Ünit Tests/Tests.CSPROJ'].map(file => path.join(repo, file)));
 });

@@ -2,17 +2,18 @@ name: .NET build and test
 description: >
   Builds a solution with the harness's BuildSettings.targets imported last, so the build fails if
   any project's settings are weaker than the factory requires, then fails if any project in the
-  solution wasn't checked, or a committed .csproj beside or below the solution isn't in it. Then runs every test project, and fails unless every test ran and
-  passed and every test project follows the naming convention. Then measures coverage as two
-  groups, core code from unit tests and *.Adapters projects from integration tests: on a push,
-  stores it, line by line, as the branch's baseline, and on a PR, fails if under 90% of the lines
-  the PR changed (80% of their branches) are covered, or if code the PR didn't touch lost coverage
-  against the target branch's baseline, unless someone in override-user-ids applied the
-  coverage-override label. On a push or a run by
-  hand, a solution with no projects yet skips the build and stores an empty figure, so a new repo
-  can store its first baseline; a PR with no projects still fails. Call it from a workflow
-  triggered by pull_request (including labeled and unlabeled) and push, never pull_request_target:
-  a build runs the PR's code. The guardrail path check stops a PR changing the workflow that calls this.
+  solution wasn't checked, or a committed .csproj beside or below the solution isn't in it. Then
+  runs every test project, and fails unless every test ran and passed and every test project
+  follows the naming convention. Then measures coverage as two groups, core code from unit tests
+  and *.Adapters projects from integration tests: on a push, stores it, line by line, as the
+  branch's baseline, and on a PR, fails if under 90% of the lines the PR changed (80% of their
+  branches) are covered, or if code the PR didn't touch lost coverage against the target branch's
+  baseline, unless someone in override-user-ids applied the coverage-override label. On a push or
+  a run by hand, a solution with no projects yet skips the build and stores an empty figure, so a
+  new repo can store its first baseline; a PR with no projects still fails. Call it from a
+  workflow triggered by pull_request (including labeled and unlabeled) and push, never
+  pull_request_target: a build runs the PR's code. The guardrail path check stops a PR changing
+  the workflow that calls this.
 
 inputs:
   solution:

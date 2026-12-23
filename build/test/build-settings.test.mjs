@@ -79,6 +79,7 @@ describe('build settings target', { timeout: 600_000 }, () => {
       assert.match(stdout, /Consumer\.UnitTests\.csproj::This project isn't in the solution\./);
     } finally {
       fs.writeFileSync(solution, original);
+      fs.rmSync(path.join(repo, '.git'), { recursive: true });
     }
   });
 
