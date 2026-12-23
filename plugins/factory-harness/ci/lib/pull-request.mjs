@@ -108,7 +108,7 @@ export async function runOnPullRequest({
   });
   return evaluate({
     author: checkedAuthor(pr.user, event.sender, exemptUserIds),
-    number: pr.number, head: pr.head, files, changedFileCount: pr.changed_files, exemptUserIds, action: event.action,
+    number: pr.number, head: pr.head, base: pr.base, files, changedFileCount: pr.changed_files, exemptUserIds, action: event.action,
   });
 }
 
