@@ -225,17 +225,27 @@ export const TELEMETRY_SWITCHES = [
 
 const isTelemetrySetting = name => name.startsWith('OTEL_') || TELEMETRY_SWITCHES.includes(name);
 
+/**
+ * The harness version the caller pinned: the ref in the folder GitHub downloads an action to,
+ * _actions/<owner>/<repo>/<ref>. A run from a checkout has no such folder, so it says checkout.
+ */
+export const harnessVersion = pluginDir =>
+  /\/_actions\/[^/]+\/[^/]+\/(.+)\/plugins\/factory-harness\/?$/.exec((pluginDir ?? '').replaceAll('\\', '/'))?.[1] ?? 'checkout';
+
 const runAttributes = env => ({
   // The workstation launchers send wsl or admin to the same Grafana stack.
   'claude.origin': 'factory',
   'factory.role': env.AGENT_ROLE,
   'factory.model': env.AGENT_MODEL || 'default',
+  'factory.effort': env.AGENT_EFFORT || 'default',
+  'factory.harness_version': harnessVersion(env.PLUGIN_DIR),
+  'factory.claude_code_version': CLAUDE_CODE_VERSION,
   'factory.issue': env.FACTORY_ISSUE,
   'github.repository': env.GITHUB_REPOSITORY,
   'github.run_id': env.GITHUB_RUN_ID,
 });
 
-/** OTEL_RESOURCE_ATTRIBUTES for the run, so metrics split by role, model, issue and workflow run. */
+/** OTEL_RESOURCE_ATTRIBUTES for the run, so metrics split by role, model, effort, versions, issue and workflow run. */
 export function resourceAttributes(env) {
   return Object.entries(runAttributes(env))
     .filter(([, value]) => value)
