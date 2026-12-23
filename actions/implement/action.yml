@@ -164,6 +164,7 @@ runs:
         AGENT_ROLE: implement
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
         AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_OTEL_TRACES: 'true'
         # IMPLEMENTER_ALLOWED_TOOLS in ci/factory-launcher.mjs; a test keeps the two the same.
         AGENT_ALLOWED_TOOLS: |
           Read(./**)

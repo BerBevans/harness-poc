@@ -87,6 +87,7 @@ runs:
         AGENT_ROLE: spec
         AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
         AGENT_OTEL_HEADERS: ${{ inputs.otel-headers }}
+        AGENT_OTEL_TRACES: 'true'
         AGENT_ALLOWED_TOOLS: |
           Read(./**)
           Edit(./.factory/run/**)

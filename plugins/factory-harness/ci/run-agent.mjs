@@ -15,12 +15,14 @@
 // the harness itself. Deny rules beat allow rules. Bash can still read anything, so the role lists
 // keep it narrow, and the steps that post an agent's output check it for secrets.
 //
-// Telemetry is Claude Code's OpenTelemetry export of metrics and events, never content: the run sets
-// every OTEL_ variable itself, so a caller's job environment can't switch prompt or tool logging on.
+// Telemetry is Claude Code's OpenTelemetry export of metrics, events and, when asked for, traces, never
+// content: the run sets every OTEL_ variable itself, so a caller's job environment can't switch prompt
+// or tool logging on. With traces on, the run joins its issue's trace (trace.mjs).
 //
 // Usage: node run-agent.mjs <tool folder> <transcript file>
 // Environment: AGENT_PROMPT, PLUGIN_DIR, AGENT_MAX_TURNS, AGENT_ALLOWED_TOOLS (one rule per line),
-// optional AGENT_MODEL, AGENT_EFFORT, AGENT_ROLE, AGENT_OTEL_ENDPOINT and AGENT_OTEL_HEADERS, plus
+// optional AGENT_MODEL, AGENT_EFFORT, AGENT_ROLE, AGENT_OTEL_ENDPOINT, AGENT_OTEL_HEADERS,
+// AGENT_OTEL_TRACES (true or false, the default) and AGENT_TRACE_REPOSITORY (the product repo, when the job runs in another), plus
 // CLAUDE_CODE_OAUTH_TOKEN, FACTORY_ISSUE and FACTORY_BASE_SHA (required), and FACTORY_START_SHA (optional,
 // the commit the run starts from when it isn't the base, for the Stop hook), which pass through. The run
 // sets FACTORY_DOTNET=container, so the hooks build and test only in the container.
@@ -33,6 +35,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { COMMIT_SHA, plumbingEnvironment, readAtCommit } from './dotnet.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
+import { agentSpans, agentTrace, sendSpans } from './trace.mjs';
 
 export const CLAUDE_CODE_VERSION = '2.1.354';
 export const PLUGIN_NAME = 'factory-harness';
@@ -211,26 +214,29 @@ export const CONTENT_SWITCHES = [
 ];
 
 // Claude Code's own telemetry switches, beta ones and aliases included. BETA_TRACING_ENDPOINT would
-// send logs and traces somewhere other than the run's endpoint.
+// send logs and traces somewhere other than the run's endpoint. An inherited TRACEPARENT would put the
+// run in a trace of the caller's choosing.
 export const TELEMETRY_SWITCHES = [
   'CLAUDE_CODE_ENABLE_TELEMETRY', 'CLAUDE_CODE_ENHANCED_TELEMETRY_BETA', 'ENABLE_ENHANCED_TELEMETRY_BETA',
   'ENABLE_BETA_TRACING_DETAILED', 'BETA_TRACING_ENDPOINT', 'CLAUDE_CODE_ENABLE_FEEDBACK_SURVEY_FOR_OTEL',
+  'TRACEPARENT', 'TRACESTATE', 'CLAUDE_CODE_PROPAGATE_TRACEPARENT',
 ];
 
 const isTelemetrySetting = name => name.startsWith('OTEL_') || TELEMETRY_SWITCHES.includes(name);
 
+const runAttributes = env => ({
+  // The workstation launchers send wsl or admin to the same Grafana stack.
+  'claude.origin': 'factory',
+  'factory.role': env.AGENT_ROLE,
+  'factory.model': env.AGENT_MODEL || 'default',
+  'factory.issue': env.FACTORY_ISSUE,
+  'github.repository': env.GITHUB_REPOSITORY,
+  'github.run_id': env.GITHUB_RUN_ID,
+});
+
 /** OTEL_RESOURCE_ATTRIBUTES for the run, so metrics split by role, model, issue and workflow run. */
 export function resourceAttributes(env) {
-  const attributes = {
-    // The workstation launchers send wsl or admin to the same Grafana stack.
-    'claude.origin': 'factory',
-    'factory.role': env.AGENT_ROLE,
-    'factory.model': env.AGENT_MODEL || 'default',
-    'factory.issue': env.FACTORY_ISSUE,
-    'github.repository': env.GITHUB_REPOSITORY,
-    'github.run_id': env.GITHUB_RUN_ID,
-  };
-  return Object.entries(attributes)
+  return Object.entries(runAttributes(env))
     .filter(([, value]) => value)
     .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
     .join(',');
@@ -259,14 +265,16 @@ export function decodeHeaders(headers) {
 
 /**
  * The agent's environment: the caller's, with every telemetry setting replaced by the run's own.
- * Telemetry is off unless AGENT_OTEL_ENDPOINT is set. Returns { env, summary }.
+ * Telemetry is off unless AGENT_OTEL_ENDPOINT is set, and traces unless AGENT_OTEL_TRACES is true too.
+ * Returns { env, summary, trace }: trace holds what sending the run's own span needs, or is null.
  */
 export function telemetryEnvironment(env) {
-  const { AGENT_OTEL_ENDPOINT: endpoint, AGENT_OTEL_HEADERS: headers, ...rest } = env;
+  const { AGENT_OTEL_ENDPOINT: endpoint, AGENT_OTEL_HEADERS: headers, AGENT_OTEL_TRACES: traces, AGENT_TRACE_REPOSITORY: _, ...rest } = env;
+  if (!['', 'true', 'false'].includes(traces ?? '')) throw new Error(`AGENT_OTEL_TRACES must be true or false, not "${traces}".`);
   const clean = Object.fromEntries(Object.entries(rest).filter(([name]) => !isTelemetrySetting(name)));
   if (!endpoint) {
     if (headers) throw new Error('AGENT_OTEL_HEADERS is set without AGENT_OTEL_ENDPOINT. Set both, or neither.');
-    return { env: { ...clean, CLAUDE_CODE_ENABLE_TELEMETRY: '0' }, summary: 'Telemetry is off: no endpoint was given.' };
+    return { env: { ...clean, CLAUDE_CODE_ENABLE_TELEMETRY: '0' }, summary: 'Telemetry is off: no endpoint was given.', trace: null };
   }
   let host;
   try {
@@ -274,6 +282,9 @@ export function telemetryEnvironment(env) {
   } catch {
     throw new Error('AGENT_OTEL_ENDPOINT is not a URL.');
   }
+  const decoded = headers ? decodeHeaders(headers) : '';
+  const ids = traces === 'true' ? agentTrace(env) : null;
+  const noTrace = traces === 'true' ? ' No trace: the run has no issue number.' : '';
   return {
     env: {
       ...clean,
@@ -283,14 +294,20 @@ export function telemetryEnvironment(env) {
       // discards delta data points as otlp_parse_error, so no claude_code metric arrives.
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: 'cumulative',
       OTEL_LOGS_EXPORTER: 'otlp',
-      OTEL_TRACES_EXPORTER: 'none',
+      ...(ids
+        ? { OTEL_TRACES_EXPORTER: 'otlp', CLAUDE_CODE_ENHANCED_TELEMETRY_BETA: '1', TRACEPARENT: ids.traceparent }
+        : { OTEL_TRACES_EXPORTER: 'none' }),
       OTEL_EXPORTER_OTLP_PROTOCOL: 'http/protobuf',
       OTEL_EXPORTER_OTLP_ENDPOINT: endpoint,
-      ...(headers ? { OTEL_EXPORTER_OTLP_HEADERS: decodeHeaders(headers) } : {}),
+      ...(decoded ? { OTEL_EXPORTER_OTLP_HEADERS: decoded } : {}),
       OTEL_RESOURCE_ATTRIBUTES: resourceAttributes(env),
       ...Object.fromEntries(CONTENT_SWITCHES.map(name => [name, '0'])),
     },
-    summary: `Telemetry: metrics and events to ${host}, content off.`,
+    summary: `Telemetry: metrics${ids ? ', events and traces' : ' and events'} to ${host}, content off.${ids ? '' : noTrace}`,
+    trace: ids && {
+      ids, endpoint,
+      headers: Object.fromEntries(decoded.split(',').filter(Boolean).map(pair => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)])),
+    },
   };
 }
 
@@ -445,6 +462,13 @@ await runIfMain(import.meta.url, async env => {
   });
   const telemetry = telemetryEnvironment(agentEnvironment(env));
   fs.mkdirSync(path.dirname(transcriptFile), { recursive: true });
+  const startedAt = Date.now();
   const result = await runAgent({ command, args, pluginDir: env.PLUGIN_DIR, transcriptFile, env: telemetry.env });
-  return { ...result, lines: [telemetry.summary, instructionsLine, ...result.lines] };
+  const { trace } = telemetry;
+  const traceLines = trace ? [await sendSpans({
+    endpoint: trace.endpoint,
+    headers: trace.headers,
+    body: agentSpans({ trace: trace.ids, issue: env.FACTORY_ISSUE, role: env.AGENT_ROLE, startedAt, endedAt: Date.now(), passed: result.passed, attributes: runAttributes(env) }),
+  })] : [];
+  return { ...result, lines: [telemetry.summary, instructionsLine, ...result.lines, ...traceLines] };
 });
