@@ -113,7 +113,7 @@ test('the documented workflows set the run names the trace reads', () => {
   const docs = fs.readFileSync(fileURLToPath(new URL('../../../../docs/hooks.md', import.meta.url)), 'utf8');
   const names = [...docs.matchAll(/^run-name: (.*issue.*github\.event\.issue\.number.*)$/gm)].map(([, name]) => name);
   assert.equal(names.length, 2);
-  // Spec's name has two forms; the first is for a round that runs.
+  // Spec's name has two forms; the first is for an event that can start a round.
   for (const name of names) {
     const shown = name.replace(/\$\{\{ .*&& '([^']*)' \|\| '[^']*' \}\}/, '$1').replace('${{ github.event.issue.number }}', '35');
     assert.match(shown, ISSUE_RUN_NAME);

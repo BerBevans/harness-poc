@@ -42,7 +42,7 @@ export async function runIssue(run, repository, pullsOf) {
       return own(run.head_branch, run.head_repository?.full_name);
     case 'workflow_run': {
       // The title has the branch but not whose it is, so one of the commit's PRs has to confirm it. A fork
-      // with the same branch name at the same commit still gets through, with a fix run that did nothing.
+      // with the same branch name at one of that PR's commits still gets through, with a fix run that did nothing.
       const [, issue, sha] = FIX_RUN_NAME.exec(run.display_title) ?? [];
       return issue && (await pullsOf(sha)).some(pull => ofPull(pull) === issue) ? issue : null;
     }
