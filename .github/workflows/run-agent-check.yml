@@ -743,6 +743,9 @@ jobs:
             run-agent-check
             factory.model
             haiku
+            factory.effort
+            factory.harness_version
+            factory.claude_code_version
         run: node .github/run-agent-check/otlp-receiver.mjs check "$RUNNER_TEMP/otlp.jsonl"
 
   reviewer-fixtures:

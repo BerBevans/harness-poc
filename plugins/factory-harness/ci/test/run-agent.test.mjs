@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import {
   agentEnvironment,
-  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseEffort, parseMaxTurns, parseProductClaudeMd, productClaudeMd, changedInstructionFiles, PRODUCT_CLAUDE_MD_LIMIT, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
+  CLAUDE_CODE_VERSION, CONTENT_SWITCHES, GIT_SETTINGS, gitEnvironment, TELEMETRY_SWITCHES, agentArguments, decodeHeaders, deniedTools, initProblem, installClaudeCode, parseAllowedTools, parseEffort, parseMaxTurns, parseProductClaudeMd, productClaudeMd, changedInstructionFiles, PRODUCT_CLAUDE_MD_LIMIT, harnessVersion, resourceAttributes, runAgent, telemetryEnvironment, RUNNER_FILE_COMMANDS, withoutRunnerFileCommands,
 } from '../run-agent.mjs';
 
 const pluginDir = path.resolve('/h/plugins/factory-harness');
@@ -227,11 +227,21 @@ test('an unset effort level leaves the model\'s default, and an unknown one stop
   for (const wrong of ['High', 'hihg', 'ultracode']) assert.throws(() => parseEffort(wrong), /effort level must be one of/);
 });
 
-test('resource attributes name the role, model, issue and run, encoded, and skip what is unset', () => {
+test('resource attributes name the role, model, effort, versions, issue and run, encoded, and skip what is unset', () => {
   assert.equal(
-    resourceAttributes({ AGENT_ROLE: 'spec', AGENT_MODEL: 'sonnet', FACTORY_ISSUE: '35', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '9' }),
-    'claude.origin=factory,factory.role=spec,factory.model=sonnet,factory.issue=35,github.repository=o%2Fr,github.run_id=9');
-  assert.equal(resourceAttributes({}), 'claude.origin=factory,factory.model=default');
+    resourceAttributes({ AGENT_ROLE: 'spec', AGENT_MODEL: 'sonnet', AGENT_EFFORT: 'medium', PLUGIN_DIR: '/w/_actions/o/h/v0.30.2/plugins/factory-harness', FACTORY_ISSUE: '35', GITHUB_REPOSITORY: 'o/r', GITHUB_RUN_ID: '9' }),
+    `claude.origin=factory,factory.role=spec,factory.model=sonnet,factory.effort=medium,factory.harness_version=v0.30.2,factory.claude_code_version=${CLAUDE_CODE_VERSION},factory.issue=35,github.repository=o%2Fr,github.run_id=9`);
+  assert.equal(
+    resourceAttributes({}),
+    `claude.origin=factory,factory.model=default,factory.effort=default,factory.harness_version=checkout,factory.claude_code_version=${CLAUDE_CODE_VERSION}`);
+});
+
+test('the harness version is the ref GitHub downloaded the action at, or checkout', () => {
+  assert.equal(harnessVersion('/home/runner/work/_actions/BerBevans/harness-poc/v0.30.2/plugins/factory-harness'), 'v0.30.2');
+  assert.equal(harnessVersion('/home/runner/work/_actions/BerBevans/harness-poc/some/branch/plugins/factory-harness'), 'some/branch');
+  assert.equal(harnessVersion('D:\\a\\_actions\\BerBevans\\harness-poc\\v1.0.0\\plugins\\factory-harness'), 'v1.0.0');
+  assert.equal(harnessVersion('/home/runner/work/harness-poc/harness-poc/plugins/factory-harness'), 'checkout');
+  assert.equal(harnessVersion(undefined), 'checkout');
 });
 
 test('the agent always gets FACTORY_DOTNET=container, background tasks off and its shell kept in the checkout, whatever the caller set, and no runner file commands', () => {
