@@ -213,18 +213,19 @@ test('run passes a rename only when the old path holds the same content on the b
   const files = [{ filename: 'src/New.cs', previous_filename: 'src/A#1/Old.cs', status: 'renamed', additions: 0, deletions: 0, sha: SHA }];
   const event = { pull_request: { number: 7, user: AGENT, changed_files: 1, head: { sha: 'c'.repeat(40) }, base: { sha: 'b'.repeat(40) } } };
   const env = { GITHUB_EVENT_NAME: 'pull_request_target', GITHUB_API_URL: 'https://api.test', GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 't', EXEMPT_USER_IDS: String(OWNER.id) };
-  const runWith = (oldSha, status = 200) => {
+  const runWith = (oldSha, status = 200, author = AGENT) => {
     const list = fakeApi(files);
     const fetchImpl = async url => {
       if (!url.includes('/contents/')) return list.fetchImpl(url);
       assert.equal(url, `https://api.test/repos/o/r/contents/src/A%231/Old.cs?ref=${'b'.repeat(40)}`);
       return { ok: status === 200, status, json: async () => ({ sha: oldSha }) };
     };
-    return run({ env, readEvent: () => event, fetchImpl });
+    return run({ env, readEvent: () => ({ pull_request: { ...event.pull_request, user: author }, sender: author }), fetchImpl });
   };
   assert.equal((await runWith(SHA)).passed, true);
   assert.equal((await runWith('d'.repeat(40))).passed, false);
-  await assert.rejects(runWith(SHA, 404), /404.*needs contents: read/);
+  await assert.rejects(runWith(SHA, 404), /404.*needs contents: read.*update the branch/);
+  assert.equal((await runWith(SHA, 404, OWNER)).passed, true, "an exempt author's renames are not looked up");
 });
 
 test('fails closed when not every changed file was listed', () => {

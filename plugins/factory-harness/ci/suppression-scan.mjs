@@ -95,7 +95,7 @@ export async function unchangedRenames({ env, files, base, fetchImpl }) {
     try {
       old = await getJson(url, env.GITHUB_TOKEN, fetchImpl);
     } catch (error) {
-      throw new Error(`${error.message} Checking a renamed file needs contents: read in the workflow's permissions.`);
+      throw new Error(`${error.message} Checking a renamed file needs contents: read in the workflow's permissions, and the original still on the base branch: if it isn't there, update the branch.`);
     }
     if (old.sha === file.sha) unchanged.add(file.filename);
   }
