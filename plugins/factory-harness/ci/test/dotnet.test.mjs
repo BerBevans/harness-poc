@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
+import { fileURLToPath } from 'node:url';
+import { checkPathsExist, dockerArguments, dotnetArguments, EF_MIGRATION_SCRIPT, efMigrationRequest, efSettings, FORMAT_HOOK_CONTAINER, FORMAT_SCRIPT, formatArguments, parseRequest, readAtCommit, removeLeftoverContainers, removeNestedReposAndLinks, resolveImage, runInContainer, sdkImage } from '../dotnet.mjs';
 import { sweepBeforeCall } from '../../hooks/lib/container-sweep.mjs';
 
 const SHA = 'c'.repeat(40);
@@ -25,6 +26,46 @@ test('anything that could change what runs is refused', () => {
     ['build', 'a.csproj', 'b.csproj'], ['build', '/etc/x.csproj'], ['build', '../other/x.csproj'], ['build', 'src\\..\\..\\x.csproj'], ['build', '@opts.rsp'], ['test', '@opts.rsp']]) {
     assert.throws(() => parseRequest(argv), /Usage|isn't allowed/, argv.join(' '));
   }
+});
+
+test('a filter takes test names and operators, and nothing shaped like a Claude token', () => {
+  const filter = value => parseRequest(['test', '--filter', value]).filter;
+  for (const value of ['FullyQualifiedName~App.Tests.JobsPageTests', 'Name=A_b|(Category!=Slow&Name~C)', 'Name~Add\\(1,2\\)', 'FullyQualifiedName~Outer+Nested', 'Name=A | Name=B', 'a'.repeat(500)]) {
+    assert.equal(filter(value), value);
+  }
+  const token = 'sk-ant-oat01-AbC_123-xyz';
+  for (const value of [token, `Name~${token}`, 'Name~a-b', 'Name~$HOME', 'Name~`id`', 'Name~a\nb', 'Name~a/b', 'a'.repeat(501)]) {
+    assert.throws(() => filter(value), error => /--filter takes up to 500/.test(error.message) && !error.message.includes(value), value);
+  }
+});
+
+test('a project or file that is not in the repo is refused, without repeating it', t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'paths-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(repo, 'src'));
+  fs.writeFileSync(path.join(repo, 'src/A.cs'), '');
+  for (const argv of [['build'], ['test', 'src'], ['format', 'src/A.cs'], ['ef-migration', 'AddJobs']]) checkPathsExist(repo, parseRequest(argv));
+  for (const argv of [['build', 'sk-ant-x'], ['test', 'src/sk-ant-x'], ['format', 'src/A.cs', 'sk-ant-x.cs']]) {
+    assert.throws(() => checkPathsExist(repo, parseRequest(argv)), error => /isn't in the repo/.test(error.message) && !error.message.includes('sk-ant'), argv.join(' '));
+  }
+  assert.throws(() => checkPathsExist(repo, parseRequest(['format', 'src/A.cs', 'gone.cs'])), /Path 2 of 2/);
+});
+
+test('the wrapper checks its paths before anything reaches Docker', t => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'wired-'));
+  t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
+  const script = fileURLToPath(new URL('../dotnet.mjs', import.meta.url));
+  const { status, stdout, stderr } = spawnSync(process.execPath, [script, 'format', 'missing.cs'], { encoding: 'utf8', env: { PATH: process.env.PATH, FACTORY_REPO: repo } });
+  assert.equal(status, 1);
+  assert.match(stdout + stderr, /isn't in the repo/);
+});
+
+test('a refused argument is not repeated either', () => {
+  for (const argv of [['format', 'sk-ant-x'], ['format', 'a.cs', '/sk-ant-x.cs'], ['test', '--filter=sk-ant-x'], ['build', 'a.csproj', 'sk-ant-x'], ['ef-migration', 'sk-ant-x']]) {
+    assert.throws(() => parseRequest(argv), error => !error.message.includes('sk-ant'), argv.join(' '));
+  }
+  assert.throws(() => parseRequest(['format', 'a.cs', 'b.txt']), /path 2 isn't one/);
+  assert.throws(() => parseRequest(['test', 'a.csproj', '--logger']), /Argument 2 after test isn't allowed/);
 });
 
 test('format takes only C# files inside the repo', () => {

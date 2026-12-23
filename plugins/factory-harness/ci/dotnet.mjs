@@ -22,14 +22,22 @@ import { runIfMain } from './lib/pull-request.mjs';
 
 const USAGE = 'Usage: dotnet.mjs build|test [project] [--filter <expression>], dotnet.mjs format <file.cs>..., or dotnet.mjs ef-migration <Name>';
 export const MIGRATION_NAME = /^[A-Z][A-Za-z0-9]{0,63}$/;
+// Code the agent wrote reads the container's command line and has the network, so a value passed in can
+// leave. These are the usual characters of test names and filter operators. There is no hyphen, which
+// every Claude token has, so `--filter "$CLAUDE_CODE_OAUTH_TOKEN"` is refused even if the guard misses
+// it. The telemetry header has none and would fit: only the guard stops that one.
+export const TEST_FILTER = /^[A-Za-z0-9_.,+~=!&|()\\ ]{1,500}$/;
 const HOME = '/tmp';
 
-/** The request from the command line. Anything but a command, one project and a test filter is refused. */
+/**
+ * The request from the command line. Anything but a command, one project and a test filter is refused.
+ * A refusal never repeats the value: it may be a secret, and the message goes into the transcript.
+ */
 export function parseRequest(argv) {
   const [command, ...rest] = argv;
   if (command === 'format') {
     const bad = rest.find(file => !isProjectPath(file) || !file.endsWith('.cs'));
-    if (rest.length === 0 || bad !== undefined) throw new Error(`format takes one or more C# files in the repo${bad === undefined ? '' : `, not "${bad}"`}. ${USAGE}.`);
+    if (rest.length === 0 || bad !== undefined) throw new Error(`format takes one or more C# files in the repo${bad === undefined ? '' : `; path ${rest.indexOf(bad) + 1} isn't one`}. ${USAGE}.`);
     return { command, files: rest };
   }
   if (command === 'ef-migration') {
@@ -42,10 +50,11 @@ export function parseRequest(argv) {
     const arg = rest[i];
     if (arg === '--filter' && command === 'test' && request.filter === null && rest[i + 1] && !rest[i + 1].startsWith('-')) {
       request.filter = rest[++i];
+      if (!TEST_FILTER.test(request.filter)) throw new Error('--filter takes up to 500 letters, digits, spaces and _.,+~=!&|()\\ characters. If a name has any other, such as a hyphen, match part of it with ~ instead.');
     } else if (request.project === null && isProjectPath(arg)) {
       request.project = arg;
     } else {
-      throw new Error(`"${arg}" isn't allowed. ${USAGE}. Other dotnet options can change what runs, so the wrapper doesn't take them.`);
+      throw new Error(`Argument ${i + 1} after ${command} isn't allowed. ${USAGE}. Other dotnet options can change what runs, so the wrapper doesn't take them.`);
     }
   }
   return request;
@@ -54,6 +63,16 @@ export function parseRequest(argv) {
 // `@file` is a response file that dotnet expands into options, so it isn't a project.
 const isProjectPath = arg =>
   !/^[-@]/.test(arg) && !path.isAbsolute(arg) && !arg.split(/[\\/]/).includes('..');
+
+/**
+ * Refuses a project or C# file that isn't in the repo, before the container can read the name. dotnet
+ * format would ignore a missing file and pass.
+ */
+export function checkPathsExist(repo, { project, files = [] }) {
+  const paths = project ? [project] : files;
+  const missing = paths.findIndex(file => !fs.existsSync(path.join(repo, file)));
+  if (missing >= 0) throw new Error(`Path ${missing + 1} of ${paths.length} isn't in the repo. Check the spelling; paths start at the repo root.`);
+}
 
 export const COMMIT_SHA = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
 
@@ -334,6 +353,7 @@ export function removeLeftoverContainers({ run = spawnSync, env, timeout = 30000
 await runIfMain(import.meta.url, env => {
   const request = parseRequest(process.argv.slice(2));
   const repo = path.resolve(env.FACTORY_REPO || '.');
+  checkPathsExist(repo, request);
   const image = resolveImage(env, repo);
   if (request.command === 'format') return runInContainer({ image, repo, entrypoint: 'sh', args: formatArguments(findSolution(repo), request.files) });
   if (request.command === 'ef-migration') return runInContainer({ image, repo, entrypoint: 'sh', args: efMigrationRequest(env, repo, request.name) });
