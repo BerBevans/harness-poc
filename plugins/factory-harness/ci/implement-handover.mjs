@@ -18,12 +18,11 @@
 // whether changes were left uncommitted: Build runs the tests again on the PR.
 //
 // Environment: FACTORY_REPO (absolute; take-branch and take-work make it, so it must be empty or
-// missing). FACTORY_BASE_SHA (all but give-branch), always branch-prep.mjs's base-sha, from
-// prepare's job output. FACTORY_ISSUE
-// (take-branch, take-work). give-work: AGENT_OUTCOME, SECRET_VALUES (as for spec-post.mjs) and
-// GITHUB_OUTPUT, where it writes withheld (see WITHHELD) and uncommitted=true|false for take-work.
-// take-work: FACTORY_RUN_KIND, AGENT_OUTCOME, TESTS_OUTCOME, WITHHELD, UNCOMMITTED, TRANSCRIPT_KEPT and
-// TRANSCRIPT_KEY, from the agent's job's outputs.
+// missing). FACTORY_BASE_SHA (all but give-branch), always branch-prep.mjs's base-sha, from prepare's job
+// output. FACTORY_ISSUE (take-branch, take-work). give-work: AGENT_OUTCOME, SECRET_VALUES (as for
+// spec-post.mjs) and GITHUB_OUTPUT, where it writes withheld (see WITHHELD) and uncommitted=true|false
+// for take-work. take-work: FACTORY_RUN_KIND, AGENT_OUTCOME, TESTS_OUTCOME, WITHHELD, UNCOMMITTED,
+// TRANSCRIPT_KEPT and TRANSCRIPT_KEY, from the agent's job's outputs.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,10 +40,11 @@ const RUN_FOLDER = '.factory/run';
 const OUTPUT_FILES = ['outcome.json', 'pr.md', 'comment.md'];
 const IMPORTED = 'refs/factory/handover';
 
-/** What give-work left out, by the reason it reports, with the problem the issue comment gives. */
+/** What give-work left out, by the reason it reports, with the problem the issue comment gives. No reason at all means lost. */
 export const WITHHELD = {
   none: null,
   secret: 'its commits, PR description or comment looked like they held a secret',
+  lost: 'its job ended before it could hand its work over',
   unusable: 'its output files were missing or unusable, as the agent job\'s log says',
 };
 
@@ -120,12 +120,13 @@ export function giveWork({ repo, folder, baseSha, agentOutcome, secretValues }) 
 }
 
 /** Imports the agent's work into a new repo and decides what to post. Returns decide's { plan, lines }. */
-export function takeWork({ repo, folder, baseSha, runKind, agentOutcome, testsOutcome, withheld, uncommitted: left, transcript = {} }) {
-  if (!Object.hasOwn(WITHHELD, withheld ?? '')) throw new Error('The agent\'s job didn\'t say what it handed over.');
-  if (withheld === 'secret') {
+export function takeWork({ repo, folder, baseSha, runKind, agentOutcome, testsOutcome, withheld: reason, uncommitted: left, transcript = {} }) {
+  const withheld = reason || 'lost';
+  if (!Object.hasOwn(WITHHELD, withheld)) throw new Error(`The agent's job gave an unknown reason, "${withheld}".`);
+  if (withheld === 'secret' || withheld === 'lost') {
     return {
-      plan: { head: null, push: false, pr: null, comment: failureComment(WITHHELD.secret, false, transcript), outcome: null },
-      lines: [`::error::${WITHHELD.secret}.`],
+      plan: { head: null, push: false, pr: null, comment: failureComment(WITHHELD[withheld], false, transcript), outcome: null },
+      lines: [`::error::${WITHHELD[withheld]}.`],
     };
   }
   const head = unbundle(folder, repo);

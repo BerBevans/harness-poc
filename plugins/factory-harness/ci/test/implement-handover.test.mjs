@@ -202,7 +202,16 @@ test('failed tests, uncommitted changes, or no word on them make a draft', t => 
   }
 });
 
-test('an output file handed over as a symlink is refused, and so is a job that didn\'t say what it handed over', t => {
+test('a job that died before handing over gets a failure comment and no push', t => {
+  const r = run(t);
+  for (const withheld of [undefined, '']) {
+    const { plan } = r.take({ folder: r.at('missing'), agentOutcome: '', testsOutcome: '', withheld, uncommitted: '' });
+    assert.deepEqual([plan.push, plan.pr, plan.outcome], [false, null, null]);
+    assert.ok(plan.comment.includes(WITHHELD.lost));
+  }
+});
+
+test('an output file handed over as a symlink is refused, and so is an unknown reason', t => {
   const r = run(t);
   r.put('src/B.cs', 'class B {}\n');
   r.commit('add B');
@@ -212,7 +221,7 @@ test('an output file handed over as a symlink is refused, and so is a job that d
   fs.symlinkSync('/etc/hostname', path.join(r.at('work'), 'pr.md'));
   const { plan } = r.take();
   assert.match(plan.comment, /pr\.md wasn't handed over as a plain file/);
-  for (const withheld of [undefined, '', 'constructor']) assert.throws(() => r.take({ repo: r.at('again'), withheld }), /didn't say/);
+  assert.throws(() => r.take({ repo: r.at('again'), withheld: 'constructor' }), /unknown reason/);
 });
 
 test('the commands pass their results on through step outputs and the plan file', t => {
