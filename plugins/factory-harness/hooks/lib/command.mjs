@@ -508,6 +508,8 @@ function folderWrites(args) {
   return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/\/+$/, '')}/${n}`))];
 }
 
+const isInPlaceOption = word => /^(-[A-Za-z]*i|--in-place)/.test(word);
+
 function programWriteTargets(words, start) {
   const targets = [];
   const program = programName(words[start]);
@@ -520,7 +522,7 @@ function programWriteTargets(words, start) {
     for (const reading of Object.values(operandReadings(args))) if (reading.length > 1) targets.push(reading.at(-1));
   }
   if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
-  if (EDITS_IN_PLACE.has(program) && args.some(a => /^(-[A-Za-z]*i|--in-place)/.test(a))) targets.push(...plainArgs);
+  if (EDITS_IN_PLACE.has(program) && args.some(isInPlaceOption)) targets.push(...plainArgs);
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
     const git = gitInvocation(args);
@@ -537,13 +539,19 @@ const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '>&', '<>']);
 const isNullDevice = target => target === '/dev/null';
 
 /** A word, and each part of a brace list or ${name:-default} in it: {a,src/.env} names src/.env. */
-export const braceParts = word => (word.includes('{') ? [word, ...word.split(/[{},]|:?[-=+](?=[^{}]*\})/).filter(Boolean)] : [word]);
+export function braceParts(word) {
+  if (!word.includes('{')) return [word];
+  const parts = word.split(/[{},]/).filter(Boolean);
+  return [word, ...parts, ...parts.map(part => part.replace(/^\w+:?[-=+]/, '')).filter(Boolean)];
+}
 
 // What a writing command's substitutions print isn't known, so every word inside one counts as a
 // path it could write: rm $(git ls-files .github).
 const SUBSTITUTION = /[$<>]\(|`/;
-// Naming one of these is enough, since a substitution can hide the only target: rm -f$(echo ' ' x).
-const alwaysWrites = word => [DELETES_OR_OVERWRITES_ALL_ARGS, COPIES_TO_LAST_ARG].some(set => set.has(programName(word)));
+// Naming a writing command is enough, since a substitution can hide the only target: rm -f$(echo ' ' x).
+const namesWriter = words =>
+  words.some(w => [DELETES_OR_OVERWRITES_ALL_ARGS, COPIES_TO_LAST_ARG, GIT_SUBCOMMANDS_THAT_WRITE_PATHS].some(set => set.has(programName(w)))) ||
+  (words.some(w => EDITS_IN_PLACE.has(programName(w))) && words.some(isInPlaceOption));
 const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
 
 /**
@@ -561,7 +569,7 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
       .map(r => r.target);
     const written = wordWriteTargets(words);
     return [...redirects.map(t => t.value), ...written,
-      ...substitutedTexts([...redirects, ...(written.length > 0 || words.some(alwaysWrites) ? c.words : [])]),
+      ...substitutedTexts([...redirects, ...(written.length > 0 || namesWriter(words) ? c.words : [])]),
       ...unreadLines(words, seen).flatMap(line => parsedWriteTargets(line, depth + 1, seen))];
   }).filter(target => !isNullDevice(target));
 }
