@@ -14,8 +14,9 @@ const DOCS = ['README.md', ...fs.readdirSync(path.join(repoRoot, 'docs'))
   .filter(name => name.endsWith('.md'))
   .map(name => path.join('docs', name))];
 
-// `harness-poc#v1.2.3` (marketplace) and `harness-poc/actions/<name>@v1.2.3` (actions).
-const PIN = /harness-poc(?:#|\/actions\/[\w-]+@)(v\d+\.\d+\.\d+)\b/g;
+// `harness-poc#v1.2.3` (marketplace), `harness-poc/actions/<name>@v1.2.3` (actions) and
+// `harness-poc/.github/workflows/<file>@v1.2.3` (reusable workflows).
+const PIN = /harness-poc(?:#|\/(?:actions|\.github\/workflows)\/[\w.-]+@)(v\d+\.\d+\.\d+)\b/g;
 
 const parse = tag => tag.slice(1).split('.').map(Number);
 
