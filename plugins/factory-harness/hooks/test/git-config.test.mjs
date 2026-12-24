@@ -63,7 +63,6 @@ decisionTable({
     ['a group appended to .git/config', bash('{ echo "[alias]"; echo " r = reset --hard"; } >> .git/config')],
     ['a loop written to .git/config', bash('for k in a b; do echo "$k"; done > .git/config')],
     ['append to .git/config with a backslash', bash(String.raw`printf '[alias]\n\tr = reset --hard\n' >> .git/con\fig; git r`)],
-    ['append to .git/config with a backslash', bash(String.raw`echo x >> .git/con\fig`)],
     ['append to /etc/gitconfig', bash('echo x >> /etc/gitconfig')],
     ['append to ~/.gitconfig', bash('echo x >> ~/.gitconfig')],
     ['Write the XDG git config', write('C:\\Users\\dev\\.config\\git\\config', '[alias]\n  r = reset --hard\n')],
