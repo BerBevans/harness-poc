@@ -1,20 +1,9 @@
-// Keeps an agent run's transcript privately: gzips it and puts it in an R2 bucket through R2's S3
-// API, signed with AWS Signature Version 4. The bucket's lifecycle rule expires it. It runs in a step
-// of its own after the agent has exited, so the R2 token is never in the agent's environment: R2 has
-// no write-only permission, so the token could read every transcript. It never fails the job: no R2
-// settings gets a notice and a failed upload a warning, since the transcript is for troubleshooting
-// and losing it mustn't cost a run. It prints the object key, never the endpoint or the bucket.
-//
-// Usage: node upload-transcript.mjs <transcript file>
-// Environment: R2_ENDPOINT (https://<account id>.r2.cloudflarestorage.com), R2_BUCKET_NAME,
-// R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (all empty to keep nothing), AGENT_ROLE, FACTORY_ISSUE
-// (empty when the run has none), GITHUB_REPOSITORY, GITHUB_RUN_ID, GITHUB_RUN_ATTEMPT and
-// GITHUB_OUTPUT, which gets key=<object key> and kept=true or false.
+// Talks to the private R2 bucket that holds agent transcripts, through R2's S3 API with AWS Signature
+// Version 4, and names the objects in it. R2 has no write-only permission, so whoever holds an upload
+// token can read every transcript: only the keep-transcript action, in a job with no agent, is given one.
+// Its errors name settings or a status, never the endpoint, the bucket or a key.
 
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import zlib from 'node:zlib';
-import { runIfMain } from './lib/pull-request.mjs';
 
 export const R2_SETTINGS = ['R2_ENDPOINT', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY'];
 const TIMEOUT_MS = 60_000;
@@ -79,29 +68,3 @@ export async function putTranscript({ env, key, body, fetchImpl = fetch, now }) 
   const code = /<Code>([A-Za-z]+)<\/Code>/.exec(await response.text())?.[1];
   throw new Error(`R2 answered ${response.status}${code ? ` ${code}` : ''}`);
 }
-
-/** Uploads the transcript. Never throws: resolves to { kept, key, lines }. */
-export async function keepTranscript({ env, transcriptFile, fetchImpl = fetch, now }) {
-  const given = R2_SETTINGS.filter(name => env[name]);
-  if (given.length === 0) return { kept: false, key: '', lines: ['::notice::No R2 settings, so the transcript isn\'t kept.'] };
-  let key = '';
-  try {
-    if (given.length < R2_SETTINGS.length) throw new Error(`${R2_SETTINGS.filter(name => !env[name]).join(', ')} not set`);
-    key = transcriptKey(env);
-    if (!fs.existsSync(transcriptFile)) return { kept: false, key: '', lines: ['::notice::The agent left no transcript, so there is nothing to keep.'] };
-    const body = zlib.gzipSync(fs.readFileSync(transcriptFile));
-    await putTranscript({ env, key, body, fetchImpl, now });
-    return { kept: true, key, lines: [`Kept the transcript as ${key} (${body.length} bytes compressed).`] };
-  } catch (error) {
-    // The message names settings or a status, never a value: fetch errors don't carry the headers.
-    return { kept: false, key: '', lines: [`::warning::The transcript${key ? ` (${key})` : ''} wasn't kept: ${error.message}.`] };
-  }
-}
-
-await runIfMain(import.meta.url, async env => {
-  const [transcriptFile] = process.argv.slice(2);
-  if (!transcriptFile) throw new Error('Usage: upload-transcript.mjs <transcript file>');
-  const result = await keepTranscript({ env, transcriptFile });
-  if (env.GITHUB_OUTPUT) fs.appendFileSync(env.GITHUB_OUTPUT, `key=${result.key}\nkept=${result.kept}\n`);
-  return { passed: true, lines: result.lines };
-});

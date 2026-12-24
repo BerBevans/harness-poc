@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import zlib from 'node:zlib';
-import { R2_SETTINGS, r2Request } from '../../plugins/factory-harness/ci/upload-transcript.mjs';
+import { R2_SETTINGS, r2Request } from '../../plugins/factory-harness/ci/lib/r2.mjs';
 import { TRANSCRIPT_KEY } from '../../plugins/factory-harness/ci/lib/transcript.mjs';
 
 /** Reads NAME=value lines; blank lines and # comments are skipped. Throws if a setting is missing. */

@@ -12,7 +12,7 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { runIfMain } from './lib/pull-request.mjs';
 import { seal } from './lib/seal.mjs';
-import { transcriptKey } from './upload-transcript.mjs';
+import { transcriptKey } from './lib/r2.mjs';
 
 /** Never throws: resolves to { kept, key, lines }. */
 export function sealTranscript({ env, transcriptFile, sealedFile }) {

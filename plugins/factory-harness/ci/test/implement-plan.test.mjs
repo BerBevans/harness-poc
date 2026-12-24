@@ -178,8 +178,8 @@ test('a failed agent run pushes its commits as a draft, and with no commits push
 
 test('a failure comment says where the run\'s transcript is, or that it wasn\'t kept', t => {
   const r = repo(t);
-  let { plan } = r.plan({ agentOutcome: 'failure', transcript: { TRANSCRIPT_KEPT: 'true', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-fix.jsonl.gz' } });
-  assert.match(plan.comment, /check the workflow run\. The run's transcript is kept as `house-todo-list\/issue-4\/49627243051-1-fix\.jsonl\.gz`\.$/);
+  let { plan } = r.plan({ agentOutcome: 'failure', transcript: { TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-fix.jsonl.gz' } });
+  assert.match(plan.comment, /check the workflow run\. The run's transcript should be kept as `house-todo-list\/issue-4\/49627243051-1-fix\.jsonl\.gz`; the job that keeps it says if it wasn't\.$/);
   ({ plan } = r.plan({ agentOutcome: 'failure', transcript: { TRANSCRIPT_KEPT: 'false', TRANSCRIPT_KEY: '' } }));
   assert.match(plan.comment, /The run's transcript wasn't kept\.$/);
 });
@@ -192,8 +192,8 @@ test('a fix run done with no commits and passing tests fails, with the agent\'s 
     head: null, push: false, pr: null, comment: `Nothing in the code fails.\n\n${NOTHING_CHANGED_NOTE}`, outcome: null,
   });
   assert.doesNotMatch(plan.comment, /ready/);
-  const kept = r.plan({ runKind: 'fix', transcript: { TRANSCRIPT_KEPT: 'true', TRANSCRIPT_KEY: 'house-todo-list/issue-35/49627243051-1-fix.jsonl.gz' } });
-  assert.equal(kept.plan.comment, `Nothing in the code fails.\n\n${NOTHING_CHANGED_NOTE} The run's transcript is kept as \`house-todo-list/issue-35/49627243051-1-fix.jsonl.gz\`.`);
+  const kept = r.plan({ runKind: 'fix', transcript: { TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'house-todo-list/issue-35/49627243051-1-fix.jsonl.gz' } });
+  assert.equal(kept.plan.comment, `Nothing in the code fails.\n\n${NOTHING_CHANGED_NOTE} The run's transcript should be kept as \`house-todo-list/issue-35/49627243051-1-fix.jsonl.gz\`; the job that keeps it says if it wasn't.`);
 });
 
 test('done with no commits still fails on an implement run, or on a fix run whose tests failed or saw uncommitted changes', t => {

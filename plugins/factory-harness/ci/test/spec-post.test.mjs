@@ -147,10 +147,10 @@ test('a failed agent run or a bad file leaves the body alone and posts only a fa
 });
 
 test('a failure comment ends by naming the kept transcript\'s key', async t => {
-  const transcript = { TRANSCRIPT_KEPT: 'true', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-spec.jsonl.gz' };
+  const transcript = { TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-spec.jsonl.gz' };
   const api = fakeApi();
   await run({ dir: runFolder(t), env: env({ AGENT_OUTCOME: 'failure', ...transcript }), fetchImpl: api.fetchImpl });
-  assert.match(api.calls[0].body, /Comment again to start another round, or check the workflow run\. The run's transcript is kept as `house-todo-list\/issue-4\/49627243051-1-spec\.jsonl\.gz`\.$/);
+  assert.match(api.calls[0].body, /Comment again to start another round, or check the workflow run\. The run's transcript should be kept as `house-todo-list\/issue-4\/49627243051-1-spec\.jsonl\.gz`; the job that keeps it says if it wasn't\.$/);
 });
 
 test('a failure comment never quotes the agent\'s file names or outcome', async t => {

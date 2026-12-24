@@ -14,7 +14,7 @@ import fs from 'node:fs';
 import { runIfMain } from './lib/pull-request.mjs';
 import { unseal } from './lib/seal.mjs';
 import { TRANSCRIPT_KEY } from './lib/transcript.mjs';
-import { putTranscript, R2_SETTINGS } from './upload-transcript.mjs';
+import { putTranscript, R2_SETTINGS } from './lib/r2.mjs';
 
 const API_TIMEOUT_MS = 30_000;
 
