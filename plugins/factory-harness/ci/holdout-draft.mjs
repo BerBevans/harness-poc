@@ -81,8 +81,9 @@ async function prepareDraft({ dir, stateFile, env, fetchImpl = fetch }) {
   return { passed: true, run: true, lines: [`Drafting the scenarios for #${issue}${current ? ', starting from the current ones' : ''}.`] };
 }
 
-// Quotes are compared without Markdown emphasis, line wrapping or curly quotes.
-const plain = text => text.replace(/[*_`]/g, '').replace(/[“”]/g, '"').replace(/[‘’]/g, '\'').replace(/\s+/g, ' ').trim();
+// Quotes are compared without Markdown emphasis, line wrapping, curly quotes, or the backslash the
+// drafter puts before a quotation mark inside its own.
+const plain = text => text.replace(/[*_`]/g, '').replace(/\\(?=["'“”‘’])/g, '').replace(/[“”]/g, '"').replace(/[‘’]/g, '\'').replace(/\s+/g, ' ').trim();
 
 /** What's wrong with the scenarios, or null. Each must quote a rule from the public spec. */
 export function scenarioProblem(text, { spec, current }) {
