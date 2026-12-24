@@ -14,8 +14,8 @@
 // - no fix run since the owner last applied `ready` has had that commit, and fewer than MAX_FIX_RUNS
 //   attempts have run in all.
 //
-// Attempts are counted from this workflow's own runs, not from comments: every attempt of a job named
-// FIX_JOB_NAME that a runner started, so a fix run that posted nothing (cancelled, timed out, failed its
+// Attempts are counted from this workflow's own runs, not from comments: every attempt of a job named in
+// FIX_JOB_NAMES that a runner started, so a fix run that posted nothing (cancelled, timed out, failed its
 // integrity check) still counts, and so does every re-run of the fix job itself. Runs whose fix job was skipped (Build passed,
 // or this trigger said no) don't. A workflow_run job's own head is main's commit, so each run's name
 // carries the PR's head: the workflow must set run-name to FIX_RUN_NAME's format.
@@ -59,8 +59,11 @@ const PAGE_SIZE = 100;
 // The runs list returns at most 1,000 results for a filtered search, then empty pages.
 const MAX_RUNS = 1000;
 
-/** The fix job's name in the workflow: only its attempts count. */
-export const FIX_JOB_NAME = 'Fix';
+/**
+ * The jobs whose attempts count: the agent's job when the calling job, named Fix, uses implementer.yml, and
+ * a job named Fix that uses the implement action, since a branch can have had fix runs of both kinds.
+ */
+export const FIX_JOB_NAMES = ['Fix / agent', 'Fix'];
 
 /** The run name the fix workflow must use: `run-name: Fix ${{ ...head_branch }} at ${{ ...head_sha }}`. */
 export const FIX_RUN_NAME = /^Fix factory\/issue-(\d+) at ([0-9a-f]{40})$/;
@@ -136,7 +139,7 @@ export function issueRuns(runs, issue, since) {
 }
 
 /**
- * The fix attempts the issue's runs have had: each attempt of a FIX_JOB_NAME job a runner started,
+ * The fix attempts the issue's runs have had: each attempt of a FIX_JOB_NAMES job a runner started,
  * any conclusion, leaving out this run's current attempt. Re-running another job of a run lists its Fix
  * job again under the new attempt, with the old start time, so a start time counts once. jobsByRun maps
  * a run id to its jobs, every attempt included. Returns { attempts, heads }, the heads those attempts were on.
@@ -148,7 +151,7 @@ export function pastAttempts({ runs, jobsByRun, currentRunId, currentAttempt }) 
     const head = String(run.display_title).match(FIX_RUN_NAME)[2];
     const started = new Set();
     for (const job of jobsByRun.get(run.id) ?? []) {
-      if (job.name !== FIX_JOB_NAME || job.conclusion === 'skipped' || (job.steps ?? []).length === 0) continue;
+      if (!FIX_JOB_NAMES.includes(job.name) || job.conclusion === 'skipped' || (job.steps ?? []).length === 0) continue;
       if (run.id === currentRunId && job.run_attempt >= currentAttempt) continue;
       if (started.has(job.started_at)) continue;
       started.add(job.started_at);

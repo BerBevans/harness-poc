@@ -5,7 +5,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { FACTORY_IDENTITY } from '../branch-prep.mjs';
 import { IMPLEMENTER_ALLOWED_TOOLS } from '../factory-launcher.mjs';
-import { FIX_JOB_NAME } from '../fix-trigger.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const ACTION = fs.readFileSync(path.join(ROOT, 'actions/implement/action.yml'), 'utf8');
@@ -139,7 +138,7 @@ test('the documented fix workflow has the exact forms the trigger counts by', ()
   line('    workflows: [Build]');
   line('    types: [completed]');
   line('  group: fix-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}');
-  line(`    name: ${FIX_JOB_NAME}`);
+  line('    name: Fix');
   line('    if: needs.decide.outputs.run == \'true\'');
   line('      group: implement-${{ needs.decide.outputs.issue }}');
   line('          mode: fix');

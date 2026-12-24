@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { FIX_JOB_NAME, MAX_FIX_RUNS, decideEvent, decideFix, failedJobsProblem, noticeFor, noticePosted, parseFixJobs, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
+import { FIX_JOB_NAMES, MAX_FIX_RUNS, decideEvent, decideFix, failedJobsProblem, noticeFor, noticePosted, parseFixJobs, issueRuns, lastReadyAt, latestMarker, pastAttempts, recheck, run } from '../fix-trigger.mjs';
 import { noticeMarker, withMarker } from '../lib/run-marker.mjs';
 
 const OWNER = { id: 1, login: 'owner', type: 'User' };
@@ -63,8 +63,15 @@ const fixRun = (id, head, overrides = {}) => ({
 });
 // A job as the jobs API lists it: a runner started it when it has steps.
 const job = (attempt, conclusion = 'failure', overrides = {}) =>
-  ({ name: FIX_JOB_NAME, run_attempt: attempt, conclusion, steps: [{ name: 'Set up job' }], started_at: `2026-12-08T1${attempt}:00:00Z`, ...overrides });
+  ({ name: FIX_JOB_NAMES[0], run_attempt: attempt, conclusion, steps: [{ name: 'Set up job' }], started_at: `2026-12-08T1${attempt}:00:00Z`, ...overrides });
 const jobs = entries => new Map(entries);
+
+test('an attempt counts under either name of the fix job, and the other jobs of a run don\'t', () => {
+  for (const [name, attempts] of [['Fix / agent', 1], ['Fix', 1], ['Fix / prepare', 0], ['Fix / post', 0]]) {
+    const counted = pastAttempts({ runs: [fixRun(11, OLD)], jobsByRun: jobs([[11, [job(1, 'failure', { name })]]]), currentRunId: 99, currentAttempt: 1 });
+    assert.equal(counted.attempts, attempts, name);
+  }
+});
 
 test('only the issue\'s runs since ready count, each once', () => {
   const runs = [
