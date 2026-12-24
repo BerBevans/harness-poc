@@ -174,6 +174,10 @@ test('each scenario needs its parts and a quote from the public spec, whatever i
   const many = count => Array.from({ length: count }, (_, i) => scenario(i + 1)).join('\n\n');
   assert.equal(problem(many(MAX_SCENARIOS)), null);
   assert.equal(problem(scenario(1, 'characters long, and can’t be blank.')), null, 'across a line break, with a curly apostrophe');
+  const spoken = quote => scenarioProblem(scenario(1, quote), { spec: 'With no jobs, the page says "No jobs yet." and nothing else.', current: null });
+  assert.equal(spoken('the page says "No jobs yet." and nothing else'), null, 'with quotation marks inside');
+  assert.equal(spoken('the page says \\"No jobs yet.\\" and nothing else'), null, 'with escaped quotation marks inside');
+  assert.match(spoken('the page says \\"No jobs.\\" and nothing else'), /isn't in the public spec/);
   assert.equal(problem('None: the change can\'t be seen from outside.'), null);
   assert.match(problem('None:'), /no numbered scenarios/);
   assert.match(problem(`None: too small.\n\n${scenario(1)}`), /then listed some/);
