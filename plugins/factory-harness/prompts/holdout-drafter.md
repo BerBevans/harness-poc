@@ -42,4 +42,4 @@ Never put secrets, tokens or environment values in either file. Write in plain B
 - **Then** <the observable result>
 ```
 
-Use concrete values. The rule's quote is checked against the spec, and a draft with a quote that isn't there is refused.
+Use concrete values. Every scenario needs its own Rule line, even when two test the same rule. The quote is checked against the spec, and a draft with a missing quote, or one that isn't there, is refused.
