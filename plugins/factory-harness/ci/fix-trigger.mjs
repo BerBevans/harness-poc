@@ -137,7 +137,8 @@ export function issueRuns(runs, issue, since) {
 
 /**
  * The fix attempts the issue's runs have had: each attempt of a FIX_JOB_NAME job a runner started,
- * any conclusion, leaving out this run's current attempt. jobsByRun maps a run id to its jobs, every
+ * any conclusion, leaving out this run's current attempt. Re-running another job of a run lists its Fix
+ * job again under the new attempt, with the old start time, so a start time counts once. jobsByRun maps a run id to its jobs, every
  * attempt included. Returns { attempts, heads }, the heads those attempts were on.
  */
 export function pastAttempts({ runs, jobsByRun, currentRunId, currentAttempt }) {
@@ -145,9 +146,12 @@ export function pastAttempts({ runs, jobsByRun, currentRunId, currentAttempt }) 
   const heads = new Set();
   for (const run of runs) {
     const head = String(run.display_title).match(FIX_RUN_NAME)[2];
+    const started = new Set();
     for (const job of jobsByRun.get(run.id) ?? []) {
       if (job.name !== FIX_JOB_NAME || job.conclusion === 'skipped' || (job.steps ?? []).length === 0) continue;
       if (run.id === currentRunId && job.run_attempt >= currentAttempt) continue;
+      if (started.has(job.started_at)) continue;
+      started.add(job.started_at);
       attempts += 1;
       heads.add(head);
     }

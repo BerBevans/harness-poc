@@ -9,7 +9,7 @@
 // Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
 // the Claude token, then the OTLP headers or an empty line), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
-// Keep the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write),
+// Encrypt the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write),
 // GITHUB_OUTPUT, which gets outcome=<the outcome> once the round is posted.
 
 import fs from 'node:fs';

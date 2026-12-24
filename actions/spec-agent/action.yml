@@ -37,19 +37,10 @@ inputs:
   otel-headers:
     description: OTLP headers, as for run-agent, from one secret holding a telemetry token that can only write metrics, logs and traces.
     default: ''
-  r2-endpoint:
+  transcript-public-key:
     description: >
-      R2's S3 endpoint, https://<account id>.r2.cloudflarestorage.com, for keeping the transcript. With
-      every r2 input empty, it isn't kept. Only the step after the agent sees the r2 inputs.
-    default: ''
-  r2-bucket:
-    description: The private R2 bucket for transcripts, with a lifecycle rule that expires them.
-    default: ''
-  r2-access-key-id:
-    description: The access key ID of an R2 token scoped to that bucket.
-    default: ''
-  r2-secret-access-key:
-    description: That token's secret access key.
+      The PEM public key that encrypts the transcript for the keep-transcript action, which a second job
+      must call with role spec. It isn't a secret. Empty keeps no transcript.
     default: ''
 
 outputs:
@@ -101,21 +92,37 @@ runs:
         AGENT_PROMPT="$(cat "$plugin/prompts/spec-agent.md")" PLUGIN_DIR="$plugin" \
           node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
 
-    # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
-    - name: Keep the transcript
+    # This job never holds the R2 token or the private key: the keep-transcript action stores the file
+    # from a job of its own. Only the encrypted file is uploaded, since anyone can download an artifact.
+    - name: Encrypt the transcript
       id: transcript
       if: always() && steps.agent.outcome != 'skipped'
-      # The later steps have no status check, so a failure here must not skip them.
+      # The later steps must still run, so a failure here must not skip them.
       continue-on-error: true
       shell: bash
       env:
         AGENT_ROLE: spec
         FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
-        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
-        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
-        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
-        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
-      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/upload-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl"
+        TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+    - name: Hand the encrypted transcript over
+      id: handover
+      if: always() && steps.transcript.outputs.kept == 'sealed'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: sealed-transcript-spec
+        path: ${{ runner.temp }}/sealed/transcript.sealed
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - name: Warn that the transcript is lost
+      if: always() && steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success'
+      continue-on-error: true
+      shell: bash
+      run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
 
     # Created only now, after the agent has exited, and limited to writing issues.
     - name: Create the spec App's token
@@ -135,7 +142,7 @@ runs:
         AGENT_OUTCOME: ${{ steps.agent.outcome }}
         ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
         SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
-        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
         TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}
