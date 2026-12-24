@@ -299,7 +299,7 @@ export function removeNestedReposAndLinks(repo) {
  * later steps read it. The timeout sends SIGKILL to the docker CLI: it would pass a SIGTERM on to the
  * container and keep waiting, so code that ignores SIGTERM would hold it forever. (A SIGKILL of this
  * process skips the clean-up: the workflow must check that no `factory-dotnet-` container is running
- * before it creates a token.)
+ * before the work leaves the job.)
  */
 // The format hook's containers, which the guard leaves alone on the commit the hook formats beside it.
 export const FORMAT_HOOK_CONTAINER = 'factory-dotnet-format-hook-';
