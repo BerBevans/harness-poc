@@ -106,7 +106,9 @@ function parse(command) {
 // those that string runners give to a shell.
 function nestedShellCommandLines(words) {
   const shell = words.findIndex(w => SHELLS.has(programName(w)));
-  const lines = shell < 0 ? [] : words.filter((_, i) => i > shell + 1 && /^-[a-z]*c[a-z]*$/i.test(words[i - 1]));
+  // bash -c -- 'cmd' runs cmd.
+  const args = shell < 0 ? [] : words.slice(shell + 1).filter(w => w !== '--');
+  const lines = args.filter((_, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(args[i - 1]));
   return [...lines, ...wrappedCommands(words, true).flatMap(([all, start]) => stringRunnerLines(all, start))];
 }
 
@@ -534,9 +536,14 @@ function programWriteTargets(words, start) {
 const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '>&', '<>']);
 const isNullDevice = target => target === '/dev/null';
 
+/** A word, and each part of a brace list or ${name:-default} in it: {a,src/.env} names src/.env. */
+export const braceParts = word => (word.includes('{') ? [word, ...word.split(/[{},]|:?[-=+](?=[^{}]*\})/).filter(Boolean)] : [word]);
+
 // What a writing command's substitutions print isn't known, so every word inside one counts as a
 // path it could write: rm $(git ls-files .github).
 const SUBSTITUTION = /[$<>]\(|`/;
+// Naming one of these is enough, since a substitution can hide the only target: rm -f$(echo ' ' x).
+const alwaysWrites = word => [DELETES_OR_OVERWRITES_ALL_ARGS, COPIES_TO_LAST_ARG].some(set => set.has(programName(word)));
 const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
 
 /**
@@ -554,7 +561,7 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
       .map(r => r.target);
     const written = wordWriteTargets(words);
     return [...redirects.map(t => t.value), ...written,
-      ...substitutedTexts([...redirects, ...(written.length > 0 ? c.words : [])]),
+      ...substitutedTexts([...redirects, ...(written.length > 0 || words.some(alwaysWrites) ? c.words : [])]),
       ...unreadLines(words, seen).flatMap(line => parsedWriteTargets(line, depth + 1, seen))];
   }).filter(target => !isNullDevice(target));
 }
@@ -566,7 +573,7 @@ const MAX_WRITE_TARGETS = 16384;
 
 /** The paths a command writes, overwrites or deletes, each once. */
 export function commandWriteTargets(command) {
-  const targets = [...new Set(parsedWriteTargets(command))];
+  const targets = [...new Set(parsedWriteTargets(command).flatMap(braceParts))];
   if (targets.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
   return targets;
 }
