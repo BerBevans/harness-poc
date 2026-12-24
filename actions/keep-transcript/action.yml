@@ -1,0 +1,52 @@
+name: Keep transcript
+description: >
+  Stores the transcript an agent's job encrypted in a private R2 bucket, then deletes the artifact it
+  came in. Call it from a job of its own that needs the agent's job, runs even when that failed, and
+  never runs an agent or checks out a branch. It never fails: a problem is a warning in the log.
+
+inputs:
+  role:
+    description: The role whose transcript to keep, as in the artifact's name, such as reviewer.
+    required: true
+  private-key:
+    description: The PEM private key that opens it. Give it to no job that runs an agent.
+    required: true
+  r2-endpoint:
+    description: R2's S3 endpoint, https://<account id>.r2.cloudflarestorage.com.
+    required: true
+  r2-bucket:
+    description: The private R2 bucket for transcripts.
+    required: true
+  r2-access-key-id:
+    description: The access key ID of an R2 token scoped to that bucket.
+    required: true
+  r2-secret-access-key:
+    description: That token's secret access key.
+    required: true
+  github-token:
+    description: Token to read and delete the artifact. Needs actions write.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    # A pattern and not a name: a name that matches nothing fails, and an agent that never started leaves none.
+    - uses: actions/download-artifact@v8
+      continue-on-error: true
+      with:
+        pattern: sealed-transcript-${{ inputs.role }}
+        path: ${{ runner.temp }}/sealed
+        merge-multiple: true
+
+    - name: Keep the transcript
+      shell: bash
+      env:
+        AGENT_ROLE: ${{ inputs.role }}
+        ARTIFACT_NAME: sealed-transcript-${{ inputs.role }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        TRANSCRIPT_PRIVATE_KEY: ${{ inputs.private-key }}
+        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
+        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
+        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
+        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/keep-transcript.mjs" "$RUNNER_TEMP/sealed/transcript.sealed"
