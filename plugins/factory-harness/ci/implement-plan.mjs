@@ -148,10 +148,11 @@ export function checkCommits(repo, baseSha) {
 
 /**
  * Every patch the agent's commits hold, so a secret committed and later removed is still found, with
- * each commit's raw headers: the author and committer are the agent's to choose and get pushed too.
+ * each commit's raw headers: the author and committer are the agent's to choose and get pushed too. git
+ * leaves a merge's own changes out unless told otherwise.
  */
 export const commitPatches = (repo, baseSha, head) =>
-  git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--format=raw', `${baseSha}..${head}`]);
+  git(repo, ['log', '-p', '--diff-merges=separate', '--text', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--format=raw', `${baseSha}..${head}`]);
 
 export const failureComment = (problem, pushed, env = {}) => withTranscriptNote(
   `The implementer's run didn't finish: ${problem}. ` +

@@ -7,8 +7,9 @@
 //   give-work <folder>               in agent: the agent's commits and its three output files
 //   take-work <folder> <plan file>   in post: imports the commits into FACTORY_REPO, and plans the post
 //
-// Anyone can download an artifact, so give-work looks for secrets first and leaves out whatever holds
-// one. post can't know the secret values, so it repeats that scan by shape only.
+// Anyone can download an artifact, so give-work looks for secrets first and hands nothing over if it
+// finds one. It runs host git in the agent's checkout, so run it only after implement-integrity.mjs has
+// passed. post can't know the secret values, so it repeats that scan by shape only.
 //
 // Nothing that comes from the agent's job is trusted. No plan is handed over: take-work makes its own,
 // checking the commits against the starting commit that prepare reported as a job output. A bundle can't
@@ -17,7 +18,8 @@
 // whether changes were left uncommitted: Build runs the tests again on the PR.
 //
 // Environment: FACTORY_REPO (absolute; take-branch and take-work make it, so it must be empty or
-// missing). FACTORY_BASE_SHA (all but give-branch), always from prepare's job output. FACTORY_ISSUE
+// missing). FACTORY_BASE_SHA (all but give-branch), always branch-prep.mjs's base-sha, from
+// prepare's job output. FACTORY_ISSUE
 // (take-branch, take-work). give-work: AGENT_OUTCOME, SECRET_VALUES (as for spec-post.mjs) and
 // GITHUB_OUTPUT, where it writes withheld (see WITHHELD) and uncommitted=true|false for take-work.
 // take-work: FACTORY_RUN_KIND, AGENT_OUTCOME, TESTS_OUTCOME, WITHHELD, UNCOMMITTED, TRANSCRIPT_KEPT and
@@ -42,8 +44,7 @@ const IMPORTED = 'refs/factory/handover';
 /** What give-work left out, by the reason it reports, with the problem the issue comment gives. */
 export const WITHHELD = {
   none: null,
-  commits: 'its commits looked like they held a secret',
-  text: 'its PR description or comment looked like it held a secret',
+  secret: 'its commits, PR description or comment looked like they held a secret',
   unusable: 'its output files were missing or unusable, as the agent job\'s log says',
 };
 
@@ -53,12 +54,31 @@ function bundle(repo, folder) {
   git(repo, ['bundle', 'create', '--quiet', path.join(folder, BUNDLE), 'HEAD']);
 }
 
+/**
+ * Throws unless the file is a bundle. git takes the path as a repo to fetch from, so a folder, or a file
+ * pointing at one, would make it run in a repo that the agent's job wrote.
+ */
+function checkBundle(file) {
+  if (!fs.lstatSync(file).isFile()) throw new Error(`${BUNDLE} isn't a plain file.`);
+  const start = Buffer.alloc(16);
+  const fd = fs.openSync(file, 'r');
+  try {
+    fs.readSync(fd, start);
+  } finally {
+    fs.closeSync(fd);
+  }
+  if (!/^# v[23] git bundle\n/.test(start.toString('latin1'))) throw new Error(`${BUNDLE} isn't a git bundle.`);
+}
+
 /** Makes a repo holding the bundle's commits and returns the commit it carried. Checks out nothing. */
 function unbundle(folder, repo) {
+  checkBundle(path.join(folder, BUNDLE));
   if (fs.existsSync(repo) && fs.readdirSync(repo).length > 0) throw new Error(`${repo} isn't empty.`);
   fs.mkdirSync(repo, { recursive: true });
   git(repo, ['init', '--quiet', '--template=', '--initial-branch=main']);
-  git(repo, ['-c', 'fetch.fsckObjects=true', 'fetch', '--quiet', '--no-tags', path.join(folder, BUNDLE), `HEAD:${IMPORTED}`]);
+  git(repo, ['fetch', '--quiet', '--no-tags', path.join(folder, BUNDLE), `HEAD:${IMPORTED}`]);
+  // fetch.fsckObjects does nothing for a bundle in git 2.43.
+  git(repo, ['fsck', '--no-dangling', '--no-progress']);
   return git(repo, ['rev-parse', '--verify', `${IMPORTED}^{commit}`]).trim();
 }
 
@@ -76,7 +96,7 @@ export function takeBranch({ repo, folder, baseSha, issue }) {
   fs.copyFileSync(path.join(folder, 'input.md'), path.join(repo, INPUT_FILE), fs.constants.COPYFILE_EXCL);
 }
 
-/** Fills the folder and returns { withheld, dirty, lines }. Nothing that looks like a secret goes in it. */
+/** Fills the folder, unless something looks like a secret, and returns { withheld, dirty, lines }. */
 export function giveWork({ repo, folder, baseSha, agentOutcome, secretValues }) {
   const result = (withheld, why) => ({ withheld, dirty, lines: why ? [`::error::Not handed over: ${why}.`] : ['Handed the work over.'] });
   const dirty = uncommitted(repo);
@@ -84,15 +104,17 @@ export function giveWork({ repo, folder, baseSha, agentOutcome, secretValues }) 
   // A bundle carries everything the starting commit's history doesn't have, and so does this range,
   // even when the agent rewrote history.
   const inCommits = findSecrets(commitPatches(repo, baseSha, 'HEAD'), secretValues);
-  if (inCommits.length > 0) return result('commits', `the commits looked like they held ${[...new Set(inCommits)].join(' and ')}`);
-  bundle(repo, folder);
+  if (inCommits.length > 0) return result('secret', `the commits looked like they held ${[...new Set(inCommits)].join(' and ')}`);
   // take-work doesn't use the files of a run that failed.
-  if (agentOutcome !== 'success') return result('none');
-  const outputs = readOutputs(repo);
-  if (outputs.problem) return result('unusable', outputs.problem);
+  const outputs = agentOutcome === 'success' ? readOutputs(repo) : null;
+  if (!outputs || outputs.problem) {
+    bundle(repo, folder);
+    return outputs ? result('unusable', outputs.problem) : result('none');
+  }
   const files = OUTPUT_FILES.map(name => [name, readUntrusted(repo, `${RUN_FOLDER}/${name}`)]);
   const inText = findSecrets(files.map(([, text]) => text).join('\n'), secretValues);
-  if (inText.length > 0) return result('text', `the output files looked like they held ${[...new Set(inText)].join(' and ')}`);
+  if (inText.length > 0) return result('secret', `the output files looked like they held ${[...new Set(inText)].join(' and ')}`);
+  bundle(repo, folder);
   for (const [name, text] of files) fs.writeFileSync(path.join(folder, name), text, { flag: 'wx' });
   return result('none');
 }
@@ -100,10 +122,10 @@ export function giveWork({ repo, folder, baseSha, agentOutcome, secretValues }) 
 /** Imports the agent's work into a new repo and decides what to post. Returns decide's { plan, lines }. */
 export function takeWork({ repo, folder, baseSha, runKind, agentOutcome, testsOutcome, withheld, uncommitted: left, transcript = {} }) {
   if (!Object.hasOwn(WITHHELD, withheld ?? '')) throw new Error('The agent\'s job didn\'t say what it handed over.');
-  if (withheld === 'commits') {
+  if (withheld === 'secret') {
     return {
-      plan: { head: null, push: false, pr: null, comment: failureComment(WITHHELD.commits, false, transcript), outcome: null },
-      lines: [`::error::${WITHHELD.commits}.`],
+      plan: { head: null, push: false, pr: null, comment: failureComment(WITHHELD.secret, false, transcript), outcome: null },
+      lines: [`::error::${WITHHELD.secret}.`],
     };
   }
   const head = unbundle(folder, repo);

@@ -61,6 +61,20 @@ test('a branch at another commit than the one prepare reported is refused', t =>
   assert.throws(() => takeBranch({ repo: r.at('other'), folder: r.at('branch'), baseSha: 'a'.repeat(40), issue: 7 }), /not the starting commit/);
 });
 
+test('a folder already in use is refused, since a repo there would bring its own settings', t => {
+  const r = run(t);
+  assert.throws(() => r.take({ repo: r.agent, folder: r.at('branch') }), /isn't empty/);
+});
+
+test('a bundle with a malformed object is refused', t => {
+  const r = run(t);
+  const blob = git(r.agent, 'rev-parse', 'HEAD:.gitignore');
+  const tree = spawnSync('git', ['-C', r.agent, 'mktree'], { encoding: 'utf8', input: `120000 blob ${blob}\t.gitmodules\n` }).stdout.trim();
+  git(r.agent, 'update-ref', 'HEAD', git(r.agent, 'commit-tree', '-p', 'HEAD', '-m', 'odd', tree));
+  git(r.agent, 'bundle', 'create', '--quiet', path.join(r.at('branch'), BUNDLE), 'HEAD');
+  assert.throws(() => r.take({ folder: r.at('branch') }), /gitmodulesSymlink/);
+});
+
 test('finished work is planned from the commits, which are never written to disk', t => {
   const r = run(t);
   r.put('src/B.cs', 'class B {}\n');
@@ -95,35 +109,75 @@ test('commits that don\'t sit on the starting commit are refused', t => {
   assert.match(plan.comment, /don't sit on top of the commit it started from/);
 });
 
-test('a secret in the commits, even one removed again, keeps everything back', t => {
+const secretPlaces = {
+  'a commit that a later one tidies up': r => {
+    r.put('src/B.cs', `// ${SECRET}\n`);
+    r.commit('add B');
+    r.put('src/B.cs', 'class B {}\n');
+    r.commit('tidy B');
+    r.outputs();
+  },
+  'a merge\'s own changes': r => {
+    git(r.agent, 'checkout', '-q', '-b', 'side');
+    r.put('src/B.cs', 'class B {}\n');
+    r.commit('add B');
+    git(r.agent, 'checkout', '-q', '-');
+    git(r.agent, 'merge', '-q', '--no-ff', '--no-commit', 'side');
+    r.put('src/C.cs', `// ${SECRET}\n`);
+    r.commit('merge');
+    r.outputs();
+  },
+  'the PR description': r => {
+    r.put('src/B.cs', 'class B {}\n');
+    r.commit('add B');
+    r.outputs(`The token is ${SECRET}.`);
+  },
+};
+for (const [place, plant] of Object.entries(secretPlaces)) {
+  test(`a secret in ${place} keeps everything back`, t => {
+    const r = run(t);
+    plant(r);
+    assert.equal(r.give().withheld, 'secret');
+    assert.deepEqual(r.handedOver(), []);
+    const { plan } = r.take({ withheld: 'secret' });
+    assert.equal(plan.push, false);
+    assert.ok(plan.comment.includes(WITHHELD.secret));
+  });
+}
+
+test('a token handed over all the same is refused by its shape', t => {
   const r = run(t);
-  r.put('src/B.cs', `// ${SECRET}\n`);
+  r.put('src/B.cs', `// AKIA${'A'.repeat(16)}\n`);
   r.commit('add B');
-  r.put('src/B.cs', 'class B {}\n');
-  r.commit('tidy B');
   r.outputs();
-  assert.equal(r.give().withheld, 'commits');
-  assert.deepEqual(r.handedOver(), []);
-  const { plan } = r.take({ withheld: 'commits' });
+  git(r.agent, 'bundle', 'create', '--quiet', path.join(r.at('branch'), BUNDLE), 'HEAD');
+  const { plan } = r.take({ folder: r.at('branch') });
   assert.equal(plan.push, false);
-  assert.match(plan.comment, new RegExp(WITHHELD.commits));
+  assert.match(plan.comment, /commits looked like they held an AWS access key/);
 });
 
-test('a secret in the text, or unusable files, keeps the text back but not the commits', t => {
-  for (const [withheld, spoil] of [
-    ['text', r => r.outputs(`The token is ${SECRET}.`)],
-    ['unusable', r => { r.outputs(); fs.rmSync(path.join(r.agent, '.factory/run/pr.md')); }],
-  ]) {
-    const r = run(t);
-    r.put('src/B.cs', 'class B {}\n');
-    const head = r.commit('add B');
-    spoil(r);
-    assert.equal(r.give().withheld, withheld);
-    assert.deepEqual(r.handedOver(), [BUNDLE]);
-    const { plan } = r.take({ withheld });
-    assert.deepEqual([plan.push, plan.head, plan.pr], [true, head, { draft: true, body: null }]);
-    assert.ok(plan.comment.includes(WITHHELD[withheld]));
-  }
+test('a repo in the bundle\'s place, or a file pointing at one, is refused before git reads it', t => {
+  const r = run(t);
+  const bundle = path.join(r.at('branch'), BUNDLE);
+  fs.rmSync(bundle);
+  fs.cpSync(r.agent, bundle, { recursive: true });
+  assert.throws(() => r.take({ folder: r.at('branch') }), /isn't a plain file/);
+  fs.rmSync(bundle, { recursive: true });
+  fs.writeFileSync(bundle, `gitdir: ${r.agent}/.git\n`);
+  assert.throws(() => r.take({ folder: r.at('branch') }), /isn't a git bundle/);
+});
+
+test('unusable output files are kept back, but not the commits', t => {
+  const r = run(t);
+  r.put('src/B.cs', 'class B {}\n');
+  const head = r.commit('add B');
+  r.outputs();
+  fs.rmSync(path.join(r.agent, '.factory/run/pr.md'));
+  assert.equal(r.give().withheld, 'unusable');
+  assert.deepEqual(r.handedOver(), [BUNDLE]);
+  const { plan } = r.take({ withheld: 'unusable' });
+  assert.deepEqual([plan.push, plan.head, plan.pr], [true, head, { draft: true, body: null }]);
+  assert.ok(plan.comment.includes(WITHHELD.unusable));
 });
 
 test('a run that hit its turn cap still hands its commits over, for a draft', t => {
@@ -177,5 +231,8 @@ test('the commands pass their results on through step outputs and the plan file'
   assert.equal(took.status, 0, took.stdout);
   const plan = JSON.parse(fs.readFileSync(r.at('plan.json'), 'utf8'));
   assert.deepEqual([plan.issue, plan.head, plan.push], [7, head, true]);
-  assert.equal(call(['take-work', r.at('work'), r.at('p2.json')], { FACTORY_REPO: r.at('post2'), FACTORY_BASE_SHA: 'main', FACTORY_ISSUE: '7' }).status, 1);
+  // A branch name could move, and with it the range that's scanned.
+  const refused = call(['give-work', r.at('work2')], { FACTORY_REPO: r.agent, AGENT_OUTCOME: 'success', SECRET_VALUES: SECRET, FACTORY_BASE_SHA: 'HEAD' });
+  assert.equal(refused.status, 1);
+  assert.match(refused.stdout, /FACTORY_BASE_SHA must be a full commit SHA/);
 });
