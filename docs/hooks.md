@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.30.4
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.31.0
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.30.4
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.31.0
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.30.4
+      - uses: <owner>/harness-poc/actions/pr-size@v0.31.0
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.30.4
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.31.0
 ```
 
 - **Every read from the GitHub API is retried** after a 5xx, a 429 or a network failure, three times over about 17 seconds, then fails closed. Any other error status fails at once. Writes are not retried: one that errored may still have landed, and a retry could post a comment twice.
@@ -131,7 +131,7 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
     timeout-minutes: 45
     permissions: {}
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-check@v0.30.4
+      - uses: <owner>/harness-poc/actions/holdout-check@v0.31.0
         with:
           holdout-repository: <owner>/<private repo>
           app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.30.4
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.31.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -188,7 +188,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.30.4
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.31.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -225,7 +225,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.30.4 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.31.0 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -241,7 +241,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.30.4
+- uses: <owner>/harness-poc/actions/run-agent@v0.31.0
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -262,7 +262,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - **It checks that the plugin loaded.** The first event in the stream, `system/init`, lists the loaded plugins with their paths. The run is killed and the job fails unless `factory-harness` loaded from the action's folder and `plugin_errors` is empty or absent. The kill races the agent in principle, but `init` arrives before the first request to the model.
 - **The transcript stays out of the job log,** which is public on a public repo. The stream goes to the file in the action's `transcript` output, and the log gets a summary: the plugin check, the result, turns, duration, output tokens and the models that answered. Keep the file somewhere private, and never upload it as a workflow artifact unless it is encrypted first; the actions that run agents do this.
 - **The spec and implement actions keep the transcript in R2** when given the four `r2-*` inputs: gzipped, as `<repo>/issue-<n>/<run id>-<attempt>-<role>.jsonl.gz`, by `ci/upload-transcript.mjs`, which signs its own requests and needs no AWS CLI. The upload is a step of its own after the agent has exited, so the token is never in the agent's environment, and `run-agent` drops any `R2_` variable, and `TRANSCRIPT_PRIVATE_KEY`, that a job sets as well. A host process the agent left behind could still read the step's environment, as it could the App tokens'; the step runs even when the implementer's integrity check fails, since failed runs are the ones worth keeping. The step has `continue-on-error`, so it can never skip the steps that post the run. That matters because R2 has no write-only permission: the token can read every transcript in the bucket. Use a token scoped to one private bucket whose lifecycle rule expires objects. The step never fails the job: no inputs give a notice and a failed upload a warning, and the log names only the object key. The implement action names a fix run's transcript `fix`, not `implement`. When the agent's run fails, the comment on the issue (the spec round's or the implementer's, including a fix run that changed nothing) and a failed review's job summary end with the key, or, when the step ran but kept nothing, say so; only a key in the shape the upload makes is shown. A comment about a failed push or PR update has no note, since the run itself was checked. To read one, use `workstation/transcripts/fetch-transcript.mjs` with a read-only token.
-- **The review action encrypts the transcript, and a second job keeps it.** The other roles will move to this too. The reviewer's job is given only a public key (`transcript-public-key`, an RSA key of 3072 bits or more, which isn't a secret), so it holds no R2 token and can't open what it encrypts. `ci/seal-transcript.mjs` gzips and encrypts the transcript after the agent has exited, with a fresh AES-256-GCM key for each file, and the action uploads only that file, as a one-day artifact named `sealed-transcript-reviewer`. Without a usable key it uploads nothing. The `keep-transcript` action then runs in a job of its own, the only one with the private key and the R2 token: it opens the file, puts it in R2 under the same key as before, and deletes the artifact. Anyone signed in to GitHub can download an artifact from a public repo while it exists, so the encryption is what keeps it private, not the deletion. The job must run no agent and check out no branch. It treats the file as untrusted, and refuses one whose object key names another repo, run or role. It never fails: a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. Only an agent that never started gets a notice instead.
+- **The review action encrypts the transcript, and a second job keeps it.** The other roles will move to this too. The reviewer's job is given only a public key (`transcript-public-key`, an RSA key of 3072 bits or more, which isn't a secret), so it holds no R2 token and can't open what it encrypts. `ci/seal-transcript.mjs` gzips and encrypts the transcript after the agent has exited, with a fresh AES-256-GCM key for each file, and the action uploads only that file, as a one-day artifact named `sealed-transcript-reviewer`. Without a usable key it uploads nothing. The `keep-transcript` action then runs in a job of its own, the only one with the private key and the R2 token: it opens the file, puts it in R2 under the same key as before, and deletes the artifact. Anyone signed in to GitHub can download an artifact from a public repo while it exists, so the encryption is what keeps it private, not the deletion. The job must run no agent and check out no branch. It treats the file as untrusted, and refuses one whose object key names another repo, run or role, or a later attempt. It never fails: a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. With no file to open it gives only a notice: no agent ran, the agent's job has already said why it handed nothing over, or an earlier attempt kept the transcript and deleted the artifact.
   - Make the pair on your own machine: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem`, then `openssl pkey -in private.pem -pubout -out public.pem`. The public key goes in the repo variable `TRANSCRIPT_PUBLIC_KEY` and the private one in the secret `TRANSCRIPT_PRIVATE_KEY`; mixing them up would print the private key in the public log. Then delete both files: nothing else needs them, since R2 holds the transcripts unencrypted. To replace the pair, set both again while no review is running.
 - **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): the agent still shares its runner with the steps that hold the keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
 - **It loads no settings files.** `--setting-sources ''` keeps out the user, project and local settings, so a checked-out `.claude/settings.json` can't add hooks (which would run with the step's environment, token included), `env` values that get past the telemetry strip, or allow rules that get past the fence. The plugin still loads from `--plugin-dir`. Claude Code's docs don't say this keeps out the worktree's `CLAUDE.md`, and they say a subfolder's loads as soon as the agent touches a file there, so before the agent starts `run-agent` fails the run if any `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in the worktree (any depth, any case, links included) differs from `base-sha` or isn't in it. These names are guardrail files, so the guard blocks an agent writing one and the CI path check fails the PR; code the agent builds can still write one mid-run, which the workflow refuses to push and CI fails (a known limit within the run itself). Any copy that matches the base commit still fails the run if it has an `@` import. `run-agent` also reads the root `CLAUDE.md` as committed at `base-sha`, with plumbing, ignoring system and global config, and appends it to the system prompt, so nothing a run commits or plants changes what the next run is told. No file, or a blank one, appends nothing; a link, a folder, a submodule, a NUL byte, an `@` import (which would pull in a file the agent can edit) or a file over 16 KiB fails the run. `product-claude-md: false` turns the appending off, as several of the check jobs do; the worktree check still runs, so every caller needs the repo checked out. The CODEOWNERS template owns the file, as it does the architecture document. The telemetry check job plants a hostile `.claude/settings.json` and fails if its hook runs or its prompt logging exports the canary.
@@ -302,7 +302,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
-          - uses: <owner>/harness-poc/actions/trace-run@v0.30.4
+          - uses: <owner>/harness-poc/actions/trace-run@v0.31.0
             with:
               run-id: ${{ github.event.workflow_run.id || inputs.run-id }}
               run-attempt: ${{ github.event.workflow_run.run_attempt }}
@@ -367,7 +367,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - id: spec
-        uses: <owner>/harness-poc/actions/spec-agent@v0.30.4
+        uses: <owner>/harness-poc/actions/spec-agent@v0.31.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -381,7 +381,7 @@ jobs:
           r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
           r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       - if: steps.spec.outputs.outcome == 'complete'
-        uses: <owner>/harness-poc/actions/holdout-request@v0.30.4
+        uses: <owner>/harness-poc/actions/holdout-request@v0.31.0
         with:
           holdout-repository: <owner>/<private repo>
           issue: ${{ steps.spec.outputs.issue }}
@@ -432,7 +432,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-draft@v0.30.4
+      - uses: <owner>/harness-poc/actions/holdout-draft@v0.31.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -484,7 +484,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-tests@v0.30.4
+      - uses: <owner>/harness-poc/actions/holdout-tests@v0.31.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -531,7 +531,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.30.4
+      - uses: <owner>/harness-poc/actions/implement@v0.31.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -598,7 +598,7 @@ jobs:
       notice: ${{ steps.decide.outputs.notice }}
     steps:
       - id: decide
-        uses: <owner>/harness-poc/actions/fix-trigger@v0.30.4
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.31.0
         with:
           owner-user-ids: <your numeric user ID>
           implementer-app-slug: <the implementer App's slug>
@@ -618,7 +618,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.30.4
+      - uses: <owner>/harness-poc/actions/implement@v0.31.0
         with:
           mode: fix
           fix-issue: ${{ needs.decide.outputs.issue }}
@@ -645,7 +645,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: <owner>/harness-poc/actions/fix-notice@v0.30.4
+      - uses: <owner>/harness-poc/actions/fix-notice@v0.31.0
         with:
           issue: ${{ needs.decide.outputs.issue }}
           head: ${{ needs.decide.outputs.head }}
@@ -691,7 +691,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: <owner>/harness-poc/actions/review@v0.30.4
+      - uses: <owner>/harness-poc/actions/review@v0.31.0
         with:
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -708,7 +708,7 @@ jobs:
     permissions:
       actions: write # to delete the encrypted artifact
     steps:
-      - uses: <owner>/harness-poc/actions/keep-transcript@v0.30.4
+      - uses: <owner>/harness-poc/actions/keep-transcript@v0.31.0
         with:
           role: reviewer
           private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}
