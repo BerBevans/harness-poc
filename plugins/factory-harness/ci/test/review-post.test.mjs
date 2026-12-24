@@ -68,8 +68,8 @@ test('kept findings go to the summary and the artifact; a failed run keeps nothi
   assert.match(failed.lines[0], /^::error::The review didn't finish: the agent run failed/);
   assert.equal(fs.existsSync(path.join(artifactDir, 'none')), false);
   assert.match(fs.readFileSync(summaryFile, 'utf8'), /The review didn't finish: the agent run failed or reached its turn cap\.\n$/);
-  await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'none'), env: { ...env, AGENT_OUTCOME: 'failure', TRANSCRIPT_KEPT: 'true', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-reviewer.jsonl.gz' } });
-  assert.match(fs.readFileSync(summaryFile, 'utf8'), /turn cap\. The run's transcript is kept as `house-todo-list\/issue-4\/49627243051-1-reviewer\.jsonl\.gz`\.\n$/);
+  await run({ dir: runFolder(FINDINGS), artifactDir: path.join(artifactDir, 'none'), env: { ...env, AGENT_OUTCOME: 'failure', TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'house-todo-list/issue-4/49627243051-1-reviewer.jsonl.gz' } });
+  assert.match(fs.readFileSync(summaryFile, 'utf8'), /turn cap\. The run's transcript should be kept as `house-todo-list\/issue-4\/49627243051-1-reviewer\.jsonl\.gz`; the job that keeps it says if it wasn't\.\n$/);
   await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, PR_NUMBER: '' } }), /PR_NUMBER must be a number/);
   await assert.rejects(run({ dir: artifactDir, artifactDir, env: { ...env, HEAD_SHA: '' } }), /HEAD_SHA is missing/);
 });

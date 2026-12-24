@@ -16,7 +16,7 @@
 //
 // Attempts are counted from this workflow's own runs, not from comments: every attempt of a job named
 // FIX_JOB_NAME that a runner started, so a fix run that posted nothing (cancelled, timed out, failed its
-// integrity check) still counts, and so does every re-run. Runs whose fix job was skipped (Build passed,
+// integrity check) still counts, and so does every re-run of the fix job itself. Runs whose fix job was skipped (Build passed,
 // or this trigger said no) don't. A workflow_run job's own head is main's commit, so each run's name
 // carries the PR's head: the workflow must set run-name to FIX_RUN_NAME's format.
 //
@@ -138,8 +138,8 @@ export function issueRuns(runs, issue, since) {
 /**
  * The fix attempts the issue's runs have had: each attempt of a FIX_JOB_NAME job a runner started,
  * any conclusion, leaving out this run's current attempt. Re-running another job of a run lists its Fix
- * job again under the new attempt, with the old start time, so a start time counts once. jobsByRun maps a run id to its jobs, every
- * attempt included. Returns { attempts, heads }, the heads those attempts were on.
+ * job again under the new attempt, with the old start time, so a start time counts once. jobsByRun maps
+ * a run id to its jobs, every attempt included. Returns { attempts, heads }, the heads those attempts were on.
  */
 export function pastAttempts({ runs, jobsByRun, currentRunId, currentAttempt }) {
   let attempts = 0;
