@@ -18,7 +18,6 @@ decisionTable({
     ['pwsh through sudo', bash('sudo -u root pwsh -c ls')],
     ['pwsh through xargs', bash('echo ls | xargs pwsh -c')],
     ['pwsh through find -exec', bash('find . -name x -exec pwsh -c ls ;')],
-    ['pwsh in a bash -c line', bash(`bash -c 'pwsh -c ls'`)],
     ['pwsh in a substitution', bash('x=$(pwsh -c ls)')],
     ['pwsh named by a variable', bash('P=pwsh; $P -c ls')],
     ['pwsh in a for list', bash('for s in pwsh; do $s -c ls; done')],

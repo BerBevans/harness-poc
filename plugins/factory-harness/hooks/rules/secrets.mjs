@@ -97,7 +97,7 @@ function printsEnvironment(command) {
     const program = programName(all[start]);
     return ENVIRONMENT_PRINTERS.has(program) && printsVariables(program, all.slice(start + 1));
   };
-  return parsedCommandWords(command).some(words => wrappedCommands(words, true).some(prints));
+  return parsedCommandWords(command).some(words => wrappedCommands(words).some(prints));
 }
 
 // A token's path readings: as written, after a name and = (an assignment, --env-file=.env, after

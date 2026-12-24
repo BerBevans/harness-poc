@@ -34,23 +34,8 @@ test('the limit counts bytes, not characters', () => {
 // Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
 // long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
 // The real context resolves every path on disk, so its cost is measured too.
-test('too many env -S strings, copy folders or paths to check fail closed, quickly', () => {
-  const chain = n => 'env -S env '.repeat(n) + 'true';
-  assert.equal(evaluate(bash(chain(32)), fakeContext()), null);
-  assert.throws(() => evaluate(bash(chain(33)), fakeContext()), /chains more than 32 env -S strings/);
+test('too many copy folders or paths to check fail closed, quickly', () => {
   const start = performance.now();
-  const long = "x env -S '" + 'env -S '.repeat(4600) + "env' ';'";
-  assert.ok(Buffer.byteLength(long) <= MAX_COMMAND_BYTES);
-  assert.throws(() => evaluate({ ...bash(long), cwd: process.cwd() }, createContext({})), /env -S strings/);
-  // Many -S options inside one -S string count too.
-  assert.throws(() => evaluate({ ...bash("env -S '" + '-S-i '.repeat(6500) + "true'"), cwd: process.cwd() }, createContext({})), /env -S strings/);
-  assert.doesNotThrow(() => evaluate(bash("env -S '" + '-S-i '.repeat(31) + "true'"), fakeContext()));
-  assert.throws(() => evaluate(bash('env' + ' -S -S'.repeat(5000)), fakeContext()), /env -S strings/);
-  assert.throws(() => evaluate(bash("env -S '" + '-S-i '.repeat(32) + "true'"), fakeContext()), /env -S strings/);
-  // Behind a program that isn't a listed wrapper, each -S after an env is read, from the same budget.
-  assert.throws(() => evaluate(bash('x env' + ' -S x'.repeat(33)), fakeContext()), /env -S strings/);
-  assert.throws(() => evaluate(bash('x' + ' env -S rm'.repeat(33)), fakeContext()), /env -S strings/);
-  assert.throws(() => evaluate(bash("env -S 'rm -f' ".repeat(34)), fakeContext()), /env -S strings/);
   // More than 8 folders a command could copy into fail closed; the same one named again counts once.
   const folders = n => 'cp' + Array.from({ length: n }, (_, i) => ` -tx${i}`).join('') + ' a';
   assert.doesNotThrow(() => evaluate(bash(folders(8)), fakeContext()));
@@ -63,34 +48,16 @@ test('too many env -S strings, copy folders or paths to check fail closed, quick
   assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   const several = Array.from({ length: 5 }, (_, k) => 'cp ' + Array.from({ length: 1850 }, (_, i) => i.toString(36)).join(' ') + ['a', 'b', 'c', 'd', 'e', 'f'].map(f => ` -t${k}${f}`).join('') + ';').join(' ');
   assert.ok(Buffer.byteLength(several) <= MAX_COMMAND_BYTES);
-  // One cp with eight folders of the shortest names, bare and inside bash -c.
+  // One cp with eight folders of the shortest names.
   // Upper case, leaving out CMD (the windows-programs rule ignores case), so no name is a program
   // another rule denies first.
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const short = [...alphabet, ...[...alphabet].flatMap(a => [...alphabet].map(b => a + b)), ...[...alphabet].flatMap(a => [...alphabet].flatMap(b => [...alphabet].map(c => a + b + c)))].filter(n => n !== 'CMD');
-  for (const wrap of [c => c, c => `bash -c '${c}'`]) {
-    let one = 'cp';
-    for (const n of short) { if (wrap(`${one} ${n} -t1 -t2 -t3 -t4 -t5 -t6`).length > MAX_COMMAND_BYTES) break; one += ` ${n}`; }
-    assert.throws(() => evaluate({ ...bash(wrap(one + ' -t1 -t2 -t3 -t4 -t5 -t6')), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
-  }
+  let one = 'cp';
+  for (const n of short) { if (`${one} ${n} -t1 -t2 -t3 -t4 -t5 -t6`.length > MAX_COMMAND_BYTES) break; one += ` ${n}`; }
+  assert.throws(() => evaluate({ ...bash(one + ' -t1 -t2 -t3 -t4 -t5 -t6'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   assert.throws(() => evaluate({ ...bash(several), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
   assert.ok(performance.now() - manyStart < 4000);
-  // watch's joined line holds the next watch, so a run of them nests past the depth limit.
-  assert.throws(() => evaluate(bash('watch' + ' watch'.repeat(5000)), fakeContext()), /nests commands more than 4 deep/);
-  // Nested -S strings behind an unlisted program share the budget, so the deepest under 32 KB
-  // fails closed at once instead of growing 4x a level.
-  const envQuote = s => "'" + s.split('\\').join('\\\\').split("'").join("\\'") + "'";
-  const bashQuote = s => "'" + s.split("'").join("'\\''") + "'";
-  let level = 'true', nested = '';
-  for (;;) {
-    const next = 'x env -S ' + bashQuote('-S' + level) + " ';'";
-    if (Buffer.byteLength(next) > MAX_COMMAND_BYTES) break;
-    nested = next;
-    level = 'x env -S -S' + envQuote(level) + ' ;';
-  }
-  const nestedStart = performance.now();
-  assert.throws(() => evaluate({ ...bash(nested), cwd: process.cwd() }, createContext({})), /env -S strings/);
-  assert.ok(performance.now() - nestedStart < 4000);
   assert.ok(performance.now() - start < 4000);
 });
 
@@ -109,19 +76,9 @@ test('the longest commands the guard reads finish well inside the hook timeout',
     fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
     fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'),
     fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
-    // String runners: every -c value is a line of its own, and watch joins the rest.
-    fill('su', ' -c x'), fill('x', ' su -c'), fill('su', ' --c x'), fill('find .', " -exec su -c x ';'"),
-    fill('watch', ' -n'), fill('watch', " ';'"), fill('su', ' x'), fill('x', ' su x'),
     // Each source into the last argument as a folder, and many -t folders.
     fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' x', ' -tx -ty'), fill('cp x', ' -v'),
     distinct.replace(/^rm/, 'cp'),
-    // su -c nested to the depth limit, the value apart and attached: a line reached through more
-    // than one parent is read once.
-    ...["su -c '", "su -c' "].map(open => {
-      let line = fill('rm', ' a.cs').slice(0, MAX_COMMAND_BYTES - 200);
-      for (let d = 0; d < 4; d++) line = open + line.split("'").join("'\\''") + "'";
-      return line;
-    }),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {

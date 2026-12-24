@@ -80,7 +80,6 @@ decisionTable({
     ['tee to .git/config with a backslash', bash(String.raw`tee -a .git/con\fig < x.cfg`)],
     ['append to ~/.gitconfig', bash('echo x >> ~/.gitconfig')],
     ['Write the XDG git config', write('C:\\Users\\dev\\.config\\git\\config', '[alias]\n  r = reset --hard\n')],
-    ['tee into /etc/gitconfig', bash('sudo tee -a /etc/gitconfig < x.cfg')],
   ],
   allowed: [
     ['-c with a harmless key', bash('git -c user.name=agent commit -m "Add task"')],

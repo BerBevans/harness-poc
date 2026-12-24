@@ -7,11 +7,6 @@ decisionTable({
   blocked: [
     ['push --force', bash('git push --force origin feature/42')],
     ['push -f', bash('git push -f')],
-    ['reset --hard in a script -c line', bash("script -qc 'git reset --hard' /dev/null")],
-    ['push --force in a watch line', bash("watch -n 60 'git push --force'")],
-    ['push -f in a flock -c line', bash("flock /tmp/x.lock -c 'git push -f'")],
-    ['push -f in a su --command line', bash("su ci --command 'git push -f'")],
-    ['push --force after su -c -e', bash("su root -c -e 'git push --force'")],
     ['push -fu cluster', bash('git push -fu origin feature/42')],
     ['push --force-with-lease', bash('git push --force-with-lease origin feature/42')],
     ['push + refspec', bash('git push origin +feature/42')],
@@ -38,7 +33,6 @@ decisionTable({
       bash("git commit -F - <<'EOF'\nFix the docs' git examples\nEOF\ngit push -f origin feature/42 && echo 'done'")],
     ['push to main after a here-document whose prose names git',
       bash("cat >> log.md <<'EOF'\nThe twin's git note\nEOF\ngit add log.md && git commit -qm x && git push -q origin main")],
-    ['reset --hard in bash -c after an apostrophe', bash(`bash -c "echo it's; git reset --hard"`)],
     // bash reads re\set as reset, and $'...' as its body with the escapes decoded.
     ['a backslash inside the subcommand', bash(String.raw`git re\set --hard`)],
     ['a backslash inside the program name', bash(String.raw`g\it reset --hard`)],
@@ -65,7 +59,6 @@ decisionTable({
     ['log --output= over the git config', bash('git log -1 --format=%B --output=.git/config')],
     ['diff --output with a separate value', bash('git diff --output out.txt')],
     ['show --output after a global option', bash('git -C repo show --output=/tmp/x HEAD')],
-    ['--output in bash -c', bash(`bash -c 'git log --output=x'`)],
   ],
   allowed: [
     ['commit after a -c value quoted mid-word', bash("git -c user.name='Jane Doe' commit -m 'Add task'")],

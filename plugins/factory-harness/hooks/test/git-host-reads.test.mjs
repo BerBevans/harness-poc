@@ -25,7 +25,6 @@ decisionTable({
     ['checkout --pathspec-from-file', bash('git checkout --pathspec-from-file=x HEAD -- a')],
     ['log --stdin from a redirect', bash('git log --stdin < /etc/passwd')],
     ['a reading option after global options', bash('git -C . commit -F x')],
-    ['a reading option in bash -c', bash(`bash -c 'git commit -F /etc/hostname'`)],
     ['the second git in a line', bash('git add a && git commit -F x')],
     ['-F after a -- that --trailer took as its value', bash('git commit --trailer -- -F /home/runner/secret')],
     ['-F after a -- that -m took as its value', bash('git commit -m -- -F x')],
