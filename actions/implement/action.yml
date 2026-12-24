@@ -214,7 +214,7 @@ runs:
         retention-days: 1
 
     - name: Warn that the transcript is lost
-      if: always() && steps.handover.outcome == 'failure'
+      if: always() && steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success'
       continue-on-error: true
       shell: bash
       run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
@@ -265,7 +265,7 @@ runs:
         FACTORY_BASE_SHA: ${{ steps.prep.outputs.base-sha }}
         AGENT_OUTCOME: ${{ steps.agent.outcome }}
         TESTS_OUTCOME: ${{ steps.tests.outcome }}
-        TRANSCRIPT_KEPT: ${{ steps.handover.outcome == 'failure' && 'false' || steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
         TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}
@@ -299,7 +299,7 @@ runs:
         PLAN_OUTCOME: ${{ steps.prep.outputs.prepared == 'false' && steps.prep.outcome || steps.plan.outcome }}
         PLAN_FILE: ${{ steps.prep.outputs.prepared == 'false' && 'prep' || steps.plan.outputs.file || 'none' }}
         FACTORY_RUN_KIND: ${{ inputs.mode }}
-        TRANSCRIPT_KEPT: ${{ steps.handover.outcome == 'failure' && 'false' || steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
         TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         GITHUB_TOKEN: ${{ steps.token.outputs.token }}
       run: |

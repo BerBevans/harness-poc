@@ -110,7 +110,7 @@ runs:
         retention-days: 1
 
     - name: Warn that the transcript is lost
-      if: always() && steps.handover.outcome == 'failure'
+      if: always() && steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success'
       continue-on-error: true
       shell: bash
       run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
@@ -124,7 +124,7 @@ runs:
         ISSUE_NUMBER: ${{ steps.trigger.outputs.issue }}
         HEAD_SHA: ${{ steps.trigger.outputs.head-sha }}
         BASE_SHA: ${{ steps.trigger.outputs.base-sha }}
-        TRANSCRIPT_KEPT: ${{ steps.handover.outcome == 'failure' && 'false' || steps.transcript.outputs.kept }}
+        TRANSCRIPT_KEPT: ${{ steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
         TRANSCRIPT_KEY: ${{ steps.transcript.outputs.key }}
         SECRET_VALUES: |
           ${{ inputs.claude-code-oauth-token }}

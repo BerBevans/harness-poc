@@ -109,7 +109,7 @@ runs:
         retention-days: 1
 
     - name: Warn that the transcript is lost
-      if: always() && steps.handover.outcome == 'failure'
+      if: always() && steps.transcript.outputs.kept == 'sealed' && steps.handover.outcome != 'success'
       continue-on-error: true
       shell: bash
       run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."

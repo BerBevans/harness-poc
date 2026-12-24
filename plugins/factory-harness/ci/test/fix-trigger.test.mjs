@@ -63,7 +63,7 @@ const fixRun = (id, head, overrides = {}) => ({
 });
 // A job as the jobs API lists it: a runner started it when it has steps.
 const job = (attempt, conclusion = 'failure', overrides = {}) =>
-  ({ name: FIX_JOB_NAME, run_attempt: attempt, conclusion, steps: [{ name: 'Set up job' }], ...overrides });
+  ({ name: FIX_JOB_NAME, run_attempt: attempt, conclusion, steps: [{ name: 'Set up job' }], started_at: `2026-12-08T1${attempt}:00:00Z`, ...overrides });
 const jobs = entries => new Map(entries);
 
 test('only the issue\'s runs since ready count, each once', () => {
@@ -93,6 +93,9 @@ test('an attempt is a fix job a runner started, any conclusion, re-runs included
   assert.deepEqual(counted, { attempts: 2, heads: new Set([OLD]) }, 'skipped, never started and this attempt don\'t count');
   const rerun = pastAttempts({ runs: [fixRun(99, HEAD)], jobsByRun: jobs([[99, [job(1), job(2, null)]]]), currentRunId: 99, currentAttempt: 2 });
   assert.deepEqual(rerun, { attempts: 1, heads: new Set([HEAD]) }, 'a re-run of this run has already tried its head');
+  // As the API lists them when only the keep-transcript job is run again (tried 2026-12-24).
+  const copied = pastAttempts({ runs: [fixRun(11, OLD)], jobsByRun: jobs([[11, [job(1), job(2, 'failure', { started_at: job(1).started_at })]]]), currentRunId: 99, currentAttempt: 1 });
+  assert.equal(copied.attempts, 1, 're-running another job of the run is not another fix');
 });
 
 const facts = overrides => ({

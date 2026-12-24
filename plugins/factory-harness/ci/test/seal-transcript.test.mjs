@@ -79,6 +79,14 @@ for (const [why, key] of [['no key', ''], ['a key that isn\'t one', 'nonsense'],
   });
 }
 
+test('a run that left no transcript gets a notice, not a warning', t => {
+  const { transcriptFile, sealedFile } = files(t);
+  fs.rmSync(transcriptFile);
+  const result = sealTranscript({ env: agentJob, transcriptFile, sealedFile });
+  assert.equal(result.kept, 'false');
+  assert.match(result.lines[0], /^::notice::The agent left no transcript/);
+});
+
 test('a changed byte, a changed object key or another private key all fail to open', () => {
   const sealed = seal({ data: Buffer.from(TEXT), objectKey: KEY, publicKey });
   assert.equal(unseal({ sealed, privateKey }).data.toString(), TEXT);
@@ -117,6 +125,8 @@ test('when R2 refuses it, the artifact is left for another try and no secret is 
   assert.equal(result.kept, false);
   assert.match(result.lines[0], /^::warning::The transcript wasn't kept: R2 answered 403\./);
   assert.deepEqual(calls.map(({ call }) => call.split(' ')[0]), ['PUT']);
+  const down = await keepSealed({ env: keepJob, sealedFile, fetchImpl: async () => { throw new TypeError('fetch failed'); } });
+  assert.match(down.lines[0], /^::warning::The transcript wasn't kept: fetch failed\./);
   const unset = await keepSealed({ env: { ...keepJob, TRANSCRIPT_PRIVATE_KEY: '', R2_BUCKET_NAME: '' }, sealedFile, fetchImpl });
   assert.match(unset.lines[0], /TRANSCRIPT_PRIVATE_KEY, R2_BUCKET_NAME not set/);
   for (const name of ['TRANSCRIPT_PRIVATE_KEY', 'GITHUB_TOKEN', 'R2_ENDPOINT', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']) {
@@ -178,12 +188,12 @@ for (const { name, role, agent, posters, uploads = [] } of ACTIONS) {
     assert.deepEqual(uploaded, ['${{ runner.temp }}/sealed/transcript.sealed', ...uploads]);
   });
 
-  test(`${name}: a handover that fails is a warning, and whatever posts the run says the transcript wasn't kept`, () => {
+  test(`${name}: a handover that fails or is cancelled is a warning, and whatever posts the run says the transcript wasn't kept`, () => {
     const steps = stepsOf(action(name));
     assert.match(steps['Hand the encrypted transcript over'], /^ {6}id: handover$/m);
-    assert.match(steps['Warn that the transcript is lost'], /if: always\(\) && steps\.handover\.outcome == 'failure'\n[^]*::warning::/);
+    assert.match(steps['Warn that the transcript is lost'], /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed' && steps\.handover\.outcome != 'success'\n[^]*::warning::/);
     for (const poster of posters) {
-      assert.match(steps[poster], /TRANSCRIPT_KEPT: \$\{\{ steps\.handover\.outcome == 'failure' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
+      assert.match(steps[poster], /TRANSCRIPT_KEPT: \$\{\{ steps\.transcript\.outputs\.kept == 'sealed' && steps\.handover\.outcome != 'success' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
       assert.match(steps[poster], /TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}/);
     }
   });
