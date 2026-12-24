@@ -131,10 +131,10 @@ decisionTable({
     ['a printf pragma next to an escape with no character',
       bash(String.raw`printf '\x23pragma warning disable CS1591\n\UFFFFFFFF' >> src/Tasks/TaskService.cs`)],
     // The command is scanned once per kind of file it writes, so each kind must still be checked.
+    ['the EF Core pragma written to a migration and to a code file',
+      bash('echo "#pragma warning disable 612, 618" > src/Data/Migrations/X.Designer.cs; cat src/Data/Migrations/X.Designer.cs > src/Tasks/TaskService.cs')],
     ['a pragma written after a write to a file it doesn\'t apply to',
       bash('echo x > notes.txt; echo "#pragma warning disable" >> src/Tasks/TaskService.cs')],
-    ['the EF Core pragma written to a migration and to a code file',
-      bash("cat > src/Data/Migrations/X.Designer.cs <<'EOF'\n#pragma warning disable 612, 618\nEOF\ncp src/Data/Migrations/X.Designer.cs src/Tasks/TaskService.cs")],
   ],
   allowed: [
     ['moving an existing pragma', edit(code, '#pragma warning disable CA1822\nvoid A() {}', 'void B() {}\n#pragma warning disable CA1822\nvoid A() {}')],

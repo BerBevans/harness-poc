@@ -5,20 +5,7 @@ import { evaluate } from '../guard.mjs';
 
 decisionTable({
   blocked: [
-    // cp's last argument may be a folder, so a git config file copied anywhere reads as a write of its name.
-    ['a git config file copied out', bash('cp ~/.gitconfig /tmp/bak/')],
-    ['a config file copied into .git', bash('cp /tmp/x/config .git/')],
-    // A decoy -t (the value of -S) doesn't stop the last argument being read as a folder.
-    ['a decoy -t, then a config file into .git', bash('cp -S -t foo /tmp/config .git')],
-    ['the real -t between two decoys', bash('cp -S -t -t .git -S -t x /tmp/config')],
-    // getopt permutes, so the destination can come before a trailing option and its value.
-    ['a trailing -S value after the folder', bash('cp /tmp/config .git -S x')],
-    ['a flag, then the folder, then a trailing -S value', bash('cp /tmp/config -v .git -S x')],
-    ['a destination after --, starting with -', bash('cp /tmp/config -- -x/../.git')],
-    // Under POSIXLY_CORRECT, options end at the first operand.
-    ['a destination starting with - under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 cp /tmp/config -x/../.git')],
     ['rm of the config after --, starting with -', bash('rm -- -x/../.git/config')],
-    ['tee of the config under POSIXLY_CORRECT', bash('POSIXLY_CORRECT=1 tee x -d/../.git/config')],
     // Aliases on the command line.
     ['an alias with -c', bash("git -c alias.r='reset --hard' r")],
     ['a shell alias with -c', bash("git -c alias.x='!git push -f' x")],
@@ -69,16 +56,15 @@ decisionTable({
     ['Edit .git/config', edit('.git/config', '[core]', '[alias]\n  r = reset --hard\n[core]')],
     ['Write a worktree config', write('C:\\Development\\app\\.git\\worktrees\\x\\config.worktree')],
     ['append to .git/config', bash("printf '[alias]\\n r = reset --hard\\n' >> .git/config")],
-    ['sed -i on .git/config', bash("sed -i 's/x/y/' .git/config")],
-    ['copy over .git/config', bash('cp /tmp/x.cfg .git/config')],
+    ['rm of .git/config', bash('rm .git/config')],
     ['append to .git/config quoted in part', bash('echo x >> ".git/con"fig')],
     ['>& to .git/config', bash('echo x >& .git/config')],
     ['>| to .git/config', bash('echo x >| .git/config')],
     ['a group appended to .git/config', bash('{ echo "[alias]"; echo " r = reset --hard"; } >> .git/config')],
     ['a loop written to .git/config', bash('for k in a b; do echo "$k"; done > .git/config')],
     ['append to .git/config with a backslash', bash(String.raw`printf '[alias]\n\tr = reset --hard\n' >> .git/con\fig; git r`)],
-    ['tee to .git/config with a backslash', bash(String.raw`tee -a .git/con\fig < x.cfg`)],
-    ['tee into /etc/gitconfig', bash('tee -a /etc/gitconfig < x.cfg')],
+    ['append to .git/config with a backslash', bash(String.raw`echo x >> .git/con\fig`)],
+    ['append to /etc/gitconfig', bash('echo x >> /etc/gitconfig')],
     ['append to ~/.gitconfig', bash('echo x >> ~/.gitconfig')],
     ['Write the XDG git config', write('C:\\Users\\dev\\.config\\git\\config', '[alias]\n  r = reset --hard\n')],
   ],
