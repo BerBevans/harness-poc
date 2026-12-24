@@ -113,16 +113,9 @@ function gitInvocation(tokens) {
 export const hasShortFlag = (args, letter) =>
   args.some(a => /^-[A-Za-z]+$/.test(a) && a.slice(1).includes(letter));
 
-// A link to a guarded file is a way to write it later, so ln's source counts too.
-const DELETES_OR_OVERWRITES_ALL_ARGS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln']);
-const COPIES_TO_LAST_ARG = new Set(['cp', 'install']);
-const EDITS_IN_PLACE = new Set(['sed', 'perl']);
-const GIT_SUBCOMMANDS_THAT_WRITE_PATHS = new Set(['checkout', 'restore', 'rm', 'mv']);
-const WRITING_PROGRAMS = new Set([...DELETES_OR_OVERWRITES_ALL_ARGS, ...COPIES_TO_LAST_ARG, ...EDITS_IN_PLACE, 'dd', 'git']);
-
-// The paths a simple command's words name as written, deleted or overwritten. Each command it
-// runs is checked, whatever wraps it.
-const wordWriteTargets = words => wrappedCommands(words).flatMap(([words, start]) => programWriteTargets(words, start));
+// The programs a role may run that change the files they name. No allow list names cp, mv, tee, sed and
+// the rest, or lets a command hold a substitution, a brace list or a variable in a path.
+const GIT_SUBCOMMANDS_THAT_WRITE_PATHS = new Set(['checkout', 'rm']);
 
 // The wrappers Claude Code skips when it matches an allow rule (code.claude.com/docs/en/permissions), so
 // an allowed `rm` stays allowed behind one. `values`: options taking a separate value; `skip`:
@@ -157,146 +150,32 @@ export function wrappedCommands(words) {
   return found;
 }
 
-// A command's operands, read two ways, since the hook can't see whether POSIXLY_CORRECT is set (from
-// env, export or the session). getopt: every word not starting with -, and every word after the
-// first -- (rm -- -x/../.git/config removes -x/../.git/config). POSIXLY_CORRECT: every word from
-// the first operand on (rm x -d/../.git/config). A lone - is an operand in both.
-const isOperand = word => word === '-' || !isOption(word);
-function operandReadings(args) {
-  const dashes = args.indexOf('--');
-  const getopt = dashes < 0 ? args.filter(isOperand) : [...args.slice(0, dashes).filter(isOperand), ...args.slice(dashes + 1)];
-  const first = args.findIndex(isOperand);
-  return { getopt, posix: first < 0 ? [] : args.slice(first) };
-}
-const operands = args => {
-  const { getopt, posix } = operandReadings(args);
-  return [...new Set([...getopt, ...posix])];
-};
-
-// The paths one command's words (from start on) name as written, deleted or overwritten, by program.
-// cp, install, mv and ln write into a folder named by -t or --target-directory (any unique prefix,
-// the value attached or the next word, or the rest of a cluster as in -vtDIR), or into the last
-// argument when it is a folder, each source under its own name: cp /tmp/x/.editorconfig . writes
-// ./.editorconfig. The hook can't tell whether the last argument is a folder, so it is read both
-// ways; a guarded file copied anywhere (cp global.json /tmp/x) reads as a write of its name too.
-// Other options take a value even when it starts with - (cp -S -t -t dir x sets the suffix to -t),
-// so no word is skipped as a value: every word after a -t spelling is a folder too, and so is the
-// last argument whatever -t spellings there are (cp -S -t foo /tmp/config .git writes .git/config).
-// Each source goes into every folder, since some guards need the folder and the name together
-// (.git/config); a decoy can put the real folder anywhere. getopt permutes, so the last operand
-// may sit before trailing options (cp x .git -S y copies into .git); it is then a plain word
-// directly before an option, so each such word is a folder too. After --, every word is an
-// operand, even one starting with - (cp x -- -d/../.git), and with POSIXLY_CORRECT set (from env,
-// export or the session, so not something to look for) so is every word from the first operand on
-// (cp x -d/../.git): both readings count. More than MAX_TARGET_FOLDERS folders the
-// command could write into fail closed (a real one names one or two), which keeps it linear.
-const INTO_FOLDER = new Set(['cp', 'install', 'mv', 'ln']);
-const MAX_TARGET_FOLDERS = 8;
-function folderWrites(args) {
-  const folders = [];
-  const sources = [];
-  let afterDashes = false;
-  let previousPlain = null;
-  for (let i = 0; i < args.length; i++) {
-    const word = args[i];
-    if (!afterDashes && word === '--') { afterDashes = true; continue; }
-    if (afterDashes || isOperand(word)) {
-      sources.push(word);
-      previousPlain = word;
-      continue;
-    }
-    if (previousPlain !== null) folders.push(previousPlain);
-    previousPlain = null;
-    const long = word.match(/^--(t[a-z-]*)(?:=([\s\S]*))?$/);
-    const short = word.match(/^-[a-zA-Z]*?t([\s\S]*)$/);
-    const folder = long && 'target-directory'.startsWith(long[1]) ? long[2] ?? args[i + 1] : short ? short[1] || args[i + 1] : undefined;
-    if (folder !== undefined) folders.push(folder);
-  }
-  const posixOperands = operandReadings(args).posix;
-  if (sources.length > 1) folders.push(sources.at(-1));
-  if (posixOperands.length > 1) folders.push(posixOperands.at(-1));
-  sources.push(...posixOperands.filter(word => isOption(word)));
-  const distinct = [...new Set(folders)];
-  if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
-  const name = source => source.replace(/\/+$/, '').split('/').pop();
-  const names = [...new Set(sources.map(name))];
-  // One cp past the per-call cap fails here, before its pairs are built (eight folders of short
-  // names would otherwise overflow the stack when the targets are spread into a list).
-  if (distinct.length * names.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
-  return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/\/+$/, '')}/${n}`))];
-}
-
-const isInPlaceOption = word => /^(-[A-Za-z]*i|--in-place)/.test(word);
-
+// Every word counts as a path, options too: `rm -f` names no guarded file, and after -- a word starting
+// with - is one (rm -- -x/../global.json).
 function programWriteTargets(words, start) {
-  const targets = [];
   const program = programName(words[start]);
-  if (!WRITING_PROGRAMS.has(program)) return targets;
   const args = words.slice(start + 1);
-  const plainArgs = operands(args);
-
-  if (DELETES_OR_OVERWRITES_ALL_ARGS.has(program)) targets.push(...plainArgs);
-  if (COPIES_TO_LAST_ARG.has(program)) {
-    for (const reading of Object.values(operandReadings(args))) if (reading.length > 1) targets.push(reading.at(-1));
-  }
-  if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
-  if (EDITS_IN_PLACE.has(program) && args.some(isInPlaceOption)) targets.push(...plainArgs);
-  if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
-  if (program === 'git') {
-    const git = gitInvocation(args);
-    // git also ends options at --end-of-options.
-    const gitArgs = git.args.map(a => (a === '--end-of-options' ? '--' : a));
-    if (GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand)) targets.push(...operands(gitArgs));
-  }
-
-  return targets;
+  if (program === 'rm') return args;
+  if (program !== 'git') return [];
+  const git = gitInvocation(args);
+  return GIT_SUBCOMMANDS_THAT_WRITE_PATHS.has(git.subcommand) ? git.args : [];
 }
 
 // Redirections that write to a file (>&2 copies a descriptor and >&- closes one).
 const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '>&', '<>']);
 const isNullDevice = target => target === '/dev/null';
 
-/** A word, and each part of a brace list or ${name:-default} in it: {a,src/.env} names src/.env. */
-export function braceParts(word) {
-  if (!word.includes('{')) return [word];
-  const parts = word.split(/[{},]/).filter(Boolean);
-  return [word, ...parts, ...parts.map(part => part.replace(/^\w+:?[-=+]/, '')).filter(Boolean)];
-}
-
-// What a writing command's substitutions print isn't known, so every word inside one counts as a
-// path it could write: rm $(git ls-files .github).
-const SUBSTITUTION = /[$<>]\(|`/;
-// Naming a writing command is enough, since a substitution can hide the only target: rm -f$(echo ' ' x).
-const namesWriter = words =>
-  words.some(w => [DELETES_OR_OVERWRITES_ALL_ARGS, COPIES_TO_LAST_ARG, GIT_SUBCOMMANDS_THAT_WRITE_PATHS].some(set => set.has(programName(w)))) ||
-  (words.some(w => EDITS_IN_PLACE.has(programName(w))) && words.some(isInPlaceOption));
-const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
-
 /**
- * The bash parser's reading of the write targets: every simple command's writing redirections (>| and
- * >&file included), its words by program and the words inside their substitutions.
- * Nothing for a command the parser can't read (the guard denies such bash).
+ * The paths a command writes, overwrites or deletes, each once: every simple command's writing
+ * redirections (>| and >&file included) and what rm, git rm and git checkout name. Nothing for a
+ * command the parser can't read (the guard denies such bash).
  */
-function parsedWriteTargets(command) {
-  return (parse(command).commands ?? []).flatMap(c => {
-    const words = c.words.map(w => w.value);
-    const redirects = c.redirects
-      .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
-      .map(r => r.target);
-    const written = wordWriteTargets(words);
-    return [...redirects.map(t => t.value), ...written,
-      ...substitutedTexts([...redirects, ...(written.length > 0 || namesWriter(words) ? c.words : [])])];
-  }).filter(target => !isNullDevice(target));
-}
-
-// Every rule looks each target up on disk, so past MAX_WRITE_TARGETS distinct targets (more than a
-// 32 KB rm of the shortest distinct names gives) the command fails closed rather than run long: copies
-// into several folders multiply (each name in each folder), and several such cp commands add up.
-const MAX_WRITE_TARGETS = 16384;
-
-/** The paths a command writes, overwrites or deletes, each once. */
 export function commandWriteTargets(command) {
-  const targets = [...new Set(parsedWriteTargets(command).flatMap(braceParts))];
-  if (targets.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
-  return targets;
+  const targets = (parse(command).commands ?? []).flatMap(c => [
+    ...c.redirects
+      .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
+      .map(r => r.target.value),
+    ...wrappedCommands(c.words.map(w => w.value)).flatMap(([words, start]) => programWriteTargets(words, start)),
+  ]);
+  return [...new Set(targets)].filter(target => !isNullDevice(target));
 }

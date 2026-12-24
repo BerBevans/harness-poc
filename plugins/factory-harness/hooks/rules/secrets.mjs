@@ -4,7 +4,7 @@
 // every comment on the issue, so both count as secrets.
 
 import { baseName, expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import { braceParts, gitInvocations, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands } from '../lib/command.mjs';
+import { gitInvocations, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const SECRET_FILE_NAMES = new Set(['.git-credentials', '.netrc', '_netrc']);
@@ -111,7 +111,7 @@ function pathCandidates(token) {
 // paths. Text containing spaces, such as a commit message, is prose rather than a path.
 function secretPathInCommand(command, context, cwd) {
   const { home } = context;
-  const candidates = new Set(parsedTexts(command).filter(t => !/\s/.test(t)).flatMap(braceParts).flatMap(pathCandidates));
+  const candidates = new Set(parsedTexts(command).filter(t => !/\s/.test(t)).flatMap(pathCandidates));
   for (const candidate of candidates) {
     if (pathForms(candidate, context, cwd).some(p => isSecretPath(p, home))) return candidate;
   }

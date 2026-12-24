@@ -34,33 +34,6 @@ test('the limit counts bytes, not characters', () => {
 // Shapes that were quadratic before: a run of wrappers or arguments took 7-16 s at this size, and a
 // long `rm a.cs a.cs ...` about 70 s (the suppressions rule scanned the command once per target).
 // The real context resolves every path on disk, so its cost is measured too.
-test('too many copy folders or paths to check fail closed, quickly', () => {
-  const start = performance.now();
-  // More than 8 folders a command could copy into fail closed; the same one named again counts once.
-  const folders = n => 'cp' + Array.from({ length: n }, (_, i) => ` -tx${i}`).join('') + ' a';
-  assert.doesNotThrow(() => evaluate(bash(folders(8)), fakeContext()));
-  assert.throws(() => evaluate(bash(folders(9)), fakeContext()), /more than 8 folders it could copy into/);
-  assert.doesNotThrow(() => evaluate(bash('cp' + ' -tx'.repeat(9) + ' a'), fakeContext()));
-  // Many distinct paths to check fail closed too, quickly, in one cp or across several.
-  let names = 'cp';
-  for (let i = 0; names.length < MAX_COMMAND_BYTES - 20; i++) names += ` x${i}`;
-  const manyStart = performance.now();
-  assert.throws(() => evaluate({ ...bash(names.slice(0, -20) + ' -tx -ty -tz'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
-  const several = Array.from({ length: 5 }, (_, k) => 'cp ' + Array.from({ length: 1850 }, (_, i) => i.toString(36)).join(' ') + ['a', 'b', 'c', 'd', 'e', 'f'].map(f => ` -t${k}${f}`).join('') + ';').join(' ');
-  assert.ok(Buffer.byteLength(several) <= MAX_COMMAND_BYTES);
-  // One cp with eight folders of the shortest names.
-  // Upper case, leaving out CMD (the windows-programs rule ignores case), so no name is a program
-  // another rule denies first.
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-  const short = [...alphabet, ...[...alphabet].flatMap(a => [...alphabet].map(b => a + b)), ...[...alphabet].flatMap(a => [...alphabet].flatMap(b => [...alphabet].map(c => a + b + c)))].filter(n => n !== 'CMD');
-  let one = 'cp';
-  for (const n of short) { if (`${one} ${n} -t1 -t2 -t3 -t4 -t5 -t6`.length > MAX_COMMAND_BYTES) break; one += ` ${n}`; }
-  assert.throws(() => evaluate({ ...bash(one + ' -t1 -t2 -t3 -t4 -t5 -t6'), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
-  assert.throws(() => evaluate({ ...bash(several), cwd: process.cwd() }, createContext({})), /more than 16384 paths to check/);
-  assert.ok(performance.now() - manyStart < 4000);
-  assert.ok(performance.now() - start < 4000);
-});
-
 test('the longest commands the guard reads finish well inside the hook timeout', () => {
   const fill = (prefix, unit, suffix = '') =>
     prefix + unit.repeat(Math.floor((MAX_COMMAND_BYTES - prefix.length - suffix.length) / unit.length)) + suffix;
@@ -68,13 +41,9 @@ test('the longest commands the guard reads finish well inside the hook timeout',
   for (let i = 0; distinct.length < MAX_COMMAND_BYTES - 10; i++) distinct += ` x${i}`;
   const shapes = [
     fill('', 'nohup ', 'rm x'), fill('', 'nice -n 5 ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
-    fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'), fill('echo', ' sh -c'),
-    fill('echo', " 'a'"), fill('echo', ' $(a)'), fill('rm', ' $(a)'), fill('rm {', '-'), fill('rm {', 'a,'), fill('rm', ' {a,b}'),
-    fill('', 'command ', 'echo x'), fill('', 'command -p ', 'echo x'), fill('', 'command ', 'claude -p go'),
-    fill('', 'env -u x ', 'claude -p go'),
-    // Each source into the last argument as a folder, and many -t folders.
-    fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' x', ' -tx -ty'), fill('cp x', ' -v'),
-    distinct.replace(/^rm/, 'cp'),
+    fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'),
+    fill('echo', " 'a'"), fill('echo', ' $(a)'), fill('rm', ' $(a)'),
+    fill('', 'command ', 'echo x'), fill('', 'command -p ', 'echo x'),
   ];
   for (const [name, context] of [['fake', fakeContext()], ['real', createContext({})]]) {
     for (const command of shapes) {
