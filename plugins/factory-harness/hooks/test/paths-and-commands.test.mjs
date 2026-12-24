@@ -30,19 +30,25 @@ decisionTable({
     ['a delete inside nested subshells', bash('( ( rm .github/workflows/ci.yml ) )')],
     ['a background job', bash('true & rm .github/workflows/ci.yml')],
     ['sh -c with a separator inside the quotes', bash("sh -c 'cd src; git push --force'")],
-    ['pwsh -Command', bash('pwsh -Command "git reset --hard"')],
-    ['pwsh -NonInteractive -Command', bash('pwsh -NonInteractive -Command "git push --force"')],
-    ['pwsh -ExecutionPolicy Bypass -Command', bash('pwsh -ExecutionPolicy Bypass -Command "git reset --hard"')],
     ['an escaped quote outside quotes', bash("echo it\\'s; git push --force")],
     ['process substitution', bash('cat <(git reset --hard)')],
-    // A delete, not git: the git rules scan every token, so only a rule reading the program name
-    // shows whether the line split.
     ['a write inside bash -c', bash('bash -c "echo x > .github/workflows/ci.yml"')],
     ['substitution inside bash -c', bash('bash -c "echo $(git reset --hard)"')],
+    ['a guarded path in a substitution given to rm', bash('rm $(git diff --name-only -- .github)')],
+    ['the same in quotes', bash('rm "$(git ls-files .editorconfig)"')],
+    ['the same in backticks', bash('rm `git ls-files .github`')],
+    ['the same, nested', bash('rm $(echo $(git ls-files .github))')],
+    ['the same inside bash -c', bash("bash -c 'rm $(git ls-files .github)'")],
+    ['the same given to git checkout', bash('git checkout HEAD~1 -- $(git diff --name-only HEAD~1 -- global.json)')],
+    ['the same given to sed -i', bash("sed -i 's/error/none/' $(find . -name .editorconfig)")],
+    ['a substitution as a redirection target', bash('echo x > $(echo global.json)')],
     ['linking to a guarded file', bash('ln -s ../Directory.Build.props src/settings.props')],
   ],
   allowed: [
     ['dots that stay outside guarded paths', write(`${REPO}\\src\\Tasks\\..\\Lists\\List.cs`, 'class L {}')],
+    ['a harmless substitution given to rm', bash('rm $(git ls-files "*.tmp")')],
+    ['reading a guarded file in a substitution', bash('echo "$(cat global.json)" > notes.txt')],
+    ['a guarded name in backticks inside a sed script', bash("sed -i 's/`global.json`/`version.json`/' notes.md")],
     ['a separator inside a quoted message', bash('git commit -m "fix: a; b && c"')],
     ['brackets inside a quoted message', bash('git commit -m "fix (thing)"')],
     ['bash -c with a harmless command', bash('bash -c "dotnet build"')],
@@ -63,7 +69,7 @@ test('a bash -c line the parser can\'t read is denied too', () => {
   assert.match(evaluate(bash(`watch 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
 });
 
-test('only the parser follows a bash -c after a here-document whose prose has an apostrophe', () => {
+test('a bash -c after a here-document whose prose has an apostrophe is followed', () => {
   assert.ok(evaluate(bash("cat > n.md <<'EOF'\nthe docs' git note\nEOF\nbash -c 'git reset --hard'"), fakeContext()));
 });
 

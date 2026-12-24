@@ -107,7 +107,8 @@ function pathCandidates(token) {
   return afterEquals.flatMap(t => [t, t.slice(t.indexOf('@') + 1)]).filter(Boolean);
 }
 
-// Every word in the command that could be a path, as bash reads it, checked against the secret paths. Text containing spaces, such as a commit message, is prose rather than a path.
+// Every word in the command that could be a path, as bash reads it, checked against the secret
+// paths. Text containing spaces, such as a commit message, is prose rather than a path.
 function secretPathInCommand(command, context, cwd) {
   const { home } = context;
   const candidates = new Set(parsedTexts(command).filter(t => !/\s/.test(t)).flatMap(pathCandidates));

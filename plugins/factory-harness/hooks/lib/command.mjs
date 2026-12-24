@@ -534,19 +534,27 @@ function programWriteTargets(words, start) {
 const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '>&', '<>']);
 const isNullDevice = target => target === '/dev/null';
 
+// What a writing command's substitutions print isn't known, so every word inside one counts as a
+// path it could write: rm $(git ls-files .github).
+const SUBSTITUTION = /[$<>]\(|`/;
+const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
+
 /**
  * The bash parser's reading of the write targets: every simple command at any depth, its writing
- * redirections (>| and >&file included) and its words by program, following bash -c lines.
+ * redirections (>| and >&file included), its words by program and the words inside their
+ * substitutions, following bash -c lines.
  * Nothing for a command the parser can't read (the guard denies such bash).
  */
 function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   return (parse(command).commands ?? []).flatMap(c => {
     const words = c.words.map(w => w.value);
-    const redirected = c.redirects
+    const redirects = c.redirects
       .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
-      .map(r => r.target.value);
-    return [...redirected, ...wordWriteTargets(words),
+      .map(r => r.target);
+    const written = wordWriteTargets(words);
+    return [...redirects.map(t => t.value), ...written,
+      ...substitutedTexts([...redirects, ...(written.length > 0 ? c.words : [])]),
       ...unreadLines(words, seen).flatMap(line => parsedWriteTargets(line, depth + 1, seen))];
   }).filter(target => !isNullDevice(target));
 }
