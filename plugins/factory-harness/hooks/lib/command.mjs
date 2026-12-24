@@ -3,10 +3,6 @@
 
 import { parseShell } from './shell-parse.mjs';
 
-// Shells whose -c argument is itself a command line.
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
-const MAX_DEPTH = 4;
-
 // bash's $'...' escapes: \n and the like, \xHH, \uHHHH, \UHHHHHHHH and octal \NNN.
 const ANSI_ESCAPES = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
 export const ansiC = body => body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|[0-7]{1,3}|[\s\S])/g,
@@ -14,7 +10,6 @@ export const ansiC = body => body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4
     : /^[0-7]/.test(e) ? String.fromCharCode(parseInt(e, 8)) : ANSI_ESCAPES[e] ?? e);
 
 const isOption = token => /^-/.test(token);
-const isEnvAssignment = token => /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 
 // "/usr/bin/git" -> "git"
 export const programName = word => word.split('/').pop().toLowerCase();
@@ -26,10 +21,9 @@ export const invocationsOf = (command, program) => parsedCommandWords(command)
   .map(([words, index]) => words.slice(index + 1));
 
 /**
- * Bash's own reading of the command: every simple command at any depth, as the words bash passes
- * (quotes removed, $'...' decoded), following `bash -c '...'` and the like.
- * Nothing for a line the parser can't read (parseError says why, and the guard denies such bash);
- * nesting deeper than MAX_DEPTH throws, so the guard fails closed.
+ * Bash's own reading of the command: every simple command, as the words bash passes (quotes removed,
+ * $'...' decoded). Nothing for a line the parser can't read (parseError says why, and the guard
+ * denies such bash).
  */
 export const parsedCommandWords = command => parsedCommands(command).map(c => c.words);
 
@@ -37,57 +31,25 @@ export const parsedCommandWords = command => parsedCommands(command).map(c => c.
  * The same reading with each simple command's assignments (`NAME=value`) and redirection targets
  * as well as its words. Here-document delimiters aren't targets; their bodies are data.
  */
-export function parsedCommands(command, depth = 0, seen = new Set()) {
-  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
-  const { commands } = parse(command);
-  return (commands ?? []).flatMap(c => {
-    const words = c.words.map(w => w.value);
-    const assignments = c.assignments.map(a => `${a.name}=${a.value.value}`);
-    const redirectTargets = c.redirects.filter(r => !r.heredoc).map(r => r.target.value);
-    return [{ words, assignments, redirectTargets },
-      ...unreadLines(words, seen).flatMap(line => parsedCommands(line, depth + 1, seen))];
-  });
-}
+export const parsedCommands = command => (parse(command).commands ?? []).map(c => ({
+  words: c.words.map(w => w.value),
+  assignments: c.assignments.map(a => `${a.name}=${a.value.value}`),
+  redirectTargets: c.redirects.filter(r => !r.heredoc).map(r => r.target.value),
+}));
 
 /**
- * The words bash reads outside any simple command (for and case lists, [[ ]], array values), at
- * every depth: data rather than commands, but text a command can act on.
+ * Every word, assignment and redirection target in bash's reading, for the rules that scan text, with
+ * the words outside any simple command (for and case lists, [[ ]], array values): data, but text a
+ * command can act on.
  */
-function parsedData(command, depth = 0, seen = new Set()) {
-  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
-  const { commands, data } = parse(command);
-  return [...(data ?? []).map(w => w.value),
-    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(line => parsedData(line, depth + 1, seen)))];
-}
-
-/** Every word, assignment, redirection target and data word in bash's reading, for the rules that scan text. */
 export const parsedTexts = command =>
-  [...parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]), ...parsedData(command)];
+  [...parsedCommands(command).flatMap(c => [...c.words, ...c.assignments, ...c.redirectTargets]), ...(parse(command).data ?? []).map(w => w.value)];
 
-/**
- * The constructs that leave something running after bash returns or alongside the command (&, coproc,
- * <(...), >(...)), in the command and in every bash -c line inside it.
- */
-export function asynchronousParts(command, depth = 0, seen = new Set()) {
-  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
-  const { commands, asynchronous } = parse(command);
-  return [...(asynchronous ?? []),
-    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(line => asynchronousParts(line, depth + 1, seen)))];
-}
+/** The constructs that leave something running after bash returns or alongside the command (&, coproc, <(...), >(...)). */
+export const asynchronousParts = command => parse(command).asynchronous ?? [];
 
-/** Why the bash parser can't read the command, or a bash -c line inside it, or null when it can. */
-export function parseError(command, depth = 0, seen = new Set()) {
-  if (depth > MAX_DEPTH) return `the command nests commands more than ${MAX_DEPTH} deep`;
-  const { commands, error } = parse(command);
-  if (error) return error;
-  for (const c of commands ?? []) {
-    for (const line of unreadLines(c.words.map(w => w.value), seen)) {
-      const nested = parseError(line, depth + 1, seen);
-      if (nested) return nested;
-    }
-  }
-  return null;
-}
+/** Why the bash parser can't read the command, or null when it can. */
+export const parseError = command => parse(command).error ?? null;
 
 // Each rule parses the same command, so the parser's result is kept for the last few commands.
 const parsed = new Map();
@@ -100,77 +62,6 @@ function parse(command) {
     } catch (error) { parsed.set(command, { error: error.message }); }
   }
   return parsed.get(command);
-}
-
-// The command lines given to a shell's -c (anywhere in a short-option cluster: bash -lc, sh -ec), and
-// those that string runners give to a shell.
-function nestedShellCommandLines(words) {
-  const shell = words.findIndex(w => SHELLS.has(programName(w)));
-  // bash -c -- 'cmd' runs cmd.
-  const args = shell < 0 ? [] : words.slice(shell + 1).filter(w => w !== '--');
-  const lines = args.filter((_, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(args[i - 1]));
-  return [...lines, ...wrappedCommands(words, true).flatMap(([all, start]) => stringRunnerLines(all, start))];
-}
-
-// The nested lines in a command's words that this reading hasn't read yet, at any depth. One line
-// can be reached through several (su -c x reads x as the -c value and as one of su's words, and
-// su -c' x' reaches the next level through both), and reading it each time would double the work
-// at every level.
-function unreadLines(words, seen) {
-  return nestedShellCommandLines(words).filter(line => !seen.has(line) && seen.add(line));
-}
-
-// Programs that hand a string to a shell, read where a command runs or, behind a program that
-// isn't a listed wrapper, as a later word. su, runuser, script and flock run their -c or --command
-// value (su's --session-command too): getopt permutes, so the option may come after the user or
-// the file, takes any unique prefix of the long name, and a cluster takes the rest of the word as
-// the value (su -lc 'cmd', script -qccmd). Every such option counts, so a cluster where an earlier
-// letter takes the value (su -sc) is read as well: an extra line only ever blocks more.
-// su and runuser also give the user's shell every word after the user name (the man page's
-// "additional arguments"), and bash -c runs its first word that isn't one of bash's own options,
-// so su root -c -- 'cmd' and su root -- -c -e -u 'cmd' run cmd. Past su's --, or with
-// POSIXLY_CORRECT set, those are bash's options, not su's, so no option table says which word runs:
-// every word of su and runuser is a line too (the user name and option values read as one-word
-// commands). runuser -u user -- cmd runs cmd itself, without a shell; a later word reads that.
-const COMMAND_OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock']);
-const COMMAND_OPTIONS = ['command', 'session-command'];
-function stringRunnerLines(all, start) {
-  const shell = programName(all[start]);
-  if (shell === 'watch') {
-    const line = watchLine(all, start);
-    return line === null ? [] : [line];
-  }
-  if (!COMMAND_OPTION_RUNNERS.has(shell)) return [];
-  const lines = [];
-  for (let i = start + 1; i < all.length; i++) {
-    const long = all[i].match(/^--([a-z-]+)(=[\s\S]*)?$/);
-    const short = all[i].match(/^-[a-zA-Z]*?c([\s\S]*)$/);
-    let line;
-    if (long && COMMAND_OPTIONS.some(o => o.startsWith(long[1]))) line = long[2] === undefined ? all[i + 1] : long[2].slice(1);
-    else if (short) line = short[1] || all[i + 1];
-    if (line !== undefined) lines.push(line);
-    if (shell === 'su' || shell === 'runuser') lines.push(all[i]);
-  }
-  return lines;
-}
-
-// watch joins the words after its options and gives them to sh -c; with -x it runs them itself, and
-// reading the joined line then too only blocks more. Its options (procps-ng 4): -n/--interval and
-// -q/--equexit take a value, -d/--differences an optional one in the same word, and option reading
-// stops at the first word that isn't one.
-function watchLine(all, start) {
-  let i = start + 1;
-  for (; i < all.length && /^-./.test(all[i]); i++) {
-    const word = all[i];
-    if (word === '--') { i++; break; }
-    if (word.startsWith('--')) {
-      if (!word.includes('=') && ['interval', 'equexit'].some(o => o.startsWith(word.slice(2)))) i++;
-      continue;
-    }
-    const letter = word.match(/[dnq]/)?.[0];
-    if (letter !== 'd' && letter !== undefined && word.indexOf(letter) === word.length - 1) i++;
-  }
-  return i < all.length ? all.slice(i).join(' ') : null;
 }
 
 // git's global options (git.c handle_options), kept the same as the workstation guard's lists, which
@@ -231,212 +122,39 @@ const WRITING_PROGRAMS = new Set([...DELETES_OR_OVERWRITES_ALL_ARGS, ...COPIES_T
 
 // The paths a simple command's words name as written, deleted or overwritten. Each command it
 // runs is checked, whatever wraps it.
-const wordWriteTargets = words => wrappedCommands(words, true).flatMap(([words, start]) => programWriteTargets(words, start));
+const wordWriteTargets = words => wrappedCommands(words).flatMap(([words, start]) => programWriteTargets(words, start));
 
-// Commands that run the command after their options, as the workstation guard lists them. `values`:
-// options taking a separate value; `skip`: positional words before the command (timeout's duration).
+// The wrappers Claude Code skips when it matches an allow rule (code.claude.com/docs/en/permissions), so
+// an allowed `rm` stays allowed behind one. `values`: options taking a separate value; `skip`:
+// positional words before the command (timeout's duration). No role may run any other wrapper, or a
+// shell, on a command line; the git-output-denied job in run-agent-check.yml proves it with the hooks out.
 const WRAPPERS = {
-  command: { values: [] }, builtin: { values: [] }, exec: { values: ['-a'] }, nohup: { values: [] }, time: { values: [] },
+  command: { values: [] }, builtin: { values: [] }, nohup: { values: [] }, time: { values: [] },
   nice: { values: ['-n', '--adjustment'] }, timeout: { values: ['-s', '--signal', '-k', '--kill-after'], skip: 1 },
-  stdbuf: { values: ['-i', '-o', '-e'] }, setsid: { values: [] }, env: { values: ['-u', '--unset', '-C', '--chdir', '-S', '--split-string'] },
-  sudo: { values: ['-u', '-g', '-C', '-D', '-h', '-p', '-r', '-t', '-U', '-T'] }, doas: { values: ['-u', '-C'] },
+  stdbuf: { values: ['-i', '-o', '-e'] },
   xargs: { values: ['-a', '-d', '-E', '-I', '-L', '-n', '-P', '-s', '--arg-file', '--delimiter', '--max-args', '--max-procs'] },
-  flock: { values: ['-w', '--timeout', '-E', '--conflict-exit-code'], skip: 1 },
 };
-
-// Many programs run the command after their options (ionice, taskset, chroot, strace, find -exec,
-// and an open list more), so behind any program that isn't a listed wrapper, a later word naming
-// one of these counts as a command too: programs that write files, print the environment or start
-// a nested Claude session, and the string runners (su -c, watch). The word is bare or a full
-// path (/bin/rm, ~/.local/bin/claude, claude's versions/<n> binary); a relative path isn't read.
-// Fails closed: `grep -rn rm .github`, `which claude` and `cd ~/src/claude` are read as commands,
-// deliberately. A bare env counts only before an option or an assignment, since a folder called env
-// (`rm -rf env`) is common. ps is left out: `docker ps --filter name=x` reads as ps e.
-const LATER_COMMANDS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln', 'cp', 'install',
-  'dd', 'sed', 'perl', 'git', 'printenv', 'env', 'claude', 'su', 'runuser', 'script', 'flock', 'watch']);
-const FULL_PATH = /^(?:\/|~\/|\$HOME\/|\$\{HOME\}\/)\S*$/;
-const CLAUDE_VERSIONS = /(^|\/)claude\/versions\/[^/]+$/;
-// The program a later word names, or null.
-function laterCommand(tokens, i) {
-  const word = tokens[i];
-  const fullPath = FULL_PATH.test(word);
-  if (fullPath && CLAUDE_VERSIONS.test(word)) return 'claude';
-  if (/[\s/]/.test(word) && !fullPath) return null;
-  const name = programName(word);
-  if (!LATER_COMMANDS.has(name)) return null;
-  return name !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '') ? name : null;
-}
-
-// One run per program name, so a long run of rm words stays linear: the first, whose arguments
-// include every later word. env's first and last are both followed as wrappers (the first is the
-// one that runs if the program before it runs its arguments; the last is the one most likely to
-// have nothing left to run), without this later-word scan again, which already covers their
-// words; every -S string after an env is read on its own as well.
-// The words after the program are read whole and, when find's -exec ends there (; or {} +), once
-// per section too, so a run ends where find's command does (find -exec cp x y ';' copies to y, not
-// to ;) and a harmless first -exec can't stand in for a later one. Reading the whole as well keeps
-// a ; that is only an argument (cp a ';' b) from hiding the rest. Each word is in one section.
-function laterCommands(tokens, start, budget) {
-  const words = tokens.slice(start + 1);
-  const found = sectionCommands(words, budget);
-  if (!words.some((w, i) => w === ';' || (w === '+' && words[i - 1] === '{}'))) return found;
-  let from = 0;
-  for (let i = 0; i <= words.length; i++) {
-    if (i < words.length && words[i] !== ';' && !(words[i] === '+' && words[i - 1] === '{}')) continue;
-    found.push(...sectionCommands(words.slice(from, i), budget));
-    from = i + 1;
-  }
-  return found;
-}
-
-function sectionCommands(words, budget) {
-  const runs = new Map();
-  let firstEnv = null;
-  const splits = [];
-  for (let i = 0; i < words.length; i++) {
-    if (firstEnv !== null) {
-      const split = envSplitString(words[i], words[i + 1]);
-      if (split !== null) {
-        spendSplit(budget);
-        splits.push(...wrappedCommands(envSplitWords(split), true, 0, budget));
-      }
-    }
-    const name = laterCommand(words, i);
-    if (!name) continue;
-    if (name === 'env' && firstEnv === null) firstEnv = i;
-    if (!runs.has(name) || name === 'env') runs.set(name, [words, i]);
-  }
-  const envRuns = firstEnv === null ? [] : [...new Set([firstEnv, runs.get('env')[1]])].flatMap(i => wrappedCommands(words, false, i, budget));
-  return [...[...runs].filter(([name]) => name !== 'env').map(([, run]) => run), ...envRuns, ...splits];
-}
 
 /**
  * The command a simple command runs, and the one each wrapper in front of it runs in turn, as
  * [words, start]: the command is words from start on. Positions, not copies, keep a long run of
- * wrappers linear. Every pass uses up at least one word, or swaps in env -S's words in front of the
- * rest (as env runs them), which come from a shorter string, so the loop ends; one budget of env -S
- * splits for the whole reading, nested readings included, bounds its cost. With
- * laterWords, a later word naming a program in LATER_COMMANDS behind a program that isn't a listed
- * wrapper counts too.
+ * wrappers linear.
  */
-export function wrappedCommands(tokens, laterWords = false, from = 0, budget = { splits: MAX_ENV_SPLICES }) {
+export function wrappedCommands(words) {
   const found = [];
-  let start = from;
-  for (;;) {
-    while (start < tokens.length && isEnvAssignment(tokens[start])) start++;
-    if (start >= tokens.length) break;
-    found.push([tokens, start]);
-    const name = programName(tokens[start]);
-    const wrapper = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : null;
-    if (!wrapper) {
-      if (laterWords) found.push(...laterCommands(tokens, start, budget));
-      break;
-    }
-    if (name === 'env') {
-      const [words, next] = envCommand(tokens, start + 1, budget);
-      tokens = words;
-      start = next;
-      continue;
-    }
+  for (let start = 0; start < words.length;) {
+    found.push([words, start]);
+    const name = programName(words[start]);
+    if (!Object.hasOwn(WRAPPERS, name)) break;
+    const wrapper = WRAPPERS[name];
     let i = start + 1;
-    while (i < tokens.length && tokens[i].startsWith('-')) {
-      if (tokens[i] === '--') { i++; break; }
-      i += wrapper.values.includes(tokens[i]) ? 2 : 1;
+    while (i < words.length && words[i].startsWith('-')) {
+      if (words[i] === '--') { i++; break; }
+      i += wrapper.values.includes(words[i]) ? 2 : 1;
     }
     start = i + (wrapper.skip ?? 0);
   }
   return found;
-}
-
-// env's options as GNU getopt reads them, and the command env runs, as [words, start]. In a cluster
-// -u and -C take the rest as their value (-uS unsets S); only S splits a string. A long option may
-// be any unique prefix (--un, --s=), and an = always attaches its value, even an empty one. -S's
-// words go in front of the words after it, and option reading carries on through them, as env does
-// (env -S 'rm -f' x runs rm -f x; env -S '-i claude'). Only a split copies the words, so a long run
-// of plain env options stays positional.
-// Each split copies the words after it, so many of them in one reading (env -S env -S env ..., or
-// env -S '-S-i -S-i ...') would be quadratic; real commands use one or two, and past the cap the
-// guard fails closed.
-const MAX_ENV_SPLICES = 32;
-function spendSplit(budget) {
-  if (--budget.splits < 0) throw new Error(`the command chains more than ${MAX_ENV_SPLICES} env -S strings`);
-}
-const ENV_LONG = ['ignore-environment', 'null', 'unset', 'chdir', 'split-string', 'debug', 'block-signal',
-  'default-signal', 'ignore-signal', 'list-signal-handling', 'help', 'version'];
-const ENV_LONG_VALUES = new Set(['unset', 'chdir', 'split-string']);
-function envCommand(tokens, from, budget) {
-  let head = [], h = 0, j = from;
-  const peek = () => (h < head.length ? head[h] : tokens[j]);
-  const take = () => (h < head.length ? head[h++] : tokens[j++]);
-  for (let word = peek(); word !== undefined && word.startsWith('-') && word !== '-'; word = peek()) {
-    take();
-    if (word === '--') break;
-    let split = null;
-    if (word.startsWith('--')) {
-      const name = word.slice(2).split('=')[0];
-      const value = word.includes('=') ? word.slice(word.indexOf('=') + 1) : undefined;
-      const matches = ENV_LONG.filter(o => o.startsWith(name));
-      const option = matches.includes(name) ? name : matches.length === 1 ? matches[0] : null;
-      const given = option && ENV_LONG_VALUES.has(option) && value === undefined ? take() ?? '' : value;
-      if (option === 'split-string') split = given;
-    } else {
-      const k = word.slice(1).search(/[uCS]/) + 1;
-      if (k > 0) {
-        const value = k + 1 < word.length ? word.slice(k + 1) : take() ?? '';
-        if (word[k] === 'S') split = value;
-      }
-    }
-    if (split !== null) {
-      spendSplit(budget);
-      head = [...envSplitWords(split), ...head.slice(h)];
-      h = 0;
-    }
-  }
-  if (peek() === '-') take();
-  return h < head.length ? [[...head.slice(h), ...tokens.slice(j)], 0] : [tokens, j];
-}
-
-// env -S's string split into words as env splits it (coreutils manual, "-S/--split-string
-// syntax"): spaces, tabs and \_ separate words outside quotes; single quotes keep everything but
-// \' and \; elsewhere \f \n \r \t \v \# \$ \_ \" \' \\ are decoded; \c outside quotes, or # at
-// the start of a word, ends the string. env rejects any other escape, so reading it as its letter
-// only over-reads. ${NAME} stays as written: env expands it when it runs.
-const ENV_ESCAPES = { f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '#': '#', $: '$', '"': '"', "'": "'", '\\': '\\' };
-function envSplitWords(string) {
-  const words = [];
-  let word = null, quote = null;
-  const add = text => { word = (word ?? '') + text; };
-  const end = () => { if (word !== null) words.push(word); word = null; };
-  for (let i = 0; i < string.length; i++) {
-    const ch = string[i];
-    if (quote === "'") {
-      if (ch === "'") quote = null;
-      else if (ch === '\\' && (string[i + 1] === "'" || string[i + 1] === '\\')) add(string[++i]);
-      else add(ch);
-    } else if (ch === '\\') {
-      const escape = string[++i] ?? '';
-      if (escape === 'c' && !quote) break;
-      if (escape === '_' && !quote) end();
-      else add(escape === '_' ? ' ' : ENV_ESCAPES[escape] ?? escape);
-    } else if (quote === '"' && ch === '"') quote = null;
-    else if (!quote && (ch === '"' || ch === "'")) { quote = ch; add(''); }
-    else if (!quote && /[ \t\n\r\v\f]/.test(ch)) end();
-    else if (!quote && ch === '#' && word === null) break;
-    else add(ch);
-  }
-  end();
-  return words;
-}
-
-// A loose reading of an env -S string, for words behind a program that isn't a listed wrapper,
-// where it can only add readings: -S or a cluster with S in it (-iS), and any prefix of
-// --split-string, attached or the next word.
-function envSplitString(option, next) {
-  const short = option.match(/^-[a-zA-Z0-9]*S(.*)$/s);
-  const long = option.match(/^--([a-z-]+)(?:=(.*))?$/s);
-  const attached = short ? short[1] : long && 'split-string'.startsWith(long[1]) ? long[2] ?? '' : null;
-  if (attached === null) return null;
-  return attached || next || '';
 }
 
 // A command's operands, read two ways, since the hook can't see whether POSIXLY_CORRECT is set (from
@@ -555,13 +273,11 @@ const namesWriter = words =>
 const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
 
 /**
- * The bash parser's reading of the write targets: every simple command at any depth, its writing
- * redirections (>| and >&file included), its words by program and the words inside their
- * substitutions, following bash -c lines.
+ * The bash parser's reading of the write targets: every simple command's writing redirections (>| and
+ * >&file included), its words by program and the words inside their substitutions.
  * Nothing for a command the parser can't read (the guard denies such bash).
  */
-function parsedWriteTargets(command, depth = 0, seen = new Set()) {
-  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
+function parsedWriteTargets(command) {
   return (parse(command).commands ?? []).flatMap(c => {
     const words = c.words.map(w => w.value);
     const redirects = c.redirects
@@ -569,8 +285,7 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
       .map(r => r.target);
     const written = wordWriteTargets(words);
     return [...redirects.map(t => t.value), ...written,
-      ...substitutedTexts([...redirects, ...(written.length > 0 || namesWriter(words) ? c.words : [])]),
-      ...unreadLines(words, seen).flatMap(line => parsedWriteTargets(line, depth + 1, seen))];
+      ...substitutedTexts([...redirects, ...(written.length > 0 || namesWriter(words) ? c.words : [])])];
   }).filter(target => !isNullDevice(target));
 }
 

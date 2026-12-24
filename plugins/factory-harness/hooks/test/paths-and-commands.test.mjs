@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createContext, evaluate, resolveLinks } from '../guard.mjs';
-import { commandWriteTargets, parseError, parsedCommandWords } from '../lib/command.mjs';
+import { commandWriteTargets } from '../lib/command.mjs';
 import { collapseDots } from '../lib/paths.mjs';
 
 decisionTable({
@@ -22,23 +22,17 @@ decisionTable({
     ['brace group', bash('{ git push --force; }')],
     ['command substitution', bash('echo $(git reset --hard)')],
     ['backticks', bash('echo `git push -f`')],
-    ['bash -c', bash('bash -c "git reset --hard"')],
-    ['bash -lc', bash('bash -lc "git reset --hard"')],
-    ['sh -ec reading a secret', bash("sh -ec 'cat .env'")],
     ['nested subshells', bash('(cd src && (git reset --hard))')],
     ['a subshell inside a group', bash('{ (git push --force); }')],
     ['a delete inside nested subshells', bash('( ( rm .github/workflows/ci.yml ) )')],
     ['a background job', bash('true & rm .github/workflows/ci.yml')],
-    ['sh -c with a separator inside the quotes', bash("sh -c 'cd src; git push --force'")],
     ['an escaped quote outside quotes', bash("echo it\\'s; git push --force")],
     ['process substitution', bash('cat <(git reset --hard)')],
-    ['a write inside bash -c', bash('bash -c "echo x > .github/workflows/ci.yml"')],
     ['substitution inside bash -c', bash('bash -c "echo $(git reset --hard)"')],
     ['a guarded path in a substitution given to rm', bash('rm $(git diff --name-only -- .github)')],
     ['the same in quotes', bash('rm "$(git ls-files .editorconfig)"')],
     ['the same in backticks', bash('rm `git ls-files .github`')],
     ['the same, nested', bash('rm $(echo $(git ls-files .github))')],
-    ['the same inside bash -c', bash("bash -c 'rm $(git ls-files .github)'")],
     ['the same given to git checkout', bash('git checkout HEAD~1 -- $(git diff --name-only HEAD~1 -- global.json)')],
     ['the same given to sed -i', bash("sed -i 's/error/none/' $(find . -name .editorconfig)")],
     ['a substitution as a redirection target', bash('echo x > $(echo global.json)')],
@@ -48,7 +42,6 @@ decisionTable({
     ['the same given to git restore', bash("git restore -q$(echo ' ' global.json)")],
     ['the same given to sed -i', bash("sed -i$(echo ' ' s/a/b/ .git/config)")],
     ['a substitution as the only word given to cp', bash('cp $(echo /tmp/x global.json)')],
-    ['bash -c --', bash("bash -c -- 'git reset --hard'")],
     ['a guarded path first in a brace list', bash('rm {src/global.json,a}')],
     ['a guarded path last in a brace list', bash('rm {a,src/global.json}')],
     ['a guarded name completed by a brace list', bash('git rm src/{a,global.json}')],
@@ -76,24 +69,6 @@ test('bash the parser can\'t read is denied with a rewrite hint', () => {
   const reason = evaluate(bash('echo "unterminated'), fakeContext());
   assert.match(reason, /couldn't read this command as bash \(unterminated double quote/);
   assert.match(reason, /Write it out plainly/);
-});
-
-test('a bash -c line the parser can\'t read is denied too', () => {
-  assert.match(evaluate(bash(`bash -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
-  assert.match(evaluate(bash(`sh -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
-  assert.match(evaluate(bash(`su -c 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
-  assert.match(evaluate(bash(`watch 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
-});
-
-test('a bash -c after a here-document whose prose has an apostrophe is followed', () => {
-  assert.ok(evaluate(bash("cat > n.md <<'EOF'\nthe docs' git note\nEOF\nbash -c 'git reset --hard'"), fakeContext()));
-});
-
-test('nesting too deep for the parser\'s reading makes the guard fail closed', () => {
-  let command = 'git status';
-  for (let i = 0; i < 6; i++) command = `bash -c ${JSON.stringify(command)}`;
-  assert.throws(() => parsedCommandWords(command), /nests commands more than 4 deep/);
-  assert.match(parseError(command), /nests commands more than 4 deep/);
 });
 
 test('collapseDots handles leading .., drive letters and the root', () => {

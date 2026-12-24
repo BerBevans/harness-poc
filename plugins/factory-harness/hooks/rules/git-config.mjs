@@ -72,7 +72,7 @@ export function check(change, context) {
   if (!change.command) return null;
 
   // The raw text, and every word as bash reads it (GIT''_CONFIG_COUNT, G\IT_CONFIG), assignments,
-  // redirection targets and bash -c lines included.
+  // and redirection targets included.
   const variable = [change.command, ...parsedTexts(change.command)].map(text => text.match(GIT_CONFIG_VARIABLE)).find(Boolean);
   if (variable) {
     return `Blocked: ${variable[0]} changes git's settings, and a factory run sets git's settings through the ` +

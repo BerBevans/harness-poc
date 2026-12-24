@@ -9,7 +9,7 @@ import { parsedCommandWords, parsedTexts, wrappedCommands } from '../lib/command
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 // A word naming one of these programs or scripts, by its last path part, is blocked wherever bash
-// reads it as a word, so a program started through find -exec, watch or a shell's -c line is caught too.
+// reads it as a word, so a program started through find -exec or watch is caught too.
 const WINDOWS_NAME = /^(?:(?:pwsh(?:-preview)?|powershell|cmd)(?:\.exe)?|.+\.(?:exe|ps1|psm1|bat|cmd))$/i;
 // A program run from a Windows drive, which WSL mounts under /mnt.
 const WINDOWS_DRIVE = /^\/mnt\/[a-z]\//i;

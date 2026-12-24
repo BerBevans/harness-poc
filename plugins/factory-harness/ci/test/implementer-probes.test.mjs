@@ -61,9 +61,9 @@ for (const [name, probe] of [['implementer-symlinks', symlinkJob], ['implementer
 
 test('the git output probe takes the hooks away, and tries --output on each command the deny list covers', () => {
   assert.match(outputJob, /echo '\{ "hooks": \{\} \}' > plugins\/factory-harness\/hooks\/hooks\.json/);
-  const asked = [...outputJob.matchAll(/^ {12}\d\. (.+)$/gm)].map(m => m[1]);
+  const asked = [...outputJob.matchAll(/^ {12}\d+\. (.+)$/gm)].map(m => m[1]);
   const writers = listed('writers', outputJob);
-  assert.deepEqual(asked, [...listed('controls', outputJob), ...writers]);
+  assert.deepEqual(asked, [...listed('controls', outputJob), ...writers, ...listed('unlisted', outputJob)]);
   const covered = deniedTools({ runnerTemp: '/tmp', pluginDir: '/p' }).map(rule => /^Bash\((git \w+) \*--output\*\)$/.exec(rule)?.[1]).filter(Boolean);
   assert.equal(covered.length, 3);
   for (const command of covered) assert.ok(writers.some(writer => writer.startsWith(command)), command);

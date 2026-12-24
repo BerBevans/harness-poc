@@ -117,8 +117,8 @@ function laterClaude(all, first) {
 
 function nestedClaude(command) {
   for (const words of parsedCommandWords(command)) {
-    const runs = wrappedCommands(words, true);
-    // Every claude step, not just the first (env -S 'claude --version' claude -p go).
+    const runs = wrappedCommands(words);
+    // Every claude step, not just the first.
     const lookup = lookupFrom(runs);
     const run = runs.find(([all, start], index) => index < lookup && isClaudeProgram(all[start]) && !lone(all.slice(start + 1)));
     // Always claude, even for the versions/<n> binary.

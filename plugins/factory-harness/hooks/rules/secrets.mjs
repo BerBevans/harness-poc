@@ -90,14 +90,14 @@ function printsVariables(program, args) {
 
 /**
  * True for printenv, env with no command to run, a shell built-in listing every variable, ps with
- * its environment option, whoever runs them (a full path, sudo, nohup, command).
+ * its environment option, whoever runs them (a full path, timeout, nohup, command).
  */
 function printsEnvironment(command) {
   const prints = ([all, start]) => {
     const program = programName(all[start]);
     return ENVIRONMENT_PRINTERS.has(program) && printsVariables(program, all.slice(start + 1));
   };
-  return parsedCommandWords(command).some(words => wrappedCommands(words, true).some(prints));
+  return parsedCommandWords(command).some(words => wrappedCommands(words).some(prints));
 }
 
 // A token's path readings: as written, after a name and = (an assignment, --env-file=.env, after

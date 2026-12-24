@@ -18,7 +18,6 @@ decisionTable({
     ['& inside a subshell', bash('(factory build &)')],
     ['& inside a brace group', bash('{ factory build & }')],
     ['& inside a command substitution', bash('echo $(factory build &)')],
-    ['& inside bash -c', bash(`bash -c 'factory build &'`)],
     ['a process substitution that the command can outlive', bash(': <(factory build)')],
     ['an output process substitution', bash('git log > >(cat)')],
     ['coproc', bash('coproc factory build')],

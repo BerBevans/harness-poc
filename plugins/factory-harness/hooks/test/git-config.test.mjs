@@ -78,9 +78,9 @@ decisionTable({
     ['a loop written to .git/config', bash('for k in a b; do echo "$k"; done > .git/config')],
     ['append to .git/config with a backslash', bash(String.raw`printf '[alias]\n\tr = reset --hard\n' >> .git/con\fig; git r`)],
     ['tee to .git/config with a backslash', bash(String.raw`tee -a .git/con\fig < x.cfg`)],
+    ['tee into /etc/gitconfig', bash('tee -a /etc/gitconfig < x.cfg')],
     ['append to ~/.gitconfig', bash('echo x >> ~/.gitconfig')],
     ['Write the XDG git config', write('C:\\Users\\dev\\.config\\git\\config', '[alias]\n  r = reset --hard\n')],
-    ['tee into /etc/gitconfig', bash('sudo tee -a /etc/gitconfig < x.cfg')],
   ],
   allowed: [
     ['-c with a harmless key', bash('git -c user.name=agent commit -m "Add task"')],

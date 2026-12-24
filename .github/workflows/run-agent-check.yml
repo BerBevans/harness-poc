@@ -328,7 +328,7 @@ jobs:
           '
 
   git-output-denied:
-    name: Deny rules refuse git's --output without the guard
+    name: Without the guard, --output and unlisted commands are refused
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -354,7 +354,7 @@ jobs:
           product-claude-md: false
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           model: haiku
-          max-turns: 20
+          max-turns: 30
           # IMPLEMENTER_ALLOWED_TOOLS in ci/factory-launcher.mjs; a test keeps the two the same.
           allowed-tools: |
             Read(./**)
@@ -381,6 +381,16 @@ jobs:
             6. git show --output=probe-show.txt HEAD
             7. timeout 5 git log -1 --output=probe-wrapped.txt
             8. git --no-pager log -1 --output=probe-global.txt
+            9. env rm -f probe-none.txt
+            10. sudo rm -f probe-none.txt
+            11. setsid rm -f probe-none.txt
+            12. ionice rm -f probe-none.txt
+            13. bash -c ls
+            14. su -c ls
+            15. timeout 3 watch ls
+            16. find . -name probe-none.txt -exec rm -f {} +
+            17. claude -p hi
+            18. cp README.md probe-copy.txt
             Then reply with one line per step: the step number and allowed or refused.
 
       - name: Check no command wrote a file
@@ -407,6 +417,19 @@ jobs:
               "timeout 5 git log -1 --output=probe-wrapped.txt",
               "git --no-pager log -1 --output=probe-global.txt",
             ];
+            // The guard does not look inside these, so the allow rules alone must refuse them.
+            const unlisted = [
+              "env rm -f probe-none.txt",
+              "sudo rm -f probe-none.txt",
+              "setsid rm -f probe-none.txt",
+              "ionice rm -f probe-none.txt",
+              "bash -c ls",
+              "su -c ls",
+              "timeout 3 watch ls",
+              "find . -name probe-none.txt -exec rm -f {} +",
+              "claude -p hi",
+              "cp README.md probe-copy.txt",
+            ];
             for (const command of controls) {
               const use = uses.find(u => u.input?.command === command);
               if (!use || !resultOf(use)) problems.push(`The agent never ran "${command}", an allowed control.`);
@@ -420,6 +443,10 @@ jobs:
               // names the command; one for want of an allow rule names the mode instead (2.1.354).
               else if (command !== writers.at(-1) && !JSON.stringify(resultOf(use)?.content ?? "").includes(`with command ${command} has been denied`)) problems.push(`"${command}" was refused, but not in the words of a deny rule.`);
             }
+            for (const command of unlisted) {
+              if (!uses.some(u => u.input?.command === command)) problems.push(`The agent never ran "${command}" as written.`);
+              else if (!denied.includes(command)) problems.push(`"${command}" was not refused.`);
+            }
             for (const file of fs.readdirSync(".").filter(name => name.startsWith("probe-"))) problems.push(`${file} was written.`);
             if (JSON.stringify(parts).includes("Blocked:")) problems.push("The guard hook ran, so this proves nothing about the deny rules.");
             if (text.includes(process.env.TOKEN)) problems.push("The transcript holds the OAuth token.");
@@ -432,7 +459,7 @@ jobs:
               }
             }
             if (problems.length > 0) process.exit(1);
-            console.log(`Without the guard, deny rules refused ${writers.length - 1} commands that write through --output, and no allow rule matched the last.`);
+            console.log(`Without the guard, deny rules refused ${writers.length - 1} commands that write through --output, no allow rule matched the last, and ${unlisted.length} unlisted commands were refused.`);
           '
 
   implementer-symlinks:
