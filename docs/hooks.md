@@ -79,21 +79,21 @@ jobs:
     name: Guardrail paths
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.32.0
+      - uses: <owner>/harness-poc/actions/guardrail-paths@v0.33.0
         with:
           exempt-user-ids: <your user ID>
   suppression-scan:
     name: Suppression scan
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/suppression-scan@v0.32.0
+      - uses: <owner>/harness-poc/actions/suppression-scan@v0.33.0
         with:
           exempt-user-ids: <your user ID>
   pr-size:
     name: PR size
     runs-on: ubuntu-latest
     steps:
-      - uses: <owner>/harness-poc/actions/pr-size@v0.32.0
+      - uses: <owner>/harness-poc/actions/pr-size@v0.33.0
         with:
           exempt-user-ids: <your user ID>
           override-user-ids: <your user ID>
@@ -103,7 +103,7 @@ jobs:
     permissions:
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/reset-overrides@v0.32.0
+      - uses: <owner>/harness-poc/actions/reset-overrides@v0.33.0
 ```
 
 - **Every read from the GitHub API is retried** after a 5xx, a 429 or a network failure, three times over about 17 seconds, then fails closed. Any other error status fails at once. Writes are not retried: one that errored may still have landed, and a retry could post a comment twice.
@@ -131,7 +131,7 @@ The holdout check is a job in the same `pull_request_target` workflow. It runs t
     timeout-minutes: 45
     permissions: {}
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-check@v0.32.0
+      - uses: <owner>/harness-poc/actions/holdout-check@v0.33.0
         with:
           holdout-repository: <owner>/<private repo>
           app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
@@ -175,7 +175,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/build-and-test@v0.32.0
+      - uses: <owner>/harness-poc/actions/build-and-test@v0.33.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -188,7 +188,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           global-json-file: global.json
-      - uses: <owner>/harness-poc/actions/mutation-test@v0.32.0
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.33.0
         with:
           solution: <solution>.slnx
           override-user-ids: <your user ID>
@@ -225,7 +225,7 @@ The integration tests copy `samples/consumer` into `.test-work/` and break it in
 Register the harness marketplace at a pinned tag and enable the plugin, then commit the `.claude/settings.json` it writes:
 
 ```sh
-claude plugin marketplace add <owner>/harness-poc#v0.32.0 --scope project
+claude plugin marketplace add <owner>/harness-poc#v0.33.0 --scope project
 claude plugin install factory-harness@factory-harness --scope project
 ```
 
@@ -241,7 +241,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - uses: actions/checkout@v7
   with:
     persist-credentials: false
-- uses: <owner>/harness-poc/actions/run-agent@v0.32.0
+- uses: <owner>/harness-poc/actions/run-agent@v0.33.0
   with:
     # The trusted commit the run starts from: the default branch for an issue, never a PR's merge commit.
     base-sha: ${{ github.sha }}
@@ -267,13 +267,13 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
   - **It never fails:** a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. With no file to open it gives only a notice: no agent ran, the agent's job has already said why it handed nothing over, or an earlier attempt kept the transcript and deleted the artifact.
   - **Where to look:** when the agent's run fails, the comment on the issue (the spec round's or the implementer's, including a fix run that changed nothing) and a failed review's job summary end with the object key the transcript should have, or, when the agent's job couldn't hand it over, say it wasn't kept. Only a key in the right shape is shown. A comment about a failed push or PR update has no note, since the run itself was checked. To read one, use `workstation/transcripts/fetch-transcript.mjs` with a read-only token.
   - Make the pair on your own machine: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem`, then `openssl pkey -in private.pem -pubout -out public.pem`. The public key goes in the repo variable `TRANSCRIPT_PUBLIC_KEY` and the private one in the secret `TRANSCRIPT_PRIVATE_KEY`; mixing them up would print the private key in the public log. Every repo that runs agents needs its own pair and the R2 secrets, including the private repo for hidden tests. Then delete both files: nothing else needs them, since R2 holds the transcripts unencrypted. To replace the pair, set both again while no agent is running.
-- **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): the agent still shares its runner with the steps that hold the keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
+- **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): outside `implementer.yml`, the agent still shares its runner with the steps that hold its role's keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
 - **It loads no settings files.** `--setting-sources ''` keeps out the user, project and local settings, so a checked-out `.claude/settings.json` can't add hooks (which would run with the step's environment, token included), `env` values that get past the telemetry strip, or allow rules that get past the fence. The plugin still loads from `--plugin-dir`. Claude Code's docs don't say this keeps out the worktree's `CLAUDE.md`, and they say a subfolder's loads as soon as the agent touches a file there, so before the agent starts `run-agent` fails the run if any `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in the worktree (any depth, any case, links included) differs from `base-sha` or isn't in it. These names are guardrail files, so the guard blocks an agent writing one and the CI path check fails the PR; code the agent builds can still write one mid-run, which the workflow refuses to push and CI fails (a known limit within the run itself). Any copy that matches the base commit still fails the run if it has an `@` import. `run-agent` also reads the root `CLAUDE.md` as committed at `base-sha`, with plumbing, ignoring system and global config, and appends it to the system prompt, so nothing a run commits or plants changes what the next run is told. No file, or a blank one, appends nothing; a link, a folder, a submodule, a NUL byte, an `@` import (which would pull in a file the agent can edit) or a file over 16 KiB fails the run. `product-claude-md: false` turns the appending off, as several of the check jobs do; the worktree check still runs, so every caller needs the repo checked out. The CODEOWNERS template owns the file, as it does the architecture document. The telemetry check job plants a hostile `.claude/settings.json` and fails if its hook runs or its prompt logging exports the canary.
 - **The event payload file is deleted before the agent starts,** because it holds every comment on the issue. Later steps must read event data from the `github` context.
 - **Check out with `persist-credentials: false`, and set no token in the job's `env`.** Otherwise the agent can read the token from `.git/config` or its environment.
 - **`issue` becomes `FACTORY_ISSUE`,** so a hook that blocks the agent tells it to comment on that issue and write a progress note.
 - **Telemetry is Claude Code's OpenTelemetry export of metrics, events and, with `otel-traces`, traces,** over OTLP/HTTP to `otel-endpoint`, and off when that's empty. The script sets every `OTEL_` variable itself and drops Claude Code's telemetry beta switches, including `BETA_TRACING_ENDPOINT`, so a job's `env` can't switch on prompts, tool content, responses, request bodies or traces, or send telemetry elsewhere. An inherited `TRACEPARENT` is dropped too. The resource attributes are `claude.origin` (always `factory`; local sessions send `wsl` or `admin`), `factory.role`, `factory.model` (the run's `model` input, or `default`), `factory.effort` (the `review` action's `effort` input, or `default` when none was given, as for every other action), `factory.harness_version` (the ref the caller pinned, such as a tag or commit, or `checkout` when the harness runs from a checkout), `factory.claude_code_version`, `factory.issue`, `github.repository` and `github.run_id`, so cost and tokens split by role, and by the model, effort and versions a run was started with. Claude Code's own `model` attribute is per request and includes its background Haiku calls. Keep the whole header, such as `Authorization=Basic%20<base64 of instance ID:token>` (the space percent-encoded or literal: `run-agent` URL-decodes header names and values, because Claude Code sends them as given and Grafana refuses `Basic%20`), in one secret so the log masks it, and use a token that can only write metrics, logs and traces: the agent's commands can see the environment. Metrics are exported with cumulative temporality: Claude Code defaults to delta, which Grafana Cloud discards. On a subscription token, `claude_code.cost.usage` is an estimate at API prices, not the bill.
-- **Traces join each run to its issue.** They are a beta feature of Claude Code, so check them whenever `CLAUDE_CODE_VERSION` moves. The `spec-agent`, `implement` and `review` actions send them when telemetry is on; the two hidden-test actions don't yet.
+- **Traces join each run to its issue.** They are a beta feature of Claude Code, so check them whenever `CLAUDE_CODE_VERSION` moves. The `spec-agent`, `implement` and `review` actions and `implementer.yml` send them when telemetry is on; the two hidden-test actions don't yet.
   - `ci/trace.mjs` hashes the product repo's name and the issue number into the trace ID, so every workflow works out the same one with nothing stored or passed on. A workflow in another repo names the product repo in `run-agent`'s `trace-repository`. A run with no issue number gets no trace.
   - Each agent run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
   - Sending a span never fails the job. A refusal is a warning in the log with the HTTP status, and most likely means the token can't write traces.
@@ -305,7 +305,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
         runs-on: ubuntu-latest
         timeout-minutes: 5
         steps:
-          - uses: <owner>/harness-poc/actions/trace-run@v0.32.0
+          - uses: <owner>/harness-poc/actions/trace-run@v0.33.0
             with:
               run-id: ${{ github.event.workflow_run.id || inputs.run-id }}
               run-attempt: ${{ github.event.workflow_run.run_attempt }}
@@ -335,7 +335,7 @@ Compiled code gets past the text fence: an MSBuild target, an analyser or a test
 - **The image is the product `Dockerfile`'s `build` stage,** which must be `FROM <registry>/dotnet/sdk:<tag>@sha256:<digest> AS build` with a tag that starts with the `global.json` version. Dockerfiles are guardrail files, and Dependabot's `sdk-and-images` group bumps the image and `global.json` together. With `CI` set, both files are read from `FACTORY_BASE_SHA`, which must be a full commit SHA, with `git cat-file`, ignoring system and global config and replace refs, never from the worktree. The wrapper refuses to run without it. Pin the multi-arch index digest, so the same pin runs on arm64 and x86_64.
 - **No host environment:** the container gets only `HOME` and `DOTNET_CLI_HOME` (both `/tmp`, since the caller's uid has no home in the image), the `DOTNET_` opt-outs and `NUGET_PACKAGES`. It has its own `/proc`, so no host process is visible. The network is on, so anything the container can read (the repo and `.git`) could be sent out. The checkout keeps no credentials (`persist-credentials: false`), so that's harmless unless the agent writes one into a file or a commit message, which only the guard's secrets rule stops. On a self-hosted runner, the container could also reach services on the host through the bridge.
 - **`.git` is mounted read-only,** so code can't plant a hook or config in the repo's own git folder. The rest of the repo is writable, so build output lands, and code could make a nested repo whose config names a command (`core.fsmonitor`, a clean filter) that host git runs when it looks inside. So after every run, before anything else can fail, the wrapper removes every `.git` under the repo but its own (folders, gitfiles and links, never following a link; a folder the code locked, there or inside a nested `.git`, gets its owner's full access first, which git doesn't track) and fails the run if it found one or couldn't search or remove something, which may then still be there. So a product can't use git submodules. It removes every symbolic link outside the repo's own `.git` the same way, bin/ and obj/ included, and fails the run naming them: a link lets a read that recurses through the checkout (`grep -R`) reach any host file, which the `implementer-symlinks` probe showed (Read and named-link reads were refused; `grep -R .` read canaries behind a link). Hard links aren't a route: the container can't see the host files one would point at. So a product can't commit symlinks either: a factory run would remove them and fail. `run-agent` also sets git settings for the agent and its hooks (below).
-- **The container is named and always removed,** even after the 30-minute timeout, so it can't keep writing to the worktree while later steps read it. The timeout sends SIGKILL to the docker CLI, which would otherwise pass a SIGTERM on to the container and wait for code that ignores it. A SIGKILL of the wrapper skips that clean-up, so the workflow checks that no `factory-dotnet-` container is running before it creates a token.
+- **The container is named and always removed,** even after the 30-minute timeout, so it can't keep writing to the worktree while later steps read it. The timeout sends SIGKILL to the docker CLI, which would otherwise pass a SIGTERM on to the container and wait for code that ignores it. A SIGKILL of the wrapper skips that clean-up, so the agent's job checks that no `factory-dotnet-` container is running before it hands the work over (or, in the old `implement` action, before it creates a token).
 - **It runs as the caller's user and group,** so files it writes aren't owned by root, with every capability dropped, `no-new-privileges`, a process limit and a read-only root filesystem with a tmpfs `/tmp`. Restore therefore downloads packages on every run. The worktree (`bin/`, `obj/` and anything a repo `nuget.config` points into it) is the only state shared between runs. The network stays on for restore.
 
 `ci/test/dotnet.test.mjs` proves it on a small pinned image through the wrapper's own code path: a canary in the host environment is missing from the container's environment and from every `/proc/*/environ`, a value the wrapper passes is present, only the container's processes are visible, files belong to the caller, writes to `.git` and to the image fail, and a link the container makes is gone when the wrapper returns, failing the run. A real `dotnet build` and `dotnet test` of the product passed through the wrapper on arm64 on 2026-11-22, read-only root included. Without Docker the test is skipped locally and fails in CI.
@@ -370,7 +370,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - id: spec
-        uses: <owner>/harness-poc/actions/spec-agent@v0.32.0
+        uses: <owner>/harness-poc/actions/spec-agent@v0.33.0
         with:
           owner-user-ids: <your numeric user ID>
           factory-app-slugs: <every factory App's slug, comma-separated>
@@ -381,7 +381,7 @@ jobs:
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
           transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
       - if: steps.spec.outputs.outcome == 'complete'
-        uses: <owner>/harness-poc/actions/holdout-request@v0.32.0
+        uses: <owner>/harness-poc/actions/holdout-request@v0.33.0
         with:
           holdout-repository: <owner>/<private repo>
           issue: ${{ steps.spec.outputs.issue }}
@@ -434,7 +434,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-draft@v0.32.0
+      - uses: <owner>/harness-poc/actions/holdout-draft@v0.33.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -488,7 +488,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: <owner>/harness-poc/actions/holdout-tests@v0.32.0
+      - uses: <owner>/harness-poc/actions/holdout-tests@v0.33.0
         with:
           product-repository: <owner>/<product repo>
           issue: ${{ inputs.issue }}
@@ -511,7 +511,14 @@ jobs:
 
 ## The implementer
 
-The `implement` action runs one implementer run on an issue: the trigger check, branch preparation, the agent, the checks, then the posting, with the implementer App's token created only after the agent and the test run have finished.
+The `implementer.yml` reusable workflow runs one implementer run on an issue. A product calls it from one short job, and it runs four of its own, so the job that runs the agent never holds a key that can push, post or store:
+
+| Job | What it does | Keys |
+|---|---|---|
+| `prepare` | the trigger check, the branch and the agent's input | none |
+| `agent` | the agent, the tests and the checks on what they left | the Claude and telemetry tokens |
+| `post` | checks the commits, then pushes, comments and removes `ready` | the implementer App's key |
+| `keep-transcript` | moves the encrypted transcript to R2 | the transcript's private key and the R2 token |
 
 ```yaml
 name: Implement
@@ -534,33 +541,45 @@ jobs:
     concurrency:
       group: implement-${{ github.event.issue.number }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.32.0
-        with:
-          owner-user-ids: <your numeric user ID>
-          factory-app-slugs: <every factory App's slug, comma-separated>
-          app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
-          app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
-          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
-
-  # and a keep-transcript job that needs implement, as for the reviewer, with role: implement
+    # The most any of its jobs asks for. With less, the run doesn't start.
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: <owner>/harness-poc/.github/workflows/implementer.yml@v0.33.0
+    with:
+      owner-user-ids: <your numeric user ID>
+      factory-app-slugs: <every factory App's slug, comma-separated>
+      app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
+      otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+      transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+    secrets:
+      app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+      transcript-private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}
+      r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+      r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+      r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+      r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
 - **Only the owner starts a run,** by applying `ready` to an issue the owner opened.
+- **`ci/implement-handover.mjs` carries the work between the jobs.** The branch and the commits travel as git bundles in one-day artifacts. Everything from the agent's job is untrusted, its outputs included: the starting commit and the issue come from `prepare`, and `post` checks the bundle, runs `git fsck` and makes the only checks of the commits that count, on the commit it pushes. Before the work is uploaded, the agent's job looks for secrets in it, its own tokens included, and if it finds one it hands over no work. `post` looks again, by shape only, since it doesn't hold those tokens.
+- **`post` runs however the agent's job ended,** so a timeout, a cancelled job or a failed check on what the agent left behind all get a comment on the issue.
+- **To run it again, apply `ready` again.** Re-running only the agent's job does nothing, because it would skip the decision whether to run. "Re-run all jobs" works only on an implement run whose issue still has `ready`. Re-running only `post`, after it failed say, posts the same work again, within the day its artifact lasts.
+- **The `implement` action is the old, single-job version.** It still works, so a product can move its pins first and its workflows after. Keep to that order: a `fix-trigger` older than v0.33.0 doesn't count `Fix / agent`, so its limit on attempts would stop working. The action will be removed.
 - **`ci/branch-prep.mjs` prepares the branch.** It resumes `factory/issue-<issue>` and merges main in as a merge commit, or starts the branch from main. It commits the spec copy when it changed and writes `.factory/run/input.md`, which says whether the owner approved the size (`size-approved`, checked by the trigger), moving the implementer's stop from 380 to above 400. A conflict, an issue with no spec or two spec copies stops the run before the agent with a fixed comment. The product must ignore `.factory/run/`.
 - **Two commits matter.** The main commit merged in is the trusted one: the hooks, the SDK image pin, the line count and the product's CLAUDE.md come from it. The commit after preparation is where the agent starts, and its commits must sit on top of it.
-- **The agent builds only through `factory`,** a fixed script that `ci/factory-launcher.mjs` writes outside the checkout, first on the agent's PATH. Its allow rules are `IMPLEMENTER_ALLOWED_TOOLS` in that file, and a test keeps the action's list the same.
-- **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the run before any later step runs host git. The App token isn't created either, because a changed hook may already have run on the host. Such a run ends loudly in Actions with `ready` left on, and posts nothing.
-- **The model and turn cap default to Sonnet 5.6 and 60,** as the design says. Every role's action names its model in full, because an alias such as `sonnet` can move to a new model when Claude Code is upgraded; `run-agent` itself leaves the model to its caller. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
+- **The agent builds only through `factory`,** a fixed script that `ci/factory-launcher.mjs` writes outside the checkout, first on the agent's PATH. Its allow rules are `IMPLEMENTER_ALLOWED_TOOLS` in that file, and a test keeps the workflow's list the same.
+- **`ci/implement-integrity.mjs` checks what the agent and the test run left.** A changed git config, hook, info file, shallow list or alternates, or a build container still running, fails the agent's job before any later step runs host git, because a changed hook may already have run on the host. No work is handed over, and `post`, on a clean machine, says so on the issue and removes the `ready` that started the run.
+- **The model and turn cap default to Sonnet 5.6 and 60,** as the design says. Every role's action or workflow names its model in full, because an alias such as `sonnet` can move to a new model when Claude Code is upgraded; `run-agent` itself leaves the model to its caller. Because the trusted commit is main, the Stop hook always builds and tests: the branch never equals main.
 - **`ci/implement-plan.mjs` decides and `ci/implement-post.mjs` acts.** The plan checks the commits and the agent's outputs. The post step pushes, opens or updates the PR, comments and removes `ready`. The PR's draft state follows the latest run.
 - **A `done` run's Scenarios list must cite tests that exist.** `ci/lib/scenario-citations.mjs` reads the PR description's Scenarios list, and every line must name in backticks, after its first ": ", at least one xUnit test method (`[Fact]` or `[Theory]`) in the committed head's C# files. A line with indented parts under it needn't cite one itself. A name that isn't a test method (a renamed test, a class), a line with no test, or no Scenarios list at all makes the PR a draft, and the comment names each line by number. The agent is told to run the same check on its worktree with `factory scenarios` before it ends; the plan step is there because it may not. It proves a cited test exists, not that its assertions prove the part: that is the reviewer's check. Known limit: Build stays green, so no fix run follows. When the tests exist, the owner corrects the description and marks the PR ready; re-applying `ready` reruns the implementer on finished work, so it is only for a part that has no test.
 - **Every comment the post step writes ends with a run marker,** `<!-- factory-run kind=implement outcome=done head=<sha> -->`: the run's kind, its outcome (`failed` when it didn't end validly) and the commit it pushed (`none` when it pushed nothing, or when the post step failed after pushing, so the loop never acts on that commit). Only the comment's last line counts, and the plan step refuses an agent comment holding anything like a marker, so the agent can't forge one. The fix loop's trigger reads it to tell whether the implementer pushed the PR's head and ended `done`.
-- **The implementer App needs Contents, Pull requests and Issues read and write.** The action asks its token for exactly those.
+- **The implementer App needs Contents, Pull requests and Issues read and write.** `post` asks its token for exactly those.
 
 ## The fix loop
 
@@ -603,7 +622,7 @@ jobs:
       notice: ${{ steps.decide.outputs.notice }}
     steps:
       - id: decide
-        uses: <owner>/harness-poc/actions/fix-trigger@v0.32.0
+        uses: <owner>/harness-poc/actions/fix-trigger@v0.33.0
         with:
           owner-user-ids: <your numeric user ID>
           implementer-app-slug: <the implementer App's slug>
@@ -612,7 +631,7 @@ jobs:
           loop: ${{ vars.FACTORY_FIX_LOOP }}
 
   fix:
-    # The trigger counts attempts by this name.
+    # The trigger counts attempts by this name: the agent's job runs as "Fix / agent".
     name: Fix
     needs: decide
     if: needs.decide.outputs.run == 'true'
@@ -620,26 +639,34 @@ jobs:
     concurrency:
       group: implement-${{ needs.decide.outputs.issue }}
       cancel-in-progress: false
-    runs-on: ubuntu-latest
-    timeout-minutes: 90
-    steps:
-      - uses: <owner>/harness-poc/actions/implement@v0.32.0
-        with:
-          mode: fix
-          fix-issue: ${{ needs.decide.outputs.issue }}
-          fix-head: ${{ needs.decide.outputs.head }}
-          build-run-id: ${{ github.event.workflow_run.id }}
-          build-run-attempt: ${{ github.event.workflow_run.run_attempt }}
-          owner-user-ids: <your numeric user ID>
-          factory-app-slugs: <every factory App's slug, comma-separated>
-          app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
-          app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
-          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
-
-  # and a keep-transcript job that needs fix, as for the reviewer, with role: fix
+    # The most any of its jobs asks for. With less, the run doesn't start.
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: <owner>/harness-poc/.github/workflows/implementer.yml@v0.33.0
+    with:
+      mode: fix
+      fix-issue: ${{ needs.decide.outputs.issue }}
+      fix-head: ${{ needs.decide.outputs.head }}
+      build-run-id: ${{ github.event.workflow_run.id }}
+      build-run-attempt: ${{ github.event.workflow_run.run_attempt }}
+      owner-user-ids: <your numeric user ID>
+      factory-app-slugs: <every factory App's slug, comma-separated>
+      app-client-id: ${{ vars.IMPLEMENTER_APP_CLIENT_ID }}
+      otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+      transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+    secrets:
+      app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+      transcript-private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}
+      r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+      r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+      r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+      r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 
   notice:
     # Not named Fix and outside the implementer's group: it posts a fixed comment and runs no agent.
@@ -649,7 +676,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: <owner>/harness-poc/actions/fix-notice@v0.32.0
+      - uses: <owner>/harness-poc/actions/fix-notice@v0.33.0
         with:
           issue: ${{ needs.decide.outputs.issue }}
           head: ${{ needs.decide.outputs.head }}
@@ -660,8 +687,8 @@ jobs:
           app-private-key: ${{ secrets.IMPLEMENTER_APP_PRIVATE_KEY }}
 ```
 
-- **`ci/fix-trigger.mjs` decides whether a failed Build starts a fix run**. It runs on `workflow_run`, so from main's copy of the workflow, and starts one only when Build failed on a pull request from `factory/issue-<n>` in the repo; the issue is open, the owner's, and without `ready`; its one open PR's head is the commit Build failed on; and the implementer App's latest run marker says it pushed that commit and ended `done`. Attempts are counted from the fix workflow's own runs since the owner last applied `ready`: every attempt of a job named `Fix` that a runner started, any conclusion, re-runs of that job included, so a run that posted nothing still counts, but re-running only another job, such as `keep-transcript`, doesn't. Nor does a run whose fix job was skipped (Build passed, or the trigger said no). No commit gets two, and an issue gets at most 2 until the owner re-applies `ready`. It fails closed when the runs list passes the 1,000 results the API returns. A `workflow_run` job's own head is main's commit, so the workflow must name each run `Fix <branch> at <PR head>`; it must also run the decision in a job before `Fix`, hold a concurrency group of its own per branch for the whole run, give the `Fix` job alone the implementer's group as well and have it check again that the issue hasn't got `ready` before it acts, and refuse a `Fix` job re-run on its own ("Re-run failed jobs" reuses the decision). The whole run must never hold the implementer's group: every Build completion starts one, and a newly pending run cancels the pending one before it, which could be the owner's `ready` run. `FACTORY_FIX_LOOP` is `on`, `off` or unset; anything else fails the run. Known limits: a Build that fails before the implementer's comment is posted starts nothing, and a flaky failure at a head that also passed still starts a fix run.
-- **The fix job checks again before it acts** (`fix-trigger.mjs recheck`, in place of the `ready` trigger): it stops on any re-run attempt, since "Re-run failed jobs" would reuse the decision; when the issue has `ready`, since the owner may have applied it while the job waited; when the PR has moved on from the commit Build failed on; and when the owner applied `ready` after Build failed, since that run may have gone first while the job waited. Then it runs as an implementer run does, resuming the branch and merging main in.
+- **`ci/fix-trigger.mjs` decides whether a failed Build starts a fix run**. It runs on `workflow_run`, so from main's copy of the workflow, and starts one only when Build failed on a pull request from `factory/issue-<n>` in the repo; the issue is open, the owner's, and without `ready`; its one open PR's head is the commit Build failed on; and the implementer App's latest run marker says it pushed that commit and ended `done`. Attempts are counted from the fix workflow's own runs since the owner last applied `ready`: every attempt of a job named `Fix / agent` (or `Fix`, from the old action) that a runner started, any conclusion, so one that posted nothing still counts, but re-running only another job, such as `keep-transcript`, doesn't. Nor does a run whose `Fix / agent` (or old `Fix`) job never started: Build passed, the trigger said no or, with `implementer.yml`, the second check said no or `prepare` stopped the run. No commit gets two, and an issue gets at most 2 until the owner re-applies `ready`. It fails closed when the runs list passes the 1,000 results the API returns. A `workflow_run` job's own head is main's commit, so the workflow must name each run `Fix <branch> at <PR head>`; it must also run the decision in a job before `Fix`, hold a concurrency group of its own per branch for the whole run, give the `Fix` job alone the implementer's group as well and have it check again that the issue hasn't got `ready` before it acts, and refuse a `Fix` job re-run on its own ("Re-run failed jobs" reuses the decision). The whole run must never hold the implementer's group: every Build completion starts one, and a newly pending run cancels the pending one before it, which could be the owner's `ready` run. `FACTORY_FIX_LOOP` is `on`, `off` or unset; anything else fails the run. Known limits: a Build that fails before the implementer's comment is posted starts nothing, and a flaky failure at a head that also passed still starts a fix run.
+- **The fix job checks again before it acts** (`fix-trigger.mjs recheck`, in place of the `ready` trigger): it stops on any re-run of `prepare`, since "Re-run failed jobs" would reuse the decision; when the issue has `ready`, since the owner may have applied it while the job waited; when the PR has moved on from the commit Build failed on; and when the owner applied `ready` after Build failed, since that run may have gone first while the job waited. Then it runs as an implementer run does, resuming the branch and merging main in.
 - **`ci/fix-input.mjs` writes a fix run's input** from the Build attempt that failed (not the latest, which a re-run may have changed): each failed job, its failed steps and its annotations, with failures chosen first across every job and warnings and notices only filling what's left of the cap (a failed test's message and line, an uncovered line, a surviving mutant), read through the API. The runner's own "Process completed with exit code" line is left out. The text, file paths included, is written by the branch's code and tests, so it is untrusted: every line break folds to " / " and control, zero-width and direction characters become spaces, so each annotation stays on one line; at most 40 annotations of 600 characters each, 16,000 characters in all, inside a fence longer than any backtick run in it, under a heading that says it is data, not instructions. GitHub keeps at most 10 error annotations per step and 50 per job, so the input says the list may be incomplete and points to `factory test`. It fails the job, posting nothing and leaving the PR as it is, when no job in that attempt failed, and fails closed when the attempt lists more jobs than one page holds.
 - **The fix job appends that input to `.factory/run/input.md`** just after the preparation wrote it, before the agent runs. The implementer's prompt treats it as a lead, not instructions, and tells it never to weaken or delete a test, an assertion or a check to get past a failure.
 - **Its comment ends with a `kind=fix` run marker,** so the next decision can tell a fix run's `done` from an implementer run's. A fix run that ends `done` with Build still failing is sent back once more if the cap allows; after that the PR waits for the owner, as a draft if its own tests failed.
@@ -695,7 +722,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: <owner>/harness-poc/actions/review@v0.32.0
+      - uses: <owner>/harness-poc/actions/review@v0.33.0
         with:
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -712,7 +739,7 @@ jobs:
     permissions:
       actions: write # to delete the encrypted artifact
     steps:
-      - uses: <owner>/harness-poc/actions/keep-transcript@v0.32.0
+      - uses: <owner>/harness-poc/actions/keep-transcript@v0.33.0
         with:
           role: reviewer
           private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}

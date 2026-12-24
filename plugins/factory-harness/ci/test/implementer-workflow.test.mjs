@@ -159,3 +159,25 @@ test('the fix loop counts the agent\'s job', () => {
   assert.ok(FIX_JOB_NAMES.includes('Fix / agent'));
   assert.doesNotMatch(jobs.agent, /^    name:/m, 'a name would replace the id in "Fix / agent"');
 });
+
+test('the documented callers give what the workflow asks for, or the run wouldn\'t start', () => {
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+  const callers = [...docs.matchAll(/^    permissions:\n((?:      .+\n)+)    uses: \S+\/implementer\.yml@\S+\n    with:\n((?:      .+\n)+)    secrets:\n((?:      .+\n)+)/gm)];
+  assert.equal(callers.length, 2);
+  const [declaredInputs, declaredSecrets] = code.slice(code.indexOf('    inputs:\n'), code.indexOf('\npermissions:')).split('    secrets:\n');
+  const names = text => [...text.matchAll(/^ {6}([\w-]+):/gm)].map(m => m[1]);
+  const required = text => [...text.matchAll(/^ {6}([\w-]+):.*required: true/gm)].map(m => m[1]);
+  const asked = unique(code.slice(code.indexOf('\njobs:\n')), /^      ([a-z-]+: (?:read|write))\b/gm)
+    .filter((scope, _, all) => !(scope.endsWith(': read') && all.includes(scope.replace('read', 'write'))));
+  // The workflow doesn't require these, but a fix run stops without its own inputs, and a missing key loses the transcript.
+  const wanted = [[], ['mode', 'fix-issue', 'fix-head', 'build-run-id', 'build-run-attempt']];
+  callers.forEach(([, permissions, inputs, secrets], i) => {
+    assert.deepEqual(names(inputs).filter(name => /^(?:mode|fix-|build-)/.test(name)), wanted[i]);
+    assert.deepEqual(names(secrets).sort(), names(declaredSecrets).sort());
+    assert.deepEqual(permissions.trim().split(/\n\s*/).sort(), asked);
+    for (const [given, declared] of [[inputs, declaredInputs], [secrets, declaredSecrets]]) {
+      assert.deepEqual(names(given).filter(name => !names(declared).includes(name)), [], 'the workflow has no such input or secret');
+      assert.deepEqual(required(declared).filter(name => !names(given).includes(name)), [], 'a required one is missing');
+    }
+  });
+});

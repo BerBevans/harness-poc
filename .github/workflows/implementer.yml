@@ -3,7 +3,7 @@
 # checks, contents, issues and pull-requests read, or the run doesn't start:
 #   prepare          no agent, no key: decides whether to run, and makes the branch and the agent's input
 #   agent            the agent and the tests: the Claude and telemetry tokens, and nothing that can write
-#   post             no agent: checks the commits again, then pushes and comments with the App's key
+#   post             no agent: checks the commits, then pushes and comments with the App's key
 #   keep-transcript  no agent: moves the encrypted transcript to R2
 # ci/implement-handover.mjs carries the work between them.
 #

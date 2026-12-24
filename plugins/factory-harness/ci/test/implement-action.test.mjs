@@ -141,8 +141,8 @@ test('the documented fix workflow has the exact forms the trigger counts by', ()
   line('    name: Fix');
   line('    if: needs.decide.outputs.run == \'true\'');
   line('      group: implement-${{ needs.decide.outputs.issue }}');
-  line('          mode: fix');
-  line('          build-run-attempt: ${{ github.event.workflow_run.run_attempt }}');
+  line('      mode: fix');
+  line('      build-run-attempt: ${{ github.event.workflow_run.run_attempt }}');
   for (const permission of ['actions', 'checks', 'issues', 'pull-requests']) line(`  ${permission}: read`);
   assert.doesNotMatch(example, /^  group: implement-/m, 'the whole run never holds the implementer\'s group');
   const notice = example.slice(example.indexOf('\n  notice:\n'));
