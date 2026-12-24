@@ -32,6 +32,7 @@ runs:
   steps:
     # A pattern and not a name: a name that matches nothing fails, and an agent that never started leaves none.
     - uses: actions/download-artifact@v8
+      id: download
       continue-on-error: true
       with:
         pattern: sealed-transcript-${{ inputs.role }}
@@ -43,6 +44,7 @@ runs:
       env:
         AGENT_ROLE: ${{ inputs.role }}
         ARTIFACT_NAME: sealed-transcript-${{ inputs.role }}
+        DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
         GITHUB_TOKEN: ${{ inputs.github-token }}
         TRANSCRIPT_PRIVATE_KEY: ${{ inputs.private-key }}
         R2_ENDPOINT: ${{ inputs.r2-endpoint }}

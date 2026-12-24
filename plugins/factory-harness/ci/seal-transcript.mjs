@@ -20,7 +20,7 @@ export function sealTranscript({ env, transcriptFile, sealedFile }) {
   try {
     // A file already there didn't come from this step, and the upload would make it public.
     fs.rmSync(sealedFile, { recursive: true, force: true });
-    if (!env.TRANSCRIPT_PUBLIC_KEY) return lost('::notice::No transcript public key, so the transcript isn\'t kept.');
+    if (!env.TRANSCRIPT_PUBLIC_KEY) return lost('::warning::No transcript public key, so the transcript isn\'t kept.');
     const key = transcriptKey(env);
     if (!fs.existsSync(transcriptFile)) return lost('::notice::The agent left no transcript, so there is nothing to keep.');
     const sealed = seal({ data: zlib.gzipSync(fs.readFileSync(transcriptFile)), objectKey: key, publicKey: env.TRANSCRIPT_PUBLIC_KEY });

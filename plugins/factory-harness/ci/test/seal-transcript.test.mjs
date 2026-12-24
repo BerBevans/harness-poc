@@ -21,7 +21,7 @@ const KEY = 'house-todo-list/issue-133/48854295686-1-reviewer.jsonl.gz';
 const agentJob = { TRANSCRIPT_PUBLIC_KEY: publicKey, GITHUB_REPOSITORY: 'owner/house-todo-list', GITHUB_RUN_ID: '48854295686', GITHUB_RUN_ATTEMPT: '1', AGENT_ROLE: 'reviewer', FACTORY_ISSUE: '133' };
 const keepJob = {
   TRANSCRIPT_PRIVATE_KEY: privateKey, AGENT_ROLE: 'reviewer', ARTIFACT_NAME: 'sealed-transcript-reviewer', GITHUB_TOKEN: 'token',
-  GITHUB_API_URL: 'https://api.github.com', GITHUB_REPOSITORY: 'owner/house-todo-list', GITHUB_RUN_ID: '48854295686',
+  GITHUB_API_URL: 'https://api.github.com', GITHUB_REPOSITORY: 'owner/house-todo-list', GITHUB_RUN_ID: '48854295686', GITHUB_RUN_ATTEMPT: '2', DOWNLOAD_OUTCOME: 'success',
   R2_ENDPOINT: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com', R2_BUCKET_NAME: 'harness-transcripts', R2_ACCESS_KEY_ID: 'a'.repeat(32), R2_SECRET_ACCESS_KEY: 'b'.repeat(64),
 };
 
@@ -74,6 +74,7 @@ for (const [why, key] of [['no key', ''], ['a key that isn\'t one', 'nonsense'],
     fs.writeFileSync(sealedFile, TEXT);
     const result = sealTranscript({ env: { ...agentJob, TRANSCRIPT_PUBLIC_KEY: key }, transcriptFile, sealedFile });
     assert.equal(result.kept, 'false');
+    assert.match(result.lines[0], /^::warning::/);
     assert.ok(!fs.existsSync(sealedFile));
     assert.ok(!key || !result.lines.join('').includes(key));
   });
@@ -88,12 +89,17 @@ test('a changed byte, a changed object key or another private key all fail to op
   for (const [file, key] of [[flipped, privateKey], [renamed, privateKey], [sealed, pair(3072).privateKey], [Buffer.from('plain'), privateKey]]) {
     assert.throws(() => unseal({ sealed: file, privateKey: key }), /doesn't open with this private key, or it was changed/);
   }
+  // Node takes a GCM tag as short as 4 bytes unless told its length, and a short one can be guessed.
+  const [header, body] = [sealed.subarray(0, sealed.indexOf(10)), sealed.subarray(sealed.indexOf(10))];
+  const { tag, ...rest } = JSON.parse(header);
+  const short = Buffer.concat([Buffer.from(JSON.stringify({ ...rest, tag: Buffer.from(tag, 'base64').subarray(0, 4).toString('base64') })), body]);
+  assert.throws(() => unseal({ sealed: short, privateKey }), /doesn't open/);
 });
 
-test('a sealed file that names another run, repo or role is refused, but any attempt of this run is not', async t => {
+test('a sealed file that names another run, repo or role, or a later attempt, is refused', async t => {
   assert.ok(belongsToRun(KEY, keepJob));
   assert.ok(belongsToRun(KEY.replace('-1-', '-2-'), keepJob));
-  for (const objectKey of [KEY.replace('48854295686', '48854295687'), KEY.replace('house-todo-list', 'other'), KEY.replace('reviewer', 'spec'), `../${KEY}`]) {
+  for (const objectKey of [KEY.replace('48854295686', '48854295687'), KEY.replace('house-todo-list', 'other'), KEY.replace('reviewer', 'spec'), KEY.replace('-1-', '-3-'), `${KEY}/../../issue-9/x`]) {
     const { sealedFile } = files(t);
     fs.mkdirSync(path.dirname(sealedFile));
     fs.writeFileSync(sealedFile, seal({ data: Buffer.from(TEXT), objectKey, publicKey }));
@@ -114,6 +120,9 @@ test('when R2 refuses it, the artifact is left for another try and no secret is 
   assert.deepEqual(calls.map(({ call }) => call.split(' ')[0]), ['PUT']);
   const unset = await keepSealed({ env: { ...keepJob, TRANSCRIPT_PRIVATE_KEY: '', R2_BUCKET_NAME: '' }, sealedFile, fetchImpl });
   assert.match(unset.lines[0], /TRANSCRIPT_PRIVATE_KEY, R2_BUCKET_NAME not set/);
+  for (const name of ['TRANSCRIPT_PRIVATE_KEY', 'GITHUB_TOKEN', 'R2_ENDPOINT', 'R2_BUCKET_NAME', 'R2_ACCESS_KEY_ID', 'R2_SECRET_ACCESS_KEY']) {
+    assert.ok(!result.lines.join('').includes(`${keepJob[name]}`), name);
+  }
 });
 
 test('an artifact that can\'t be deleted, or found, warns that it is still public', async t => {
@@ -126,9 +135,11 @@ test('an artifact that can\'t be deleted, or found, warns that it is still publi
   }
 });
 
-test('no sealed file is a notice, as when the agent never started', async t => {
+test('no sealed file is a notice, as when the agent never started, but a failed download is a warning', async t => {
   const result = await keepSealed({ env: keepJob, sealedFile: files(t).sealedFile, fetchImpl: services().fetchImpl });
   assert.match(result.lines[0], /^::notice::/);
+  const failed = await keepSealed({ env: { ...keepJob, DOWNLOAD_OUTCOME: 'failure' }, sealedFile: files(t).sealedFile, fetchImpl: services().fetchImpl });
+  assert.match(failed.lines[0], /^::warning::.*the download of its artifact failed/);
 });
 
 test('a failed review says where the transcript should be, without claiming it is there', () => {
@@ -136,19 +147,45 @@ test('a failed review says where the transcript should be, without claiming it i
   assert.equal(transcriptNote({ TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'x' }), '');
 });
 
+const action = name => fs.readFileSync(path.join(ROOT, 'actions', name, 'action.yml'), 'utf8');
+const stepsOf = text => Object.fromEntries(text.split(/\n    (?:#.*\n    )*- /).slice(1).map(step => [step.match(/^(?:name|uses): (.+)$/m)[1], step]));
+
 test('review: the job that runs the agent never sees R2 or the private key, and uploads only the sealed file', () => {
-  const text = fs.readFileSync(path.join(ROOT, 'actions/review/action.yml'), 'utf8');
+  const text = action('review');
   assert.doesNotMatch(text, /inputs\.r2-|private-key|PRIVATE_KEY/);
-  const steps = text.split(/\n    - /).slice(1);
-  const names = steps.map(step => step.match(/^(?:name|uses): (.+)$/m)[1]);
+  const steps = stepsOf(text);
+  const names = Object.keys(steps);
   assert.ok(names.indexOf('Encrypt the transcript') > names.indexOf('Run the reviewer'));
-  const sealing = steps[names.indexOf('Encrypt the transcript')];
+  const sealing = steps['Encrypt the transcript'];
   assert.match(sealing, /if: always\(\) && steps\.agent\.outcome != 'skipped'/);
   assert.match(sealing, /continue-on-error: true/);
-  const handover = steps[names.indexOf('Hand the encrypted transcript over')];
+  const handover = steps['Hand the encrypted transcript over'];
   assert.match(handover, /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed'/);
-  assert.match(handover, /path: \$\{\{ runner\.temp \}\}\/sealed\/transcript\.sealed\n/);
+  assert.match(handover, /continue-on-error: true/);
   assert.match(handover, /retention-days: 1\n/);
-  const uploads = steps.filter(step => /upload-artifact@/.test(step));
-  assert.ok(uploads.every(step => !/runner\.temp \}\}\/agent/.test(step)), 'no upload of the plain transcript');
+  const uploaded = text.split('actions/upload-artifact@').slice(1).map(rest => /\n {8}path: (.+)\n/.exec(rest)[1]);
+  assert.deepEqual(uploaded, ['${{ runner.temp }}/sealed/transcript.sealed', '${{ runner.temp }}/review/']);
+});
+
+test('review: a handover that fails is a warning, and the job summary says the transcript wasn\'t kept', () => {
+  const steps = stepsOf(action('review'));
+  assert.match(steps['Hand the encrypted transcript over'], /^ {6}id: handover$/m);
+  assert.match(steps['Warn that the transcript is lost'], /if: always\(\) && steps\.handover\.outcome == 'failure'\n[^]*::warning::/);
+  const post = steps['Check and keep the findings'];
+  assert.match(post, /TRANSCRIPT_KEPT: \$\{\{ steps\.handover\.outcome == 'failure' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
+  assert.match(post, /TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}/);
+});
+
+test('the keep action looks for the artifact and file the review action hands over, and runs nothing else', () => {
+  const [review, keep] = [action('review'), action('keep-transcript')];
+  const name = /name: (sealed-transcript-\S+)/.exec(review)[1];
+  for (const field of ['pattern', 'ARTIFACT_NAME']) {
+    assert.equal(new RegExp(`${field}: (.+)`).exec(keep)[1].replace('${{ inputs.role }}', 'reviewer'), name, field);
+  }
+  assert.match(review, /AGENT_ROLE: reviewer\n[^]*seal-transcript\.mjs"[^\n]*"\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
+  assert.match(keep, /path: \$\{\{ runner\.temp \}\}\/sealed\n/);
+  assert.match(keep, /keep-transcript\.mjs" "\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
+  assert.match(keep, /id: download\n[^]*DOWNLOAD_OUTCOME: \$\{\{ steps\.download\.outcome \}\}/);
+  assert.equal(Object.keys(stepsOf(keep)).length, 2);
+  assert.doesNotMatch(keep, /actions\/checkout|run-agent/);
 });

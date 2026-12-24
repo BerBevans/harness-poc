@@ -23,7 +23,7 @@ function readKey(create, pem, name) {
 
 export function seal({ data, objectKey, publicKey }) {
   // createPublicKey also takes a private key and derives the public half, so a mix-up would go unnoticed.
-  if (/PRIVATE KEY/.test(publicKey)) throw new Error('the transcript public key is a private key: replace it now');
+  if (/PRIVATE KEY/.test(publicKey)) throw new Error('the transcript public key is a private key, and this log may show it: replace the pair now');
   const wrapWith = readKey(crypto.createPublicKey, publicKey, 'the transcript public key');
   const contentKey = crypto.randomBytes(32);
   const iv = crypto.randomBytes(12);

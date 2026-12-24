@@ -7,7 +7,8 @@
 //
 // Usage: node keep-transcript.mjs <sealed file>
 // Environment: TRANSCRIPT_PRIVATE_KEY (PEM), the four R2_ settings, AGENT_ROLE, ARTIFACT_NAME,
-// GITHUB_TOKEN (needs actions write), GITHUB_API_URL, GITHUB_REPOSITORY and GITHUB_RUN_ID.
+// DOWNLOAD_OUTCOME (the download step's), GITHUB_TOKEN (needs actions write), GITHUB_API_URL,
+// GITHUB_REPOSITORY, GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT.
 
 import fs from 'node:fs';
 import { runIfMain } from './lib/pull-request.mjs';
@@ -17,12 +18,12 @@ import { putTranscript, R2_SETTINGS } from './upload-transcript.mjs';
 
 const API_TIMEOUT_MS = 30_000;
 
-/** Whether the object key names this run and role. Any attempt will do: this job can be run again alone. */
+/** Whether the object key names this run and role. An earlier attempt will do: this job can be run again alone. */
 export function belongsToRun(objectKey, env) {
   if (!TRANSCRIPT_KEY.test(objectKey)) return false;
   const [repo, , file] = objectKey.split('/');
-  const [, run, role] = /^(\d+)-\d+-([a-z-]+)\.jsonl\.gz$/.exec(file);
-  return repo === env.GITHUB_REPOSITORY.split('/')[1] && run === env.GITHUB_RUN_ID && role === env.AGENT_ROLE;
+  const [, run, attempt, role] = /^(\d+)-(\d+)-([a-z-]+)\.jsonl\.gz$/.exec(file);
+  return repo === env.GITHUB_REPOSITORY.split('/')[1] && run === env.GITHUB_RUN_ID && Number(attempt) <= Number(env.GITHUB_RUN_ATTEMPT) && role === env.AGENT_ROLE;
 }
 
 /** Deletes this run's artifacts with the given name. */
@@ -44,7 +45,8 @@ async function deleteArtifact({ env, fetchImpl }) {
 
 /** Never throws: resolves to { kept, lines }. */
 export async function keepSealed({ env, sealedFile, fetchImpl = fetch, now }) {
-  if (!fs.existsSync(sealedFile)) return { kept: false, lines: ['::notice::There is no sealed transcript, so there is nothing to keep.'] };
+  if (env.DOWNLOAD_OUTCOME !== 'success') return { kept: false, lines: ['::warning::The transcript wasn\'t kept: the download of its artifact failed. Run this job again to retry.'] };
+  if (!fs.existsSync(sealedFile)) return { kept: false, lines: ['::notice::There is no encrypted transcript, so there is nothing to keep. If an agent ran, its job says why.'] };
   let objectKey;
   try {
     const missing = ['TRANSCRIPT_PRIVATE_KEY', ...R2_SETTINGS].filter(name => !env[name]);
