@@ -1,101 +1,11 @@
-// Text-level parsing of shell commands (bash and PowerShell). This is pattern matching,
-// not a shell parser: it catches the ordinary spellings and CI catches the rest. The plugin is
-// moving onto the bash parser in shell-parse.mjs in slices; until then the parser's reading is
-// added alongside these (a union, so it can only block more), and these are frozen except for
-// regressions.
+// What a bash command runs and writes, from the parser in shell-parse.mjs. The guard denies bash the
+// parser can't read, and PowerShell and cmd altogether, so there is no other reading.
 
 import { parseShell } from './shell-parse.mjs';
 
-// Shells whose -c (or -Command) argument is itself a command line.
-const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh', 'pwsh', 'powershell', 'cmd']);
+// Shells whose -c argument is itself a command line.
+const SHELLS = new Set(['bash', 'sh', 'zsh', 'dash', 'ksh']);
 const MAX_DEPTH = 4;
-
-// Splits on ;, |, &, &&, || and newlines that aren't inside quotes. An & next to a redirect
-// (2>&1, &>file, >&2) isn't a separator. With `backslashEscapes` (bash), a backslash escapes the
-// next character; without (PowerShell and cmd, where it separates path parts), it's ordinary.
-function splitOutsideQuotes(command, backslashEscapes) {
-  const parts = [];
-  let current = '';
-  let quote = null;
-  for (let i = 0; i < command.length; i++) {
-    const char = command[i];
-    if (backslashEscapes && quote === '"' && char === '\\') { current += char + (command[++i] ?? ''); continue; }
-    if (quote) { if (char === quote) quote = null; current += char; continue; }
-    if (backslashEscapes && char === '\\') { current += char + (command[++i] ?? ''); continue; }
-    // $$ is the shell's process ID, so a quote after it is a plain one ($$'x' is the PID, then 'x').
-    if (backslashEscapes && char === '$' && command[i + 1] === '$') { current += '$$'; i++; continue; }
-    // bash's $'...', where a backslash escapes the next character, \' included.
-    if (backslashEscapes && char === '$' && command[i + 1] === "'") {
-      let end = i + 2;
-      while (end < command.length && command[end] !== "'") end += command[end] === '\\' ? 2 : 1;
-      current += command.slice(i, end + 1);
-      i = end;
-      continue;
-    }
-    if (char === '"' || char === "'") { quote = char; current += char; continue; }
-    const separatingAmpersand = char === '&' && !/[<>]/.test(command[i - 1] ?? '') && command[i + 1] !== '>';
-    if (char === ';' || char === '|' || char === '\n' || separatingAmpersand) {
-      parts.push(current);
-      current = '';
-      if (command[i + 1] === char) i++;
-      continue;
-    }
-    current += char;
-  }
-  return [...parts, current];
-}
-
-// The bodies of $(...), <(...), >(...) and backtick substitutions, which run as commands of their own.
-const substitutions = command =>
-  [...command.matchAll(/[$<>]\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`/g)].map(match => match[1] ?? match[2]);
-
-/**
- * Every simple command in a command line: split on separators outside quotes, with subshell and
- * group brackets stripped, substitutions lifted out, and `bash -c '...'` (and the like) followed.
- * Throws when shells nest deeper than MAX_DEPTH, so the guard fails closed.
- */
-export function splitSegments(command, depth = 0) {
-  if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
-  const segments = [];
-  for (const body of substitutions(command)) segments.push(...splitSegments(body, depth + 1));
-  // The hook can't tell which shell will run the line, so it splits it both ways and checks every
-  // part: an extra part only ever blocks more.
-  const parts = new Set([...splitOutsideQuotes(command, true), ...splitOutsideQuotes(command, false)]);
-  for (const part of parts) {
-    const segment = part.trim().replace(/^(?:[({]\s*)+/, '').replace(/(?:\s*[)}])+$/, '').trim();
-    if (!segment) continue;
-    segments.push(segment);
-    for (const tokens of tokenisations(segment)) segments.push(...nestedShellCommands(tokens, depth));
-  }
-  return segments;
-}
-
-// -c anywhere in a short-option cluster (bash -lc, sh -ec), pwsh -Command, or cmd /c. The
-// argument after every such option is followed: pwsh -NonInteractive matches too, and following
-// its neighbour as a command is harmless.
-function nestedShellCommands(tokens, depth) {
-  const shell = tokens.findIndex(t => SHELLS.has(programName(t)));
-  if (shell < 0) return [];
-  return tokens.flatMap((t, i) => i > shell && tokens[i + 1] && /^(-[a-z]*c[a-z]*|\/c)$/i.test(t)
-    ? splitSegments(unquote(tokens[i + 1]), depth + 1) : []);
-}
-
-// A word is quoted and unquoted parts run together, as in bash: `-c user.name='a b'` is one word.
-// An escaped quote (\' in bash, `' in PowerShell) and a quote with no closing quote are ordinary
-// characters, so they never start a quoted part.
-export const tokenise = segment =>
-  segment.match(/(?:\$'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|'[^']*'|\\["'\\]|`["'`]|[^\s"']|["'])+/g) ?? [];
-
-// The older reading, where a quote counts only at the start of a word. An apostrophe in prose (a
-// here-document body, "the docs' examples") makes the reading above swallow the words after it, a
-// real command among them, so the rules check every segment both ways: an extra reading only ever
-// blocks more.
-const wordStartTokenise = segment => segment.match(/"(?:[^"\\]|\\.)*"|'[^']*'|\S+/g) ?? [];
-export function tokenisations(segment) {
-  const joined = tokenise(segment);
-  const wordStart = wordStartTokenise(segment);
-  return JSON.stringify(joined) === JSON.stringify(wordStart) ? [joined] : [joined, wordStart];
-}
 
 // bash's $'...' escapes: \n and the like, \xHH, \uHHHH, \UHHHHHHHH and octal \NNN.
 const ANSI_ESCAPES = { n: '\n', t: '\t', r: '\r', a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', v: '\v' };
@@ -103,46 +13,21 @@ export const ansiC = body => body.replace(/\\(x[0-9a-fA-F]{1,2}|u[0-9a-fA-F]{1,4
   (_, e) => /^[xuU]./.test(e) ? String.fromCodePoint(parseInt(e.slice(1), 16))
     : /^[0-7]/.test(e) ? String.fromCharCode(parseInt(e, 8)) : ANSI_ESCAPES[e] ?? e);
 
-const WORD_PART = /\$'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"|'([^']*)'|\\([\s\S])|[\s\S]/g;
-const readWord = (token, bash) => token.replace(WORD_PART, (part, ansi, doubled, single, escaped) => {
-  if (ansi !== undefined) return ansiC(ansi);
-  if (doubled !== undefined) return doubled.replace(/\\(["\\$`])/g, '$1');
-  if (single !== undefined) return single;
-  return escaped !== undefined && bash ? escaped : part;
-});
-
-// Removes the quotes from every quoted part. Inside double quotes, bash unescapes \", \\, \$ and \`.
-// A backslash outside quotes stays, since in PowerShell and in Windows paths it's a character.
-export const unquote = token => readWord(token, false);
-// The word as bash reads it, where a backslash outside quotes escapes the next character: re\set is reset.
-export const bashWord = token => readWord(token, true);
-
 const isOption = token => /^-/.test(token);
 const isEnvAssignment = token => /^[A-Za-z_][A-Za-z0-9_]*=/.test(token);
 
-// "C:/Program Files/Git/cmd/git.exe" -> "git"
-export const programName = (token, read = unquote) =>
-  read(token.replace(/^[({]+/, '')).replace(/\\/g, '/').split('/').pop().replace(/\.exe$/i, '').toLowerCase();
+// "/usr/bin/git" -> "git"
+export const programName = word => word.split('/').pop().toLowerCase();
 
-/** Every invocation of a program in the command, as its argument lists read by `read` (unquoted by default). */
-export function invocationsOf(command, program, read = unquote) {
-  const found = [];
-  for (const segment of splitSegments(command)) {
-    for (const tokens of tokenisations(segment)) {
-      const index = tokens.findIndex(t => programName(t, read) === program);
-      if (index >= 0) found.push(tokens.slice(index + 1).map(read));
-    }
-  }
-  for (const words of parsedCommandWords(command)) {
-    const index = words.findIndex(w => programName(w, w => w) === program);
-    if (index >= 0) found.push(words.slice(index + 1));
-  }
-  return found;
-}
+/** Every invocation of a program in the command, as its argument lists. */
+export const invocationsOf = (command, program) => parsedCommandWords(command)
+  .map(words => [words, words.findIndex(w => programName(w) === program)])
+  .filter(([, index]) => index >= 0)
+  .map(([words, index]) => words.slice(index + 1));
 
 /**
  * Bash's own reading of the command: every simple command at any depth, as the words bash passes
- * (quotes removed, $'...' decoded), following `bash -c '...'` and the like as splitSegments does.
+ * (quotes removed, $'...' decoded), following `bash -c '...'` and the like.
  * Nothing for a line the parser can't read (parseError says why, and the guard denies such bash);
  * nesting deeper than MAX_DEPTH throws, so the guard fails closed.
  */
@@ -160,7 +45,7 @@ export function parsedCommands(command, depth = 0, seen = new Set()) {
     const assignments = c.assignments.map(a => `${a.name}=${a.value.value}`);
     const redirectTargets = c.redirects.filter(r => !r.heredoc).map(r => r.target.value);
     return [{ words, assignments, redirectTargets },
-      ...unreadLines(words, seen).flatMap(({ line }) => parsedCommands(line, depth + 1, seen))];
+      ...unreadLines(words, seen).flatMap(line => parsedCommands(line, depth + 1, seen))];
   });
 }
 
@@ -172,7 +57,7 @@ function parsedData(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   const { commands, data } = parse(command);
   return [...(data ?? []).map(w => w.value),
-    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(({ line }) => parsedData(line, depth + 1, seen)))];
+    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(line => parsedData(line, depth + 1, seen)))];
 }
 
 /** Every word, assignment, redirection target and data word in bash's reading, for the rules that scan text. */
@@ -187,20 +72,17 @@ export function asynchronousParts(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   const { commands, asynchronous } = parse(command);
   return [...(asynchronous ?? []),
-    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(({ line }) => asynchronousParts(line, depth + 1, seen)))];
+    ...(commands ?? []).flatMap(c => unreadLines(c.words.map(w => w.value), seen).flatMap(line => asynchronousParts(line, depth + 1, seen)))];
 }
 
-/**
- * Why the bash parser can't read the command, or a bash -c line inside it, or null when it can.
- * Lines given to pwsh, powershell or cmd aren't bash, so they're left to the text rules.
- */
+/** Why the bash parser can't read the command, or a bash -c line inside it, or null when it can. */
 export function parseError(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) return `the command nests commands more than ${MAX_DEPTH} deep`;
   const { commands, error } = parse(command);
   if (error) return error;
   for (const c of commands ?? []) {
-    for (const { shell, line } of unreadLines(c.words.map(w => w.value), seen)) {
-      const nested = NOT_BASH.has(shell) ? null : parseError(line, depth + 1, seen);
+    for (const line of unreadLines(c.words.map(w => w.value), seen)) {
+      const nested = parseError(line, depth + 1, seen);
       if (nested) return nested;
     }
   }
@@ -220,38 +102,22 @@ function parse(command) {
   return parsed.get(command);
 }
 
-const NOT_BASH = new Set(['pwsh', 'powershell', 'cmd']);
-
-/** The lines a bash command gives to pwsh, powershell or cmd, which the bash parser can't be trusted to read. */
-export const foreignShellLines = command => parsedCommandWords(command)
-  .flatMap(words => nestedShellCommandLines(words).filter(({ shell }) => NOT_BASH.has(shell)).map(({ line }) => line));
-
-// The command line given to a shell's -c (as nestedShellCommands follows it), with the name of the
-// nearest shell before it (pwsh -Command bash -c '...' gives bash the line), and the lines that
-// string runners give to a shell.
+// The command lines given to a shell's -c (anywhere in a short-option cluster: bash -lc, sh -ec), and
+// those that string runners give to a shell.
 function nestedShellCommandLines(words) {
-  const lines = [];
-  let shell = null;
-  words.forEach((w, i) => {
-    if (shell && words[i + 1] !== undefined && /^(-[a-z]*c[a-z]*|\/c)$/i.test(w)) lines.push({ shell, line: words[i + 1] });
-    const name = programName(w, w => w);
-    if (SHELLS.has(name)) shell = name;
-  });
-  for (const [all, start] of wrappedCommands(words, true)) lines.push(...stringRunnerLines(all, start));
-  return lines;
+  const shell = words.findIndex(w => SHELLS.has(programName(w)));
+  // bash -c -- 'cmd' runs cmd.
+  const args = shell < 0 ? [] : words.slice(shell + 1).filter(w => w !== '--');
+  const lines = args.filter((_, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(args[i - 1]));
+  return [...lines, ...wrappedCommands(words, true).flatMap(([all, start]) => stringRunnerLines(all, start))];
 }
 
 // The nested lines in a command's words that this reading hasn't read yet, at any depth. One line
 // can be reached through several (su -c x reads x as the -c value and as one of su's words, and
 // su -c' x' reaches the next level through both), and reading it each time would double the work
-// at every level. A line given to pwsh or cmd stays apart, since it gets the text reading.
+// at every level.
 function unreadLines(words, seen) {
-  return nestedShellCommandLines(words).filter(({ shell, line }) => {
-    const key = `${NOT_BASH.has(shell)} ${line}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return nestedShellCommandLines(words).filter(line => !seen.has(line) && seen.add(line));
 }
 
 // Programs that hand a string to a shell, read where a command runs or, behind a program that
@@ -269,10 +135,10 @@ function unreadLines(words, seen) {
 const COMMAND_OPTION_RUNNERS = new Set(['su', 'runuser', 'script', 'flock']);
 const COMMAND_OPTIONS = ['command', 'session-command'];
 function stringRunnerLines(all, start) {
-  const shell = programName(all[start], w => w);
+  const shell = programName(all[start]);
   if (shell === 'watch') {
     const line = watchLine(all, start);
-    return line === null ? [] : [{ shell, line }];
+    return line === null ? [] : [line];
   }
   if (!COMMAND_OPTION_RUNNERS.has(shell)) return [];
   const lines = [];
@@ -282,8 +148,8 @@ function stringRunnerLines(all, start) {
     let line;
     if (long && COMMAND_OPTIONS.some(o => o.startsWith(long[1]))) line = long[2] === undefined ? all[i + 1] : long[2].slice(1);
     else if (short) line = short[1] || all[i + 1];
-    if (line !== undefined) lines.push({ shell, line });
-    if (shell === 'su' || shell === 'runuser') lines.push({ shell, line: all[i] });
+    if (line !== undefined) lines.push(line);
+    if (shell === 'su' || shell === 'runuser') lines.push(all[i]);
   }
   return lines;
 }
@@ -326,14 +192,9 @@ export const GIT_HELP_OPTS = { '-h': 'help', '--help': 'help', '-v': 'version', 
  * Every git invocation: { subcommand, args, directory, configs, unknownOption }. directory is the -C
  * value, if any. configs are the -c and --config-env values (`key=value`), up to the subcommand.
  * unknownOption is a global option git may not know, after which the subcommand can't be told;
- * subcommand is then ''. Each invocation is read twice, as written and as bash reads it (g\it re\set),
- * since the hook can't tell which shell runs the line: an extra reading only ever blocks more.
+ * subcommand is then ''.
  */
-export function gitInvocations(command) {
-  const readings = [...invocationsOf(command, 'git'), ...invocationsOf(command, 'git', bashWord)];
-  const distinct = [...new Map(readings.map(tokens => [JSON.stringify(tokens), tokens])).values()];
-  return distinct.map(gitInvocation);
-}
+export const gitInvocations = command => invocationsOf(command, 'git').map(gitInvocation);
 
 /** One git invocation, from the words after `git`, in the shape gitInvocations returns. */
 function gitInvocation(tokens) {
@@ -361,45 +222,16 @@ function gitInvocation(tokens) {
 export const hasShortFlag = (args, letter) =>
   args.some(a => /^-[A-Za-z]+$/.test(a) && a.slice(1).includes(letter));
 
-const DELETES_OR_OVERWRITES_ALL_ARGS = new Set([
-  'rm', 'del', 'erase', 'rmdir', 'rd', 'unlink', 'truncate', 'touch', 'shred', 'tee',
-  'mv', 'move', 'ren', 'rename-item', 'move-item', 'mi',
-  'remove-item', 'ri', 'clear-content', 'clc', 'set-content', 'sc', 'add-content', 'ac',
-  'out-file', 'new-item', 'ni', 'tee-object',
-  // A link to a guarded file is a way to write it later, so ln's source counts too.
-  'ln',
-]);
-const COPIES_TO_LAST_ARG = new Set(['cp', 'copy', 'copy-item', 'cpi', 'install', 'xcopy', 'robocopy']);
+// A link to a guarded file is a way to write it later, so ln's source counts too.
+const DELETES_OR_OVERWRITES_ALL_ARGS = new Set(['rm', 'rmdir', 'unlink', 'truncate', 'touch', 'shred', 'tee', 'mv', 'ln']);
+const COPIES_TO_LAST_ARG = new Set(['cp', 'install']);
 const EDITS_IN_PLACE = new Set(['sed', 'perl']);
 const GIT_SUBCOMMANDS_THAT_WRITE_PATHS = new Set(['checkout', 'restore', 'rm', 'mv']);
 const WRITING_PROGRAMS = new Set([...DELETES_OR_OVERWRITES_ALL_ARGS, ...COPIES_TO_LAST_ARG, ...EDITS_IN_PLACE, 'dd', 'git']);
 
-/** The paths a command segment writes, overwrites or deletes, as written in the command. */
-export function writeTargets(segment) {
-  const targets = [];
-
-  // The target read both ways, as with tokenisations.
-  const redirects = [/\d*>>?(?!&)\s*((?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;|&<>"'])+)/g, /\d*>>?(?!&)\s*("[^"]*"|'[^']*'|[^\s;|&<>]+)/g];
-  // Each target is also read as bash reads it (.git/con\fig).
-  for (const match of redirects.flatMap(pattern => [...segment.matchAll(pattern)])) {
-    for (const target of new Set([unquote(match[1]), bashWord(match[1])])) {
-      if (!/^(\/dev\/null|\$null|nul)$/i.test(target)) targets.push(target);
-    }
-  }
-
-  for (const match of segment.matchAll(/\[(?:system\.)?io\.file\]::\w+\s*\(\s*("[^"]*"|'[^']*'|[^,)\s]+)/gi)) {
-    targets.push(unquote(match[1]));
-  }
-
-  for (const tokens of tokenisations(segment)) {
-    targets.push(...tokenWriteTargets(tokens.map(unquote)), ...tokenWriteTargets(tokens.map(bashWord)));
-  }
-  return targets;
-}
-
 // The paths a simple command's words name as written, deleted or overwritten. Each command it
 // runs is checked, whatever wraps it.
-const tokenWriteTargets = (tokens, laterWords = false) => wrappedCommands(tokens, laterWords).flatMap(([words, start]) => programWriteTargets(words, start));
+const wordWriteTargets = words => wrappedCommands(words, true).flatMap(([words, start]) => programWriteTargets(words, start));
 
 // Commands that run the command after their options, as the workstation guard lists them. `values`:
 // options taking a separate value; `skip`: positional words before the command (timeout's duration).
@@ -429,7 +261,7 @@ function laterCommand(tokens, i) {
   const word = tokens[i];
   const fullPath = FULL_PATH.test(word);
   if (fullPath && CLAUDE_VERSIONS.test(word)) return 'claude';
-  if (/[\s/\\]/.test(word) && !fullPath) return null;
+  if (/[\s/]/.test(word) && !fullPath) return null;
   const name = programName(word);
   if (!LATER_COMMANDS.has(name)) return null;
   return name !== 'env' || /^-|^[A-Za-z_]\w*=/.test(tokens[i + 1] ?? '') ? name : null;
@@ -484,9 +316,8 @@ function sectionCommands(words, budget) {
  * wrappers linear. Every pass uses up at least one word, or swaps in env -S's words in front of the
  * rest (as env runs them), which come from a shorter string, so the loop ends; one budget of env -S
  * splits for the whole reading, nested readings included, bounds its cost. With
- * laterWords, a later word naming a program in
- * LATER_COMMANDS behind a program that isn't a listed wrapper: only for the parser's reading, since
- * the text readings also see prose (a here-document's body) as words.
+ * laterWords, a later word naming a program in LATER_COMMANDS behind a program that isn't a listed
+ * wrapper counts too.
  */
 export function wrappedCommands(tokens, laterWords = false, from = 0, budget = { splits: MAX_ENV_SPLICES }) {
   const found = [];
@@ -669,13 +500,15 @@ function folderWrites(args) {
   sources.push(...posixOperands.filter(word => isOption(word)));
   const distinct = [...new Set(folders)];
   if (distinct.length > MAX_TARGET_FOLDERS) throw new Error(`the command names more than ${MAX_TARGET_FOLDERS} folders it could copy into`);
-  const name = source => source.replace(/[/\\]+$/, '').split(/[/\\]/).pop();
+  const name = source => source.replace(/\/+$/, '').split('/').pop();
   const names = [...new Set(sources.map(name))];
   // One cp past the per-call cap fails here, before its pairs are built (eight folders of short
   // names would otherwise overflow the stack when the targets are spread into a list).
   if (distinct.length * names.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
-  return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/[/\\]+$/, '')}/${n}`))];
+  return [...distinct, ...distinct.flatMap(folder => names.map(n => `${folder.replace(/\/+$/, '')}/${n}`))];
 }
+
+const isInPlaceOption = word => /^(-[A-Za-z]*i|--in-place)/.test(word);
 
 function programWriteTargets(words, start) {
   const targets = [];
@@ -686,12 +519,10 @@ function programWriteTargets(words, start) {
 
   if (DELETES_OR_OVERWRITES_ALL_ARGS.has(program)) targets.push(...plainArgs);
   if (COPIES_TO_LAST_ARG.has(program)) {
-    const destination = args.findIndex(a => /^-destination$/i.test(a));
-    if (destination >= 0 && args[destination + 1]) targets.push(args[destination + 1]);
-    else for (const reading of Object.values(operandReadings(args))) if (reading.length > 1) targets.push(reading.at(-1));
+    for (const reading of Object.values(operandReadings(args))) if (reading.length > 1) targets.push(reading.at(-1));
   }
   if (INTO_FOLDER.has(program)) targets.push(...folderWrites(args));
-  if (EDITS_IN_PLACE.has(program) && args.some(a => /^(-[A-Za-z]*i|--in-place)/.test(a))) targets.push(...plainArgs);
+  if (EDITS_IN_PLACE.has(program) && args.some(isInPlaceOption)) targets.push(...plainArgs);
   if (program === 'dd') targets.push(...args.filter(a => a.startsWith('of=')).map(a => a.slice(3)));
   if (program === 'git') {
     const git = gitInvocation(args);
@@ -705,22 +536,41 @@ function programWriteTargets(words, start) {
 
 // Redirections that write to a file (>&2 copies a descriptor and >&- closes one).
 const WRITE_REDIRECTS = new Set(['>', '>>', '>|', '&>', '&>>', '>&', '<>']);
-const isNullDevice = target => /^(\/dev\/null|\$null|nul)$/i.test(target);
+const isNullDevice = target => target === '/dev/null';
+
+/** A word, and each part of a brace list or ${name:-default} in it: {a,src/.env} names src/.env. */
+export function braceParts(word) {
+  if (!word.includes('{')) return [word];
+  const parts = word.split(/[{},]/).filter(Boolean);
+  return [word, ...parts, ...parts.map(part => part.replace(/^\w+:?[-=+]/, '')).filter(Boolean)];
+}
+
+// What a writing command's substitutions print isn't known, so every word inside one counts as a
+// path it could write: rm $(git ls-files .github).
+const SUBSTITUTION = /[$<>]\(|`/;
+// Naming a writing command is enough, since a substitution can hide the only target: rm -f$(echo ' ' x).
+const namesWriter = words =>
+  words.some(w => [DELETES_OR_OVERWRITES_ALL_ARGS, COPIES_TO_LAST_ARG, GIT_SUBCOMMANDS_THAT_WRITE_PATHS].some(set => set.has(programName(w)))) ||
+  (words.some(w => EDITS_IN_PLACE.has(programName(w))) && words.some(isInPlaceOption));
+const substitutedTexts = words => words.filter(w => w.dynamic && SUBSTITUTION.test(w.raw)).flatMap(w => parsedTexts(w.raw));
 
 /**
  * The bash parser's reading of the write targets: every simple command at any depth, its writing
- * redirections (>| and >&file included) and its words by program, following bash -c lines.
+ * redirections (>| and >&file included), its words by program and the words inside their
+ * substitutions, following bash -c lines.
  * Nothing for a command the parser can't read (the guard denies such bash).
  */
 function parsedWriteTargets(command, depth = 0, seen = new Set()) {
   if (depth > MAX_DEPTH) throw new Error(`the command nests commands more than ${MAX_DEPTH} deep`);
   return (parse(command).commands ?? []).flatMap(c => {
     const words = c.words.map(w => w.value);
-    const redirected = c.redirects
+    const redirects = c.redirects
       .filter(r => WRITE_REDIRECTS.has(r.op) && !(r.op === '>&' && /^(\d+|-)$/.test(r.target.value)))
-      .map(r => r.target.value);
-    return [...redirected, ...tokenWriteTargets(words, true),
-      ...unreadLines(words, seen).flatMap(({ line }) => parsedWriteTargets(line, depth + 1, seen))];
+      .map(r => r.target);
+    const written = wordWriteTargets(words);
+    return [...redirects.map(t => t.value), ...written,
+      ...substitutedTexts([...redirects, ...(written.length > 0 || namesWriter(words) ? c.words : [])]),
+      ...unreadLines(words, seen).flatMap(line => parsedWriteTargets(line, depth + 1, seen))];
   }).filter(target => !isNullDevice(target));
 }
 
@@ -729,9 +579,9 @@ function parsedWriteTargets(command, depth = 0, seen = new Set()) {
 // into several folders multiply (each name in each folder), and several such cp commands add up.
 const MAX_WRITE_TARGETS = 16384;
 
-/** Write targets across every segment of a command, read by the text rules and by the bash parser, each once. */
+/** The paths a command writes, overwrites or deletes, each once. */
 export function commandWriteTargets(command) {
-  const targets = [...new Set([...splitSegments(command).flatMap(writeTargets), ...parsedWriteTargets(command)])];
+  const targets = [...new Set(parsedWriteTargets(command).flatMap(braceParts))];
   if (targets.length > MAX_WRITE_TARGETS) throw new Error(`the command writes more than ${MAX_WRITE_TARGETS} paths to check`);
   return targets;
 }

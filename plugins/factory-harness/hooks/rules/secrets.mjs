@@ -4,9 +4,7 @@
 // every comment on the issue, so both count as secrets.
 
 import { baseName, expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import {
-  gitInvocations, invocationsOf, parsedCommandWords, parsedTexts, programName, splitSegments, tokenisations, unquote, wrappedCommands,
-} from '../lib/command.mjs';
+import { braceParts, gitInvocations, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const SECRET_FILE_NAMES = new Set(['.git-credentials', '.netrc', '_netrc']);
@@ -92,18 +90,14 @@ function printsVariables(program, args) {
 
 /**
  * True for printenv, env with no command to run, a shell built-in listing every variable, ps with
- * its environment option, whoever runs them (a full path, sudo, nohup, command), or env: or
- * [Environment]::GetEnvironmentVariables in PowerShell.
+ * its environment option, whoever runs them (a full path, sudo, nohup, command).
  */
 function printsEnvironment(command) {
-  if (/\b(gci|get-childitem|ls|dir|gi|get-item)\b[^|;]*\benv:/i.test(command)) return true;
-  if (/\[(system\.)?environment\]::getenvironmentvariables/i.test(command)) return true;
   const prints = ([all, start]) => {
     const program = programName(all[start]);
     return ENVIRONMENT_PRINTERS.has(program) && printsVariables(program, all.slice(start + 1));
   };
-  return splitSegments(command).flatMap(tokenisations).some(tokens => wrappedCommands(tokens.map(unquote)).some(prints)) ||
-    parsedCommandWords(command).some(words => wrappedCommands(words, true).some(prints));
+  return parsedCommandWords(command).some(words => wrappedCommands(words, true).some(prints));
 }
 
 // A token's path readings: as written, after a name and = (an assignment, --env-file=.env, after
@@ -113,12 +107,11 @@ function pathCandidates(token) {
   return afterEquals.flatMap(t => [t, t.slice(t.indexOf('@') + 1)]).filter(Boolean);
 }
 
-// Every token in the command that could be a path, as written and in bash's reading, checked
-// against the secret paths. Text containing spaces, such as a commit message, is prose rather than a path.
+// Every word in the command that could be a path, as bash reads it, checked against the secret
+// paths. Text containing spaces, such as a commit message, is prose rather than a path.
 function secretPathInCommand(command, context, cwd) {
   const { home } = context;
-  const tokens = [...splitSegments(command).flatMap(segment => tokenisations(segment).flat().map(unquote)), ...parsedTexts(command)];
-  const candidates = new Set(tokens.filter(t => !/\s/.test(t)).flatMap(pathCandidates));
+  const candidates = new Set(parsedTexts(command).filter(t => !/\s/.test(t)).flatMap(braceParts).flatMap(pathCandidates));
   for (const candidate of candidates) {
     if (pathForms(candidate, context, cwd).some(p => isSecretPath(p, home))) return candidate;
   }

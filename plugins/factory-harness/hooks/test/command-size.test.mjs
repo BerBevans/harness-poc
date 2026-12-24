@@ -102,7 +102,7 @@ test('the longest commands the guard reads finish well inside the hook timeout',
   const shapes = [
     fill('', 'nohup ', 'rm x'), fill('', 'sudo -u x ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
     fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'), fill('echo', ' sh -c'),
-    fill('echo', " 'a'"), fill('echo', ' $(a)'),
+    fill('echo', " 'a'"), fill('echo', ' $(a)'), fill('rm', ' $(a)'), fill('rm {', '-'), fill('rm {', 'a,'), fill('rm', ' {a,b}'),
     fill('', 'command ', 'echo x'), fill('', 'command -p ', 'echo x'), fill('', 'command ', 'claude -p go'),
     fill('', 'env -u x ', 'claude -p go'),
     // Later bare words behind a program that isn't a listed wrapper.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bash, decisionTable, edit, fakeContext, powershell, read, write } from './helpers.mjs';
+import { bash, decisionTable, edit, fakeContext, read, write } from './helpers.mjs';
 import { evaluate } from '../guard.mjs';
 
 decisionTable({
@@ -12,7 +12,6 @@ decisionTable({
     ['shell redirect into user settings', bash('echo {} > ~/.claude/settings.json')],
     ['shell edit through $HOME', bash('sed -i s/a/b/ $HOME/.claude/settings.json')],
     ['git bash home path', bash('rm -rf /c/Users/dev/.claude/plugins')],
-    ['PowerShell user profile path', powershell('Remove-Item $env:USERPROFILE\\.claude\\settings.json')],
     ['disableAllHooks in a command', bash('claude -p "go" --settings \'{"disableAllHooks": true}\'')],
     ['disableAllHooks written to any file', write('C:\\Development\\app\\tools\\setup.ps1', '$s.disableAllHooks = $true')],
     // The bash parser's reading of the key, as bash passes it on.

@@ -5,9 +5,7 @@
 // any shell command. The GIT_CONFIG* variables carry the git settings run-agent sets for a factory
 // run, so setting, clearing or unsetting any of them is blocked whatever the key.
 
-import {
-  bashWord, commandWriteTargets, gitInvocations, hasShortFlag, invocationsOf, parsedTexts, splitSegments, tokenisations, unquote,
-} from '../lib/command.mjs';
+import { commandWriteTargets, gitInvocations, hasShortFlag, invocationsOf, parsedTexts } from '../lib/command.mjs';
 import { pathForms, segments } from '../lib/paths.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
@@ -16,8 +14,8 @@ import { nextStepAfterBlock } from '../lib/next-step.mjs';
 const ALIAS_KEY = /^\^?(alias|include|includeif)(\.|\\|$)/i;
 
 // GIT_CONFIG, GIT_CONFIG_COUNT, _KEY_n, _VALUE_n, _PARAMETERS, _GLOBAL, _SYSTEM, _NOSYSTEM and any
-// git adds later, in any spelling: `X=1 git`, `export`, `unset`, `env -u`, `$env:` and the rest.
-// Not part of a longer name or a file name (`git_config.cs`); PowerShell's Env:\GIT_CONFIG_COUNT counts.
+// git adds later, in any spelling: `X=1 git`, `export`, `unset`, `env -u` and the rest.
+// Not part of a longer name or a file name (`git_config.cs`).
 // A name attached to an option (env -uGIT_CONFIG_COUNT, -SGIT_CONFIG_PARAMETERS=...) counts too.
 const GIT_CONFIG_VARIABLE = /(?:(?<![\w.-])|(?<=(?:^|[\s'"])-[A-Za-z]*))GIT_CONFIG\w*(?![\w.])/i;
 
@@ -73,11 +71,9 @@ export function check(change, context) {
   }
   if (!change.command) return null;
 
-  // The raw text, every word as written and as bash reads it (GIT''_CONFIG_COUNT, G\IT_CONFIG), and
-  // the bash parser's reading (assignments, redirection targets and bash -c lines included).
-  const words = [...splitSegments(change.command).flatMap(tokenisations).flat().flatMap(t => [unquote(t), bashWord(t)]),
-    ...parsedTexts(change.command)];
-  const variable = [change.command, ...words].map(text => text.match(GIT_CONFIG_VARIABLE)).find(Boolean);
+  // The raw text, and every word as bash reads it (GIT''_CONFIG_COUNT, G\IT_CONFIG), assignments,
+  // redirection targets and bash -c lines included.
+  const variable = [change.command, ...parsedTexts(change.command)].map(text => text.match(GIT_CONFIG_VARIABLE)).find(Boolean);
   if (variable) {
     return `Blocked: ${variable[0]} changes git's settings, and a factory run sets git's settings through the ` +
       `GIT_CONFIG variables, so agents don't set, clear or read them. ${nextStep}`;

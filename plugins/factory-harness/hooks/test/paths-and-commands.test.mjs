@@ -1,14 +1,14 @@
 // Spellings that reach a guarded path or command indirectly: dots in paths, symlinks, subshells,
-// substitutions and nested shells (slice 2 review, findings 9 and 10).
+// substitutions and nested shells.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bash, decisionTable, fakeContext, HOME, powershell, read, REPO, write } from './helpers.mjs';
+import { bash, decisionTable, fakeContext, HOME, read, REPO, write } from './helpers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createContext, evaluate, resolveLinks } from '../guard.mjs';
-import { bashWord, commandWriteTargets, parseError, parsedCommandWords, splitSegments, tokenise, unquote } from '../lib/command.mjs';
+import { commandWriteTargets, parseError, parsedCommandWords } from '../lib/command.mjs';
 import { collapseDots } from '../lib/paths.mjs';
 
 decisionTable({
@@ -30,39 +30,46 @@ decisionTable({
     ['a delete inside nested subshells', bash('( ( rm .github/workflows/ci.yml ) )')],
     ['a background job', bash('true & rm .github/workflows/ci.yml')],
     ['sh -c with a separator inside the quotes', bash("sh -c 'cd src; git push --force'")],
-    ['pwsh -Command', bash('pwsh -Command "git reset --hard"')],
-    ['pwsh -NonInteractive -Command', bash('pwsh -NonInteractive -Command "git push --force"')],
-    ['pwsh -ExecutionPolicy Bypass -Command', bash('pwsh -ExecutionPolicy Bypass -Command "git reset --hard"')],
     ['an escaped quote outside quotes', bash("echo it\\'s; git push --force")],
     ['process substitution', bash('cat <(git reset --hard)')],
-    // A delete, not git: the git rules scan every token, so only a rule reading the program name
-    // shows whether the line split.
-    ['a PowerShell path ending in a backslash', powershell('cd C:\\repo\\; Remove-Item .github\\workflows\\ci.yml')],
-    ['a quoted PowerShell path ending in a backslash', powershell('Set-Location "C:\\repo\\"; Remove-Item .github\\workflows\\ci.yml')],
     ['a write inside bash -c', bash('bash -c "echo x > .github/workflows/ci.yml"')],
     ['substitution inside bash -c', bash('bash -c "echo $(git reset --hard)"')],
+    ['a guarded path in a substitution given to rm', bash('rm $(git diff --name-only -- .github)')],
+    ['the same in quotes', bash('rm "$(git ls-files .editorconfig)"')],
+    ['the same in backticks', bash('rm `git ls-files .github`')],
+    ['the same, nested', bash('rm $(echo $(git ls-files .github))')],
+    ['the same inside bash -c', bash("bash -c 'rm $(git ls-files .github)'")],
+    ['the same given to git checkout', bash('git checkout HEAD~1 -- $(git diff --name-only HEAD~1 -- global.json)')],
+    ['the same given to sed -i', bash("sed -i 's/error/none/' $(find . -name .editorconfig)")],
+    ['a substitution as a redirection target', bash('echo x > $(echo global.json)')],
+    ['a substitution attached to an option of rm', bash("rm -f$(echo ' ' global.json)")],
+    ['the same given to git rm', bash("git rm -f$(echo ' ' global.json)")],
+    ['the same given to git checkout', bash("git checkout -q$(echo ' ' HEAD -- global.json)")],
+    ['the same given to git restore', bash("git restore -q$(echo ' ' global.json)")],
+    ['the same given to sed -i', bash("sed -i$(echo ' ' s/a/b/ .git/config)")],
+    ['a substitution as the only word given to cp', bash('cp $(echo /tmp/x global.json)')],
+    ['bash -c --', bash("bash -c -- 'git reset --hard'")],
+    ['a guarded path first in a brace list', bash('rm {src/global.json,a}')],
+    ['a guarded path last in a brace list', bash('rm {a,src/global.json}')],
+    ['a guarded name completed by a brace list', bash('git rm src/{a,global.json}')],
+    ['a guarded path as a default', bash('rm ${x:-src/.editorconfig}')],
+    ['a secret in a brace list', bash('cat {README.md,src/.env}')],
+    ['a hyphenated secret in a brace list', bash('cat {README.md,.git-credentials}')],
+    ['a hyphenated secret as a default', bash('cat ${x:-.git-credentials}')],
+    ['a hyphenated guarded file in a brace list', bash('rm {a,stryker-config.json}')],
     ['linking to a guarded file', bash('ln -s ../Directory.Build.props src/settings.props')],
   ],
   allowed: [
     ['dots that stay outside guarded paths', write(`${REPO}\\src\\Tasks\\..\\Lists\\List.cs`, 'class L {}')],
+    ['a harmless substitution given to rm', bash('rm $(git ls-files "*.tmp")')],
+    ['reading a guarded file in a substitution', bash('echo "$(cat global.json)" > notes.txt')],
+    ['a guarded name in backticks inside a sed script', bash("sed -i 's/`global.json`/`version.json`/' notes.md")],
+    ['a harmless brace list', bash('rm src/{a,b}.cs')],
     ['a separator inside a quoted message', bash('git commit -m "fix: a; b && c"')],
     ['brackets inside a quoted message', bash('git commit -m "fix (thing)"')],
     ['bash -c with a harmless command', bash('bash -c "dotnet build"')],
     ['redirects that use &', bash('dotnet build 2>&1 | tee build.log >&2')],
   ],
-});
-
-test('a word is its quoted and unquoted parts run together, as in bash', () => {
-  const words = tokenise(`git -c user.name='a b' x"y z"'w' "q\\"r" 'it'"'"'s' lone"quote`).map(unquote);
-  assert.deepEqual(words, ['git', '-c', 'user.name=a b', 'xy zw', 'q"r', "it's", 'lone"quote']);
-});
-
-test('an escaped quote is a character, and bashWord reads a word the way bash does', () => {
-  assert.deepEqual(tokenise(String.raw`x=\' git 'a b'`), [String.raw`x=\'`, 'git', "'a b'"]);
-  assert.deepEqual(tokenise('a`" b"'), ['a`"', 'b"']);
-  assert.equal(unquote(String.raw`C:\dir\x`), String.raw`C:\dir\x`);
-  assert.equal(bashWord(String.raw`re\set`), 'reset');
-  assert.equal(bashWord(String.raw`$'a\x62\143\n'`), 'abc\n');
 });
 
 test('bash the parser can\'t read is denied with a rewrite hint', () => {
@@ -78,7 +85,7 @@ test('a bash -c line the parser can\'t read is denied too', () => {
   assert.match(evaluate(bash(`watch 'echo "unterminated; ls'`), fakeContext()), /couldn't read this command as bash/);
 });
 
-test('only the parser follows a bash -c after a here-document whose prose has an apostrophe', () => {
+test('a bash -c after a here-document whose prose has an apostrophe is followed', () => {
   assert.ok(evaluate(bash("cat > n.md <<'EOF'\nthe docs' git note\nEOF\nbash -c 'git reset --hard'"), fakeContext()));
 });
 
@@ -95,24 +102,23 @@ test('collapseDots handles leading .., drive letters and the root', () => {
   assert.equal(collapseDots('/a/../../b'), '/b');
 });
 
-test('shells nested too deep make the guard fail closed', () => {
-  let command = 'git status';
-  for (let i = 0; i < 6; i++) command = `bash -c ${JSON.stringify(command)}`;
-  assert.throws(() => splitSegments(command), /nests commands more than 4 deep/);
-});
-
-test("the bash split reads $'...' with \\' in it, so the command after one is still checked", () => {
+test("a $'...' string with \\' in it doesn't hide the command after it", () => {
   for (const command of [String.raw`echo $'\'';git reset --hard`, String.raw`echo $'it\'s';git push -f origin x`]) {
-    assert.match(evaluate(bash(command), fakeContext()), /^Blocked: (?!.*can't split)/, command);
+    assert.match(evaluate(bash(command), fakeContext()), /^Blocked: (?!.*couldn't read)/, command);
   }
   assert.equal(evaluate(bash(String.raw`printf $'it\'s\n'; git status`), fakeContext()), null);
   assert.equal(evaluate(bash(String.raw`printf $'a\tb\\'; git status`), fakeContext()), null);
 });
 
-
 test("$$ before a quote is the process ID, so the quote after it is a plain one", () => {
-  const segments = splitSegments(String.raw`echo \' $$'\' ; git push -f origin x ; echo ''`);
-  assert.ok(segments.some(s => s.startsWith('git push -f')), JSON.stringify(segments));
+  assert.match(evaluate(bash(String.raw`echo \' $$'\' ; git push -f origin x ; echo ''`), fakeContext()), /force pushing/);
+});
+
+test('words that only appear in data are not commands', () => {
+  for (const command of ["cat > notes.md <<'EOF'\nNever run git push --force; env -i drops settings.\nEOF",
+    `node -e 'const rows = ["git reset --hard", "rm .editorconfig"];'`]) {
+    assert.equal(evaluate(bash(command), fakeContext()), null, command);
+  }
 });
 
 // A context whose realpath follows the symlinks given, as the guard's does on disk.

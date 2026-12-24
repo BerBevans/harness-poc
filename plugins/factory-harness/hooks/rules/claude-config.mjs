@@ -3,9 +3,7 @@
 // Session data the agent legitimately writes (memory, plans, todos) stays writable.
 
 import { expandHome, isUnder, normalisePath, pathForms, segments } from '../lib/paths.mjs';
-import {
-  commandWriteTargets, foreignShellLines, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands,
-} from '../lib/command.mjs';
+import { commandWriteTargets, invocationsOf, parsedCommandWords, parsedTexts, programName, wrappedCommands } from '../lib/command.mjs';
 import { nextStepAfterBlock } from '../lib/next-step.mjs';
 
 const WRITABLE_SESSION_FOLDERS = new Set(['projects', 'plans', 'todos']);
@@ -47,14 +45,8 @@ export function check(change, context) {
     const configCommand = invocationsOf(change.command, 'claude').find(args => CONFIG_SUBCOMMANDS.has(args[0]?.toLowerCase()));
     if (configCommand) return blocked(`\`claude ${configCommand[0]}\` changes which plugins, settings or servers load`);
     // --settings loads a settings file or JSON that can switch hooks off (disableAllHooks behind a
-    // JSON escape), and --setting-sources leaves out the user's settings. Bash is read by the parser
-    // alone, so a here-document that mentions the options (a commit message) is data, not a command.
-    // Lines it gives to pwsh or cmd get the text reading, since the bash parser may not read them.
-    const claudeArgs = change.tool !== 'Bash' ? invocationsOf(change.command, 'claude') : [
-      ...parsedCommandWords(change.command).map(words => words.slice(words.findIndex(w => programName(w, w => w) === 'claude') + 1 || words.length)),
-      ...foreignShellLines(change.command).flatMap(line => invocationsOf(line, 'claude')),
-    ];
-    const settingsOption = claudeArgs.flat().find(arg => /^--settings?(-sources)?(=|$)/.test(arg));
+    // JSON escape), and --setting-sources leaves out the user's settings.
+    const settingsOption = invocationsOf(change.command, 'claude').flat().find(arg => /^--settings?(-sources)?(=|$)/.test(arg));
     if (settingsOption) return blocked(`\`claude ${settingsOption.split('=')[0]}\` changes which settings load`);
 
     const nested = nestedClaude(change.command);
@@ -79,7 +71,7 @@ const VERSION_OR_HELP = new Set(['--version', '-v', '--help', '-h']);
 // mention inside a script or a search pattern.
 // Anchored at the end, so a version range (@^2.1) or a substituted root ("$(npm root -g)/...") counts.
 const CLAUDE_PACKAGE = /(^|[/=:)@])@anthropic-ai\/claude-code([@/][^\s'"]*)?$/i;
-const isClaudeProgram = word => programName(word, w => w) === 'claude' || /(^|\/)claude\/versions\/[^/]+$/.test(word.replace(/\\/g, '/'));
+const isClaudeProgram = word => programName(word) === 'claude' || /(^|\/)claude\/versions\/[^/]+$/.test(word);
 // command -v and -V only report where a program is; they run nothing. A wrapper option before it
 // could take the word command as its value (env -vu command -v claude, sudo --prompt command ...),
 // and the wrapper table can't say which do, so command -v counts only with no option before it.
@@ -91,7 +83,7 @@ function lookupFrom(runs) {
   for (let j = 0; j < runs.length - 1; j++) {
     const [all, start] = runs[j];
     if (all !== first || (firstDash !== -1 && firstDash < start)) continue;
-    if (programName(all[start], w => w) !== 'command') continue;
+    if (programName(all[start]) !== 'command') continue;
     for (let i = start + 1; i < runs[j + 1][1]; i++) if (/^-[a-zA-Z]*[vV]/.test(all[i])) return j + 1;
   }
   return Infinity;
@@ -132,9 +124,9 @@ function nestedClaude(command) {
     // Always claude, even for the versions/<n> binary.
     if (run) return '`claude`';
     const [all, first] = runs[0] ?? [];
-    if (all && WRAPPER_NAMES.has(programName(all[first], w => w)) && lookup === Infinity) {
+    if (all && WRAPPER_NAMES.has(programName(all[first])) && lookup === Infinity) {
       const later = laterClaude(all, first);
-      if (later) return `\`${programName(later, w => w)}\` after \`${programName(all[first], w => w)}\``;
+      if (later) return `\`${programName(later)}\` after \`${programName(all[first])}\``;
     }
     if (words.some(w => CLAUDE_PACKAGE.test(w))) return 'the `@anthropic-ai/claude-code` package';
   }
