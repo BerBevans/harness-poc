@@ -257,7 +257,7 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
     otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
 ```
 
-- **The plugin comes from the action's own copy of the harness.** GitHub downloads the whole harness at the tag in `uses:`, so the plugin is the version you pinned, written once. A reusable workflow can't see which ref it was called at, so it would need the tag repeated as an input, and the two could drift apart.
+- **The plugin comes from the action's own copy of the harness.** GitHub downloads the whole harness at the tag in `uses:`, so the plugin is the version you pinned, written once.
 - **It installs Claude Code at a pinned version,** `CLAUDE_CODE_VERSION` in `ci/run-agent.mjs`, so an upstream change can't silently change how agents run or authenticate. Upgrading is a harness release, as for Stryker.
 - **It checks that the plugin loaded.** The first event in the stream, `system/init`, lists the loaded plugins with their paths. The run is killed and the job fails unless `factory-harness` loaded from the action's folder and `plugin_errors` is empty or absent. The kill races the agent in principle, but `init` arrives before the first request to the model.
 - **The transcript stays out of the job log,** which is public on a public repo. The stream goes to the file in the action's `transcript` output, and the log gets a summary: the plugin check, the result, turns, duration, output tokens and the models that answered. Keep the file somewhere private, and never upload it as a workflow artifact unless it is encrypted first; the actions that run agents do this.
