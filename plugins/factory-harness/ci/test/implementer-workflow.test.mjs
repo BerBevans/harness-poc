@@ -167,13 +167,17 @@ test('the documented callers give what the workflow asks for, or the run wouldn\
   const [declaredInputs, declaredSecrets] = code.slice(code.indexOf('    inputs:\n'), code.indexOf('\npermissions:')).split('    secrets:\n');
   const names = text => [...text.matchAll(/^ {6}([\w-]+):/gm)].map(m => m[1]);
   const required = text => [...text.matchAll(/^ {6}([\w-]+):.*required: true/gm)].map(m => m[1]);
-  const asked = unique(code.slice(code.indexOf('\njobs:\n')), /^      ((?:actions|checks|contents|issues|pull-requests): (?:read|write))\b/gm)
+  const asked = unique(code.slice(code.indexOf('\njobs:\n')), /^      ([a-z-]+: (?:read|write))\b/gm)
     .filter((scope, _, all) => !(scope.endsWith(': read') && all.includes(scope.replace('read', 'write'))));
-  for (const [, permissions, inputs, secrets] of callers) {
+  // The workflow doesn't require these, but a fix run stops without its own inputs, and a missing key loses the transcript.
+  const wanted = [[], ['mode', 'fix-issue', 'fix-head', 'build-run-id', 'build-run-attempt']];
+  callers.forEach(([, permissions, inputs, secrets], i) => {
+    assert.deepEqual(names(inputs).filter(name => /^(?:mode|fix-|build-)/.test(name)), wanted[i]);
+    assert.deepEqual(names(secrets).sort(), names(declaredSecrets).sort());
     assert.deepEqual(permissions.trim().split(/\n\s*/).sort(), asked);
     for (const [given, declared] of [[inputs, declaredInputs], [secrets, declaredSecrets]]) {
       assert.deepEqual(names(given).filter(name => !names(declared).includes(name)), [], 'the workflow has no such input or secret');
       assert.deepEqual(required(declared).filter(name => !names(given).includes(name)), [], 'a required one is missing');
     }
-  }
+  });
 });
