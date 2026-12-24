@@ -261,9 +261,12 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
 - **It installs Claude Code at a pinned version,** `CLAUDE_CODE_VERSION` in `ci/run-agent.mjs`, so an upstream change can't silently change how agents run or authenticate. Upgrading is a harness release, as for Stryker.
 - **It checks that the plugin loaded.** The first event in the stream, `system/init`, lists the loaded plugins with their paths. The run is killed and the job fails unless `factory-harness` loaded from the action's folder and `plugin_errors` is empty or absent. The kill races the agent in principle, but `init` arrives before the first request to the model.
 - **The transcript stays out of the job log,** which is public on a public repo. The stream goes to the file in the action's `transcript` output, and the log gets a summary: the plugin check, the result, turns, duration, output tokens and the models that answered. Keep the file somewhere private, and never upload it as a workflow artifact unless it is encrypted first; the actions that run agents do this.
-- **The spec and implement actions keep the transcript in R2** when given the four `r2-*` inputs: gzipped, as `<repo>/issue-<n>/<run id>-<attempt>-<role>.jsonl.gz`, by `ci/upload-transcript.mjs`, which signs its own requests and needs no AWS CLI. The upload is a step of its own after the agent has exited, so the token is never in the agent's environment, and `run-agent` drops any `R2_` variable, and `TRANSCRIPT_PRIVATE_KEY`, that a job sets as well. A host process the agent left behind could still read the step's environment, as it could the App tokens'; the step runs even when the implementer's integrity check fails, since failed runs are the ones worth keeping. The step has `continue-on-error`, so it can never skip the steps that post the run. That matters because R2 has no write-only permission: the token can read every transcript in the bucket. Use a token scoped to one private bucket whose lifecycle rule expires objects. The step never fails the job: no inputs give a notice and a failed upload a warning, and the log names only the object key. The implement action names a fix run's transcript `fix`, not `implement`. When the agent's run fails, the comment on the issue (the spec round's or the implementer's, including a fix run that changed nothing) and a failed review's job summary end with the key, or, when the step ran but kept nothing, say so; only a key in the shape the upload makes is shown. A comment about a failed push or PR update has no note, since the run itself was checked. To read one, use `workstation/transcripts/fetch-transcript.mjs` with a read-only token.
-- **The review action encrypts the transcript, and a second job keeps it.** The other roles will move to this too. The reviewer's job is given only a public key (`transcript-public-key`, an RSA key of 3072 bits or more, which isn't a secret), so it holds no R2 token and can't open what it encrypts. `ci/seal-transcript.mjs` gzips and encrypts the transcript after the agent has exited, with a fresh AES-256-GCM key for each file, and the action uploads only that file, as a one-day artifact named `sealed-transcript-reviewer`. Without a usable key it uploads nothing. The `keep-transcript` action then runs in a job of its own, the only one with the private key and the R2 token: it opens the file, puts it in R2 under the same key as before, and deletes the artifact. Anyone signed in to GitHub can download an artifact from a public repo while it exists, so the encryption is what keeps it private, not the deletion. The job must run no agent and check out no branch. It treats the file as untrusted, and refuses one whose object key names another repo, run or role, or a later attempt. It never fails: a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. With no file to open it gives only a notice: no agent ran, the agent's job has already said why it handed nothing over, or an earlier attempt kept the transcript and deleted the artifact.
-  - Make the pair on your own machine: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem`, then `openssl pkey -in private.pem -pubout -out public.pem`. The public key goes in the repo variable `TRANSCRIPT_PUBLIC_KEY` and the private one in the secret `TRANSCRIPT_PRIVATE_KEY`; mixing them up would print the private key in the public log. Then delete both files: nothing else needs them, since R2 holds the transcripts unencrypted. To replace the pair, set both again while no review is running.
+- **The actions that run agents encrypt the transcript, and a second job keeps it.** The agent's job is given only a public key (`transcript-public-key`, an RSA key of 3072 bits or more, which isn't a secret), so it holds no R2 token and can't open what it encrypts. That matters because R2 has no write-only permission: an upload token can read every transcript in the bucket, and a process the agent left behind could read a later step's environment. `run-agent` also drops any `R2_` variable, and `TRANSCRIPT_PRIVATE_KEY`, that a job sets.
+  - **In the agent's job,** `ci/seal-transcript.mjs` gzips and encrypts the transcript after the agent has exited, with a fresh AES-256-GCM key for each file. It runs even when the implementer's integrity check fails, since failed runs are the ones worth keeping. The action uploads only that file, as a one-day artifact named `sealed-transcript-<role>`. Without a usable key it uploads nothing. Neither step can fail the job or skip the steps that post the run.
+  - **In the second job,** the `keep-transcript` action opens the file, puts it in R2 as `<repo>/issue-<n>/<run id>-<attempt>-<role>.jsonl.gz`, and deletes the artifact. It is the only one given the private key and the R2 token, so its job must run no agent and check out no branch. Its `role` is `spec`, `implement`, `fix`, `reviewer`, `holdout-draft` or `holdout-tests`. Anyone signed in to GitHub can download an artifact from a public repo while it exists, so the encryption is what keeps it private, not the deletion. The action treats the file as untrusted, and refuses one whose object key names another repo, run or role, or a later attempt. `ci/upload-transcript.mjs` signs the requests, so it needs no AWS CLI. Use a token scoped to one private bucket whose lifecycle rule expires objects.
+  - **It never fails:** a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. With no file to open it gives only a notice: no agent ran, the agent's job has already said why it handed nothing over, or an earlier attempt kept the transcript and deleted the artifact.
+  - **Where to look:** when the agent's run fails, the comment on the issue (the spec round's or the implementer's, including a fix run that changed nothing) and a failed review's job summary end with the object key the transcript should have, or, when the agent's job couldn't hand it over, say it wasn't kept. Only a key in the right shape is shown. A comment about a failed push or PR update has no note, since the run itself was checked. To read one, use `workstation/transcripts/fetch-transcript.mjs` with a read-only token.
+  - Make the pair on your own machine: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem`, then `openssl pkey -in private.pem -pubout -out public.pem`. The public key goes in the repo variable `TRANSCRIPT_PUBLIC_KEY` and the private one in the secret `TRANSCRIPT_PRIVATE_KEY`; mixing them up would print the private key in the public log. Then delete both files: nothing else needs them, since R2 holds the transcripts unencrypted. To replace the pair, set both again while no agent is running.
 - **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): the agent still shares its runner with the steps that hold the keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
 - **It loads no settings files.** `--setting-sources ''` keeps out the user, project and local settings, so a checked-out `.claude/settings.json` can't add hooks (which would run with the step's environment, token included), `env` values that get past the telemetry strip, or allow rules that get past the fence. The plugin still loads from `--plugin-dir`. Claude Code's docs don't say this keeps out the worktree's `CLAUDE.md`, and they say a subfolder's loads as soon as the agent touches a file there, so before the agent starts `run-agent` fails the run if any `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in the worktree (any depth, any case, links included) differs from `base-sha` or isn't in it. These names are guardrail files, so the guard blocks an agent writing one and the CI path check fails the PR; code the agent builds can still write one mid-run, which the workflow refuses to push and CI fails (a known limit within the run itself). Any copy that matches the base commit still fails the run if it has an `@` import. `run-agent` also reads the root `CLAUDE.md` as committed at `base-sha`, with plumbing, ignoring system and global config, and appends it to the system prompt, so nothing a run commits or plants changes what the next run is told. No file, or a blank one, appends nothing; a link, a folder, a submodule, a NUL byte, an `@` import (which would pull in a file the agent can edit) or a file over 16 KiB fails the run. `product-claude-md: false` turns the appending off, as several of the check jobs do; the worktree check still runs, so every caller needs the repo checked out. The CODEOWNERS template owns the file, as it does the architecture document. The telemetry check job plants a hostile `.claude/settings.json` and fails if its hook runs or its prompt logging exports the canary.
 - **The event payload file is deleted before the agent starts,** because it holds every comment on the issue. Later steps must read event data from the `github` context.
@@ -376,10 +379,7 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
-          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
       - if: steps.spec.outputs.outcome == 'complete'
         uses: <owner>/harness-poc/actions/holdout-request@v0.31.0
         with:
@@ -387,6 +387,8 @@ jobs:
           issue: ${{ steps.spec.outputs.issue }}
           app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
           app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
+
+  # and a keep-transcript job that needs spec, as for the reviewer, with role: spec
 ```
 
 - **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that step fails, the job fails but the round stands. Leave it out in a repo with no holdouts.
@@ -439,7 +441,9 @@ jobs:
           automatic: ${{ inputs.automatic }}
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # and the otel- and r2- inputs, as for the spec agent
+          # and the otel- inputs and transcript-public-key, as for the spec agent
+
+  # and a keep-transcript job that needs draft, as for the reviewer, with role: holdout-draft
 ```
 
 - **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
@@ -491,7 +495,9 @@ jobs:
           test-project: tests/<Product>.Holdouts
           owner-user-ids: <your numeric user ID>
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # and the otel- and r2- inputs, as for the spec agent
+          # and the otel- inputs and transcript-public-key, as for the spec agent
+
+  # and a keep-transcript job that needs write, as for the reviewer, with role: holdout-tests
 ```
 
 - **Merging the PR approves the tests.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
@@ -540,10 +546,9 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
-          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+
+  # and a keep-transcript job that needs implement, as for the reviewer, with role: implement
 ```
 
 - **Only the owner starts a run,** by applying `ready` to an issue the owner opened.
@@ -632,10 +637,9 @@ jobs:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
           otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          r2-endpoint: ${{ secrets.R2_ENDPOINT }}
-          r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
-          r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
-          r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+
+  # and a keep-transcript job that needs fix, as for the reviewer, with role: fix
 
   notice:
     # Not named Fix and outside the implementer's group: it posts a fixed comment and runs no agent.

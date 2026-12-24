@@ -5,10 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { fileURLToPath } from 'node:url';
 import { keepTranscript, R2_SETTINGS, signV4, transcriptKey } from '../upload-transcript.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const settings = {
   R2_ENDPOINT: 'https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com',
   R2_BUCKET_NAME: 'harness-transcripts',
@@ -103,36 +101,3 @@ test('a network failure or a bad endpoint warns instead of failing the job', asy
   const bad = await keepTranscript({ env: { ...settings, R2_ENDPOINT: 'https://x.r2.cloudflarestorage.com/harness-transcripts', ...run }, transcriptFile: transcript(t), fetchImpl: failing });
   assert.match(bad.lines[0], /^::warning::.*R2_ENDPOINT must be/);
 });
-
-for (const [action, posters] of [['spec-agent', ['Check and post the round']], ['implement', ['Check the run and plan what to post', 'Post the run']]]) {
-  test(`${action}: the steps that post the run get the transcript's key and whether it was kept`, () => {
-    const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
-    const steps = text.split(/\n    - /).slice(1);
-    for (const name of posters) {
-      const step = steps.find(s => s.startsWith(`name: ${name}\n`));
-      assert.ok(step, name);
-      assert.match(step, /^ {8}TRANSCRIPT_KEPT: \$\{\{ steps\.transcript\.outputs\.kept \}\}$/m, name);
-      assert.match(step, /^ {8}TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}$/m, name);
-    }
-  });
-}
-
-for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['holdout-draft', 'Run the holdout drafter'], ['holdout-tests', 'Run the holdout tester']]) {
-  test(`${action}: only the upload step, after the agent and whatever it did, sees the R2 inputs`, () => {
-    const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
-    const steps = text.split(/\n    - /).slice(1).map(step => ({ name: (step.match(/^(?:name|uses): (.+)$/m) ?? [])[1], step }));
-    const using = steps.filter(({ step }) => /inputs\.r2-/.test(step)).map(({ name }) => name);
-    assert.deepEqual(using, ['Keep the transcript']);
-    const names = steps.map(({ name }) => name);
-    assert.ok(names.indexOf('Keep the transcript') > names.indexOf(agentStep), 'after the agent');
-    const upload = steps.find(({ name }) => name === 'Keep the transcript').step;
-    assert.match(upload, /if: always\(\) && steps\.agent\.outcome != 'skipped'/);
-    assert.match(upload, /continue-on-error: true/, 'a failed upload must not skip the steps that post the run');
-    for (const name of R2_SETTINGS) assert.match(upload, new RegExp(`${name}: \\$\\{\\{ inputs\\.r2-`), name);
-    assert.match(upload, /upload-transcript\.mjs" "\$RUNNER_TEMP\/agent\/transcript\.jsonl"/);
-    const role = steps.find(({ name }) => name === agentStep).step.match(/AGENT_ROLE: (\S+)/)[1];
-    // The implement action names the run kind, implement or fix, so a fix run's key says so.
-    const keyRole = action === 'implement' ? '\\$\\{\\{ inputs\\.mode \\}\\}' : role;
-    assert.match(upload, new RegExp(`AGENT_ROLE: ${keyRole}\\n`), 'the agent\'s role, or the run kind');
-  });
-}

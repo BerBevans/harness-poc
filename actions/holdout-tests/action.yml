@@ -33,17 +33,10 @@ inputs:
   otel-headers:
     description: OTLP headers, as for run-agent, from one secret holding a write-only telemetry token.
     default: ''
-  r2-endpoint:
-    description: R2's S3 endpoint for keeping the transcript, as for spec-agent. With every r2 input empty, it isn't kept.
-    default: ''
-  r2-bucket:
-    description: The private R2 bucket for transcripts. No factory agent may be able to read it.
-    default: ''
-  r2-access-key-id:
-    description: The access key ID of an R2 token scoped to that bucket.
-    default: ''
-  r2-secret-access-key:
-    description: That token's secret access key.
+  transcript-public-key:
+    description: >
+      The PEM public key that encrypts the transcript for the keep-transcript action, which a second job
+      must call with role holdout-tests. It isn't a secret. Empty keeps no transcript.
     default: ''
 
 runs:
@@ -119,19 +112,37 @@ runs:
         AGENT_PROMPT="$(cat "$plugin/prompts/holdout-tester.md")" PLUGIN_DIR="$plugin" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
           node "$plugin/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
 
-    # A step of its own, after the agent has exited, so the R2 token is never in the agent's environment.
-    - name: Keep the transcript
+    # This job never holds the R2 token or the private key: the keep-transcript action stores the file
+    # from a job of its own. Only the encrypted file is uploaded, since anyone can download an artifact.
+    - name: Encrypt the transcript
+      id: transcript
       if: always() && steps.agent.outcome != 'skipped'
+      # The later steps must still run, so a failure here must not skip them.
       continue-on-error: true
       shell: bash
       env:
         AGENT_ROLE: holdout-tests
         FACTORY_ISSUE: ${{ steps.prepare.outputs.issue }}
-        R2_ENDPOINT: ${{ inputs.r2-endpoint }}
-        R2_BUCKET_NAME: ${{ inputs.r2-bucket }}
-        R2_ACCESS_KEY_ID: ${{ inputs.r2-access-key-id }}
-        R2_SECRET_ACCESS_KEY: ${{ inputs.r2-secret-access-key }}
-      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/upload-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl"
+        TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+    - name: Hand the encrypted transcript over
+      id: handover
+      if: always() && steps.transcript.outputs.kept == 'sealed'
+      continue-on-error: true
+      uses: actions/upload-artifact@v7
+      with:
+        name: sealed-transcript-holdout-tests
+        path: ${{ runner.temp }}/sealed/transcript.sealed
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 1
+
+    - name: Warn that the transcript is lost
+      if: always() && steps.handover.outcome == 'failure'
+      continue-on-error: true
+      shell: bash
+      run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
 
     - name: Build the tests
       id: build

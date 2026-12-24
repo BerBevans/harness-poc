@@ -10,7 +10,6 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { belongsToRun, keepSealed } from '../keep-transcript.mjs';
 import { seal, unseal } from '../lib/seal.mjs';
-import { transcriptNote } from '../lib/transcript.mjs';
 import { sealTranscript } from '../seal-transcript.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
@@ -142,47 +141,59 @@ test('no sealed file is a notice, as when the agent never started, but a failed 
   assert.match(failed.lines[0], /^::warning::.*the download of its artifact failed/);
 });
 
-test('a failed review says where the transcript should be, without claiming it is there', () => {
-  assert.equal(transcriptNote({ TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: KEY }), `The run's transcript should be kept as \`${KEY}\`; the job that keeps it says if it wasn't.`);
-  assert.equal(transcriptNote({ TRANSCRIPT_KEPT: 'sealed', TRANSCRIPT_KEY: 'x' }), '');
-});
-
 const action = name => fs.readFileSync(path.join(ROOT, 'actions', name, 'action.yml'), 'utf8');
 const stepsOf = text => Object.fromEntries(text.split(/\n    (?:#.*\n    )*- /).slice(1).map(step => [step.match(/^(?:name|uses): (.+)$/m)[1], step]));
 
-test('review: the job that runs the agent never sees R2 or the private key, and uploads only the sealed file', () => {
-  const text = action('review');
-  assert.doesNotMatch(text, /inputs\.r2-|private-key|PRIVATE_KEY/);
-  const steps = stepsOf(text);
-  const names = Object.keys(steps);
-  assert.ok(names.indexOf('Encrypt the transcript') > names.indexOf('Run the reviewer'));
-  const sealing = steps['Encrypt the transcript'];
-  assert.match(sealing, /if: always\(\) && steps\.agent\.outcome != 'skipped'/);
-  assert.match(sealing, /continue-on-error: true/);
-  const handover = steps['Hand the encrypted transcript over'];
-  assert.match(handover, /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed'/);
-  assert.match(handover, /continue-on-error: true/);
-  assert.match(handover, /retention-days: 1\n/);
-  const uploaded = text.split('actions/upload-artifact@').slice(1).map(rest => /\n {8}path: (.+)\n/.exec(rest)[1]);
-  assert.deepEqual(uploaded, ['${{ runner.temp }}/sealed/transcript.sealed', '${{ runner.temp }}/review/']);
+const ACTIONS = [
+  { name: 'review', role: 'reviewer', agent: 'Run the reviewer', posters: ['Check and keep the findings'], uploads: ['${{ runner.temp }}/review/'] },
+  { name: 'spec-agent', role: 'spec', agent: 'Run the spec agent', posters: ['Check and post the round'] },
+  { name: 'implement', role: '${{ inputs.mode }}', agent: 'Run the implementer', posters: ['Check the run and plan what to post', 'Post the run'] },
+  { name: 'holdout-draft', role: 'holdout-draft', agent: 'Run the holdout drafter', posters: [] },
+  { name: 'holdout-tests', role: 'holdout-tests', agent: 'Run the holdout tester', posters: [] },
+];
+
+test('every action that runs an agent hands its transcript over', () => {
+  const running = fs.readdirSync(path.join(ROOT, 'actions')).filter(name => name !== 'run-agent' && /run-agent\.mjs/.test(action(name)));
+  assert.deepEqual(running.sort(), ACTIONS.map(({ name }) => name).sort());
 });
 
-test('review: a handover that fails is a warning, and the job summary says the transcript wasn\'t kept', () => {
-  const steps = stepsOf(action('review'));
-  assert.match(steps['Hand the encrypted transcript over'], /^ {6}id: handover$/m);
-  assert.match(steps['Warn that the transcript is lost'], /if: always\(\) && steps\.handover\.outcome == 'failure'\n[^]*::warning::/);
-  const post = steps['Check and keep the findings'];
-  assert.match(post, /TRANSCRIPT_KEPT: \$\{\{ steps\.handover\.outcome == 'failure' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
-  assert.match(post, /TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}/);
-});
+for (const { name, role, agent, posters, uploads = [] } of ACTIONS) {
+  test(`${name}: the job that runs the agent never sees R2 or the transcript's private key, and uploads only the sealed file`, () => {
+    const text = action(name);
+    assert.doesNotMatch(text, /r2-|R2_|transcript-private-key|TRANSCRIPT_PRIVATE_KEY/);
+    const steps = stepsOf(text);
+    const names = Object.keys(steps);
+    assert.ok(names.indexOf('Encrypt the transcript') > names.indexOf(agent));
+    const sealing = steps['Encrypt the transcript'];
+    assert.match(sealing, /if: always\(\) && steps\.agent\.outcome != 'skipped'/);
+    assert.match(sealing, /continue-on-error: true/);
+    assert.ok(sealing.includes(`AGENT_ROLE: ${role}\n`));
+    assert.match(sealing, /seal-transcript\.mjs" "\$RUNNER_TEMP\/agent\/transcript\.jsonl" "\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
+    const handover = steps['Hand the encrypted transcript over'];
+    assert.match(handover, /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed'/);
+    assert.match(handover, /continue-on-error: true/);
+    assert.ok(handover.includes(`name: sealed-transcript-${role}\n`));
+    assert.match(handover, /retention-days: 1\n/);
+    const uploaded = text.split('actions/upload-artifact@').slice(1).map(rest => /\n {8}path: (.+)\n/.exec(rest)[1]);
+    assert.deepEqual(uploaded, ['${{ runner.temp }}/sealed/transcript.sealed', ...uploads]);
+  });
 
-test('the keep action looks for the artifact and file the review action hands over, and runs nothing else', () => {
-  const [review, keep] = [action('review'), action('keep-transcript')];
-  const name = /name: (sealed-transcript-\S+)/.exec(review)[1];
+  test(`${name}: a handover that fails is a warning, and whatever posts the run says the transcript wasn't kept`, () => {
+    const steps = stepsOf(action(name));
+    assert.match(steps['Hand the encrypted transcript over'], /^ {6}id: handover$/m);
+    assert.match(steps['Warn that the transcript is lost'], /if: always\(\) && steps\.handover\.outcome == 'failure'\n[^]*::warning::/);
+    for (const poster of posters) {
+      assert.match(steps[poster], /TRANSCRIPT_KEPT: \$\{\{ steps\.handover\.outcome == 'failure' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
+      assert.match(steps[poster], /TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}/);
+    }
+  });
+}
+
+test('the keep action looks for the artifact and file the agent\'s job hands over, and runs nothing else', () => {
+  const keep = action('keep-transcript');
   for (const field of ['pattern', 'ARTIFACT_NAME']) {
-    assert.equal(new RegExp(`${field}: (.+)`).exec(keep)[1].replace('${{ inputs.role }}', 'reviewer'), name, field);
+    assert.equal(new RegExp(`${field}: (.+)`).exec(keep)[1], 'sealed-transcript-${{ inputs.role }}', field);
   }
-  assert.match(review, /AGENT_ROLE: reviewer\n[^]*seal-transcript\.mjs"[^\n]*"\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
   assert.match(keep, /path: \$\{\{ runner\.temp \}\}\/sealed\n/);
   assert.match(keep, /keep-transcript\.mjs" "\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
   assert.match(keep, /id: download\n[^]*DOWNLOAD_OUTCOME: \$\{\{ steps\.download\.outcome \}\}/);

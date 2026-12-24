@@ -43,7 +43,7 @@ test('the checkout has full history and no credentials, and the token is created
   const at = name => order.indexOf(name);
   assert.deepEqual(order, [
     'actions/checkout@v7', 'Decide whether to start a run', 'Prepare the branch', 'Add the failing checks to the input', 'Write the factory command',
-    'Pull the SDK image', 'Record the checkout\'s git state', 'Run the implementer', 'Keep the transcript', 'Check what the agent left',
+    'Pull the SDK image', 'Record the checkout\'s git state', 'Run the implementer', 'Encrypt the transcript', 'Hand the encrypted transcript over', 'Warn that the transcript is lost', 'Check what the agent left',
     'Run the tests', 'Check what the test run left', 'Check the run and plan what to post',
     'Create the implementer App\'s token', 'Post the run',
   ]);

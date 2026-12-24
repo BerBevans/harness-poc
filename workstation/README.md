@@ -172,7 +172,7 @@ Test: `claude-wsl.test.mjs` and `claude-admin.test.mjs`. The second runs only on
 
 ## transcripts/ - reading the factory's transcripts
 
-`fetch-transcript.mjs` lists and downloads the agent transcripts the spec, implement and review actions keep in R2, using the harness's own request signer. A failure comment names the object key to fetch. It reads a read-only token from a settings file outside every repo (`R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, one `NAME=value` per line), writes the transcript unzipped with mode 0600, and never overwrites a file. Transcripts can hold spec drafts and holdout material: never paste what they say into an issue, a PR or a comment.
+`fetch-transcript.mjs` lists and downloads the agent transcripts that `keep-transcript` stores in R2, using the harness's own request signer. A failure comment names the object key to fetch. It reads a read-only token from a settings file outside every repo (`R2_ENDPOINT`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, one `NAME=value` per line), writes the transcript unzipped with mode 0600, and never overwrites a file. Transcripts can hold spec drafts and holdout material: never paste what they say into an issue, a PR or a comment.
 
 ```sh
 node workstation/transcripts/fetch-transcript.mjs ~/.config/harness-transcripts/read.env list house-todo-list/issue-133/
