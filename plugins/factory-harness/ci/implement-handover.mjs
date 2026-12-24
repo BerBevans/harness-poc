@@ -44,7 +44,7 @@ const IMPORTED = 'refs/factory/handover';
 export const WITHHELD = {
   none: null,
   secret: 'its commits, PR description or comment looked like they held a secret',
-  lost: 'its job ended before it could hand its work over',
+  lost: 'it didn\'t hand any work over',
   unusable: 'its output files were missing or unusable, as the agent job\'s log says',
 };
 

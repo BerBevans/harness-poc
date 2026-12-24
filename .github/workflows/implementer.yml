@@ -1,0 +1,416 @@
+# One implementer run, in jobs of its own so that no job holds more than it needs. A product repo calls it
+# from one short job, so it can't give a key to the wrong job. That job must grant actions write, and
+# checks, contents, issues and pull-requests read, or the run doesn't start:
+#   prepare          no agent, no key: decides whether to run, and makes the branch and the agent's input
+#   agent            the agent and the tests: the Claude and telemetry tokens, and nothing that can write
+#   post             no agent: checks the commits again, then pushes and comments with the App's key
+#   keep-transcript  no agent: moves the encrypted transcript to R2
+# ci/implement-handover.mjs carries the work between them.
+#
+# Every job checks the harness out at the commit this file came from, so the caller's tag is the only
+# version. It goes in a folder laid out as GitHub lays out an action's, where run-agent reads the tag.
+#
+# Everything that comes out of the agent job is untrusted, its outputs included. The starting commit, the
+# issue and whether to run come from prepare.
+name: Implementer
+
+on:
+  workflow_call:
+    inputs:
+      # implement (started by the ready label) or fix (started by the fix workflow's decision).
+      mode: { type: string, default: implement }
+      # For mode fix: the issue and PR head from the fix trigger's decision, and the failed Build run and
+      # attempt from the event. The run stops if the PR has moved on from that head.
+      fix-issue: { type: string }
+      fix-head: { type: string }
+      build-run-id: { type: string }
+      build-run-attempt: { type: string }
+      # Numeric GitHub user IDs who can start a run, and every factory App's slug, both comma-separated.
+      owner-user-ids: { type: string, required: true }
+      factory-app-slugs: { type: string, required: true }
+      # The implementer App needs Contents, Pull requests and Issues read and write on the calling repo.
+      app-client-id: { type: string, required: true }
+      model: { type: string, default: claude-sonnet-5-6 }
+      # A run that reaches the cap posts a failure comment and keeps its commits on a draft PR.
+      max-turns: { type: string, default: '60' }
+      # As for run-agent. Empty turns telemetry off.
+      otel-endpoint: { type: string }
+      # The PEM key that encrypts the transcript. It isn't a secret. Empty keeps no transcript.
+      transcript-public-key: { type: string }
+    secrets:
+      app-private-key: { required: true }
+      # From claude setup-token, so usage stays within the subscription.
+      claude-code-oauth-token: { required: true }
+      # Holds a telemetry token that can only write metrics, logs and traces.
+      otel-headers: { required: false }
+      # The rest are for keep-transcript, as for the action of that name.
+      transcript-private-key: { required: false }
+      r2-endpoint: { required: false }
+      r2-bucket: { required: false }
+      r2-access-key-id: { required: false }
+      r2-secret-access-key: { required: false }
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      checks: read
+      contents: read
+      issues: read
+      pull-requests: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      run: ${{ steps.trigger.outputs.run }}
+      issue: ${{ steps.trigger.outputs.issue }}
+      prepared: ${{ steps.prep.outputs.prepared }}
+      stopped: ${{ steps.prep.outputs.stopped }}
+      base-sha: ${{ steps.prep.outputs.base-sha }}
+      main-sha: ${{ steps.prep.outputs.main-sha }}
+      fix-input: ${{ steps.fix-input.outcome }}
+    steps:
+      - &harness
+        name: Fetch the harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          persist-credentials: false
+
+      - &place
+        name: Move the harness out of the workspace
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          tag="${WORKFLOW_REF##*@}"
+          folder="$RUNNER_TEMP/_actions/$WORKFLOW_REPOSITORY/${tag#refs/*/}"
+          mkdir -p "$(dirname "$folder")"
+          mv harness "$folder"
+          echo "HARNESS=$folder/plugins/factory-harness" >> "$GITHUB_ENV"
+
+      - name: Check out the product
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Decide whether to start a run
+        id: trigger
+        env:
+          OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+          FACTORY_APP_SLUGS: ${{ inputs.factory-app-slugs }}
+          FACTORY_MODE: ${{ inputs.mode }}
+          FIX_ISSUE: ${{ inputs.fix-issue }}
+          FIX_HEAD: ${{ inputs.fix-head }}
+          BUILD_RUN_ID: ${{ inputs.build-run-id }}
+          BUILD_RUN_ATTEMPT: ${{ inputs.build-run-attempt }}
+          GITHUB_TOKEN: ${{ github.token }}
+        # The implementer reads its spec from the repo, so the trigger's input file is only a by-product.
+        # A fix run was decided in the job before; this rechecks the issue now, just before acting.
+        run: |
+          case "$FACTORY_MODE" in
+            implement) node "$HARNESS/ci/factory-trigger.mjs" implement "$RUNNER_TEMP/trigger-input.md" ;;
+            fix) node "$HARNESS/ci/fix-trigger.mjs" recheck ;;
+            *) echo "::error::mode must be implement or fix, not $FACTORY_MODE." && exit 1 ;;
+          esac
+
+      - name: Prepare the branch
+        id: prep
+        if: steps.trigger.outputs.run == 'true'
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_ISSUE: ${{ steps.trigger.outputs.issue }}
+          FACTORY_SIZE_APPROVED: ${{ steps.trigger.outputs.size-approved }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node "$HARNESS/ci/branch-prep.mjs" "$RUNNER_TEMP/prep-plan.json"
+
+      # The text is untrusted, and fix-input.mjs fences it.
+      - name: Add the failing checks to the input
+        id: fix-input
+        if: inputs.mode == 'fix' && steps.prep.outputs.prepared == 'true'
+        env:
+          BUILD_RUN_ID: ${{ inputs.build-run-id }}
+          BUILD_RUN_ATTEMPT: ${{ inputs.build-run-attempt }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node "$HARNESS/ci/fix-input.mjs" "$RUNNER_TEMP/failures.md"
+          printf '\n' >> .factory/run/input.md
+          cat "$RUNNER_TEMP/failures.md" >> .factory/run/input.md
+
+      - name: Pack the branch
+        if: steps.prep.outputs.prepared == 'true'
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+        run: node "$HARNESS/ci/implement-handover.mjs" give-branch "$RUNNER_TEMP/branch"
+
+      - name: Hand the branch over
+        if: steps.prep.outputs.prepared == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: implementer-branch
+          path: ${{ runner.temp }}/branch
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  agent:
+    needs: prepare
+    # Re-running this job without prepare would skip the decision whether to run, so it does nothing.
+    if: needs.prepare.outputs.prepared == 'true' && needs.prepare.outputs.attempt == github.run_attempt
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      agent: ${{ steps.agent.outcome }}
+      tests: ${{ steps.tests.outcome }}
+      uncommitted: ${{ steps.give.outputs.uncommitted }}
+      withheld: ${{ steps.give.outputs.withheld == 'secret' && 'secret' || steps.handover.outcome == 'success' && steps.give.outputs.withheld || 'lost' }}
+      transcript-kept: ${{ steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
+      transcript-key: ${{ steps.transcript.outputs.key }}
+    steps:
+      - *harness
+      - *place
+
+      - name: Fetch the branch
+        uses: actions/download-artifact@v8
+        with:
+          name: implementer-branch
+          path: ${{ runner.temp }}/branch
+
+      - name: Check out the branch
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.base-sha }}
+        run: node "$HARNESS/ci/implement-handover.mjs" take-branch "$RUNNER_TEMP/branch"
+
+      # The only way the agent builds, tests, formats, scaffolds a migration or counts lines. Its folder
+      # is outside the checkout and first on the agent's PATH.
+      - name: Write the factory command
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.main-sha }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+        run: node "$HARNESS/ci/factory-launcher.mjs" "$RUNNER_TEMP/factory-bin"
+
+      - name: Pull the SDK image
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.main-sha }}
+        run: node "$HARNESS/ci/pull-sdk-image.mjs"
+
+      - name: Record the checkout's git state
+        id: state
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+        run: node "$HARNESS/ci/implement-integrity.mjs" snapshot
+
+      - name: Run the implementer
+        id: agent
+        continue-on-error: true
+        env:
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+          AGENT_ROLE: implement
+          AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+          AGENT_OTEL_HEADERS: ${{ secrets.otel-headers }}
+          AGENT_OTEL_TRACES: 'true'
+          AGENT_TRACE_REPOSITORY: ''
+          # IMPLEMENTER_ALLOWED_TOOLS in ci/factory-launcher.mjs; a test keeps the two the same.
+          AGENT_ALLOWED_TOOLS: |
+            Read(./**)
+            Edit(./**)
+            Bash(factory *)
+            Bash(rm *)
+            Bash(git status *)
+            Bash(git diff *)
+            Bash(git log *)
+            Bash(git show *)
+            Bash(git add *)
+            Bash(git rm *)
+            Bash(git commit *)
+            Bash(git checkout * -- *)
+          # FACTORY_IDENTITY in ci/branch-prep.mjs; a test keeps them the same.
+          GIT_AUTHOR_NAME: factory-implementer
+          GIT_AUTHOR_EMAIL: factory-implementer@factory.invalid
+          GIT_COMMITTER_NAME: factory-implementer
+          GIT_COMMITTER_EMAIL: factory-implementer@factory.invalid
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          # The trusted commit: the hooks, the image pin and the product's CLAUDE.md come from main, never
+          # from the resumed branch's own commits.
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.main-sha }}
+        run: |
+          AGENT_PROMPT="$(cat "$HARNESS/prompts/implementer.md")" PLUGIN_DIR="$HARNESS" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
+            node "$HARNESS/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+      # Anyone can download an artifact, so only the encrypted file is uploaded.
+      - name: Encrypt the transcript
+        id: transcript
+        if: always() && steps.agent.outcome != 'skipped'
+        # The later steps must still run, so a failure here must not skip them.
+        continue-on-error: true
+        env:
+          # implement or fix, so a fix run's transcript says so.
+          AGENT_ROLE: ${{ inputs.mode }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+        run: node "$HARNESS/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+      - name: Hand the encrypted transcript over
+        id: transcript-handover
+        if: always() && steps.transcript.outputs.kept == 'sealed'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-transcript-${{ inputs.mode }}
+          path: ${{ runner.temp }}/sealed/transcript.sealed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Warn that the transcript is lost
+        if: always() && steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success'
+        continue-on-error: true
+        run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
+
+      # Fails the job, so no work is handed over, if .git changed or a build container outlived the agent:
+      # every later step that runs host git would act on what it left.
+      - name: Check what the agent left
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          GIT_STATE_BEFORE: ${{ steps.state.outputs.git-state }}
+        run: node "$HARNESS/ci/implement-integrity.mjs" verify
+
+      - name: Run the tests
+        id: tests
+        continue-on-error: true
+        env:
+          CI: 'true'
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.main-sha }}
+        run: node "$HARNESS/ci/dotnet.mjs" test
+
+      - name: Check what the test run left
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          GIT_STATE_BEFORE: ${{ steps.state.outputs.git-state }}
+        run: node "$HARNESS/ci/implement-integrity.mjs" verify
+
+      # Looks for secrets first, and packs nothing if it finds one: the artifact is public.
+      - name: Pack the work
+        id: give
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.base-sha }}
+          AGENT_OUTCOME: ${{ steps.agent.outcome }}
+          SECRET_VALUES: |
+            ${{ secrets.claude-code-oauth-token }}
+            ${{ secrets.otel-headers }}
+        run: node "$HARNESS/ci/implement-handover.mjs" give-work "$RUNNER_TEMP/work"
+
+      - name: Hand the work over
+        id: handover
+        if: steps.give.outputs.withheld != 'secret'
+        uses: actions/upload-artifact@v7
+        with:
+          name: implementer-work
+          path: ${{ runner.temp }}/work
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  post:
+    needs: [prepare, agent]
+    # Whatever happened to the agent's job. Not when a fix run's input couldn't be built: the agent never
+    # ran, and there's nothing to say. Nor when the agent's job was re-run without prepare and so did nothing.
+    if: >-
+      always() && needs.prepare.outputs.run == 'true' && needs.prepare.outputs.fix-input != 'failure' &&
+      (needs.agent.result != 'skipped' || needs.prepare.outputs.stopped != '' || needs.prepare.outputs.attempt == github.run_attempt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - *harness
+      - *place
+
+      # A failure here leaves no bundle, so the plan step fails and a fixed comment is posted.
+      - name: Fetch the work
+        if: needs.agent.outputs.withheld == 'none' || needs.agent.outputs.withheld == 'unusable'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: implementer-work
+          path: ${{ runner.temp }}/handed-over
+
+      # When prepare stopped the run, no agent ran and prepare's own plan stands.
+      - name: Check the work and plan what to post
+        id: plan
+        continue-on-error: true
+        # Less than the job's, so a bundle that hangs git still gets a comment.
+        timeout-minutes: 5
+        env:
+          STOPPED_PLAN: ${{ needs.prepare.outputs.stopped }}
+          FACTORY_REPO: ${{ runner.temp }}/repo
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          FACTORY_RUN_KIND: ${{ inputs.mode }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.base-sha }}
+          AGENT_OUTCOME: ${{ needs.agent.outputs.agent }}
+          TESTS_OUTCOME: ${{ needs.agent.outputs.tests }}
+          WITHHELD: ${{ needs.agent.outputs.withheld }}
+          UNCOMMITTED: ${{ needs.agent.outputs.uncommitted }}
+          TRANSCRIPT_KEPT: ${{ needs.agent.outputs.transcript-kept }}
+          TRANSCRIPT_KEY: ${{ needs.agent.outputs.transcript-key }}
+        run: |
+          if [ -n "$STOPPED_PLAN" ]; then
+            printf '%s\n' "$STOPPED_PLAN" > "$RUNNER_TEMP/plan.json"
+          else
+            node "$HARNESS/ci/implement-handover.mjs" take-work "$RUNNER_TEMP/handed-over" "$RUNNER_TEMP/plan.json"
+          fi
+
+      - name: Create the implementer App's token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
+
+      - name: Post the run
+        env:
+          FACTORY_REPO: ${{ runner.temp }}/repo
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          FACTORY_RUN_KIND: ${{ inputs.mode }}
+          PLAN_OUTCOME: ${{ steps.plan.outcome }}
+          TRANSCRIPT_KEPT: ${{ needs.agent.outputs.transcript-kept }}
+          TRANSCRIPT_KEY: ${{ needs.agent.outputs.transcript-key }}
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+        run: node "$HARNESS/ci/implement-post.mjs" "$RUNNER_TEMP/plan.json"
+
+  keep-transcript:
+    needs: agent
+    if: always() && needs.agent.result != 'skipped' && inputs.transcript-public-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to delete the encrypted artifact
+      contents: read
+    steps:
+      - *harness
+      - uses: ./harness/actions/keep-transcript
+        with:
+          role: ${{ inputs.mode }}
+          private-key: ${{ secrets.transcript-private-key }}
+          r2-endpoint: ${{ secrets.r2-endpoint }}
+          r2-bucket: ${{ secrets.r2-bucket }}
+          r2-access-key-id: ${{ secrets.r2-access-key-id }}
+          r2-secret-access-key: ${{ secrets.r2-secret-access-key }}
