@@ -49,7 +49,7 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
  * Reads a file the agent may have planted, refusing a symlink anywhere below the repo. The checks and
  * the open are separate steps, so this is safe only once nothing the agent started is still running.
  */
-function readUntrusted(repo, relative) {
+export function readUntrusted(repo, relative) {
   let current = repo;
   for (const part of relative.split('/')) {
     current = path.join(current, part);
@@ -150,7 +150,7 @@ export function checkCommits(repo, baseSha) {
  * Every patch the agent's commits hold, so a secret committed and later removed is still found, with
  * each commit's raw headers: the author and committer are the agent's to choose and get pushed too.
  */
-const commitPatches = (repo, baseSha, head) =>
+export const commitPatches = (repo, baseSha, head) =>
   git(repo, ['log', '-p', '--text', '--no-ext-diff', '--no-textconv', '--no-show-signature', '--format=raw', `${baseSha}..${head}`]);
 
 export const failureComment = (problem, pushed, env = {}) => withTranscriptNote(
@@ -163,7 +163,7 @@ export const UNCOMMITTED_NOTE = 'The agent left uncommitted changes, so the work
 // Files the test run saw but the push won't carry: changes outside the run outputs that weren't committed.
 // --ignore-submodules=dirty still shows a staged or changed gitlink, but never makes git go into a
 // nested repo, where its own config (a clean filter) would run on the host; `none` would.
-function uncommitted(repo) {
+export function uncommitted(repo) {
   const fields = git(repo, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=dirty']).split('\0');
   const paths = [];
   for (let i = 0; i < fields.length; i++) {
@@ -189,8 +189,12 @@ export const FAILED_TESTS_NOTE = 'The workflow\'s own test run didn\'t pass afte
 export const citationsNote = problems => 'The PR description\'s Scenarios list doesn\'t cite an existing test method on every ' +
   `line, so the PR is a draft: ${problems.join('; ')}.`;
 
-/** Decides the plan. Returns { plan, lines }, the lines for the job log. */
-export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues, transcript = {} }) {
+/**
+ * Decides the plan. Returns { plan, lines }, the lines for the job log. `outputs` and `dirty` are read
+ * from the agent's checkout, unless the caller works from what the agent's job handed over.
+ */
+export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, testsOutcome, secretValues, transcript = {},
+  outputs: agentOutputs = () => readOutputs(repo), dirty: leftUncommitted = () => uncommitted(repo) }) {
   let commits = {};
   const fail = (problem, push, extraLines = []) => ({
     plan: { head: commits.head ?? null, push, pr: push ? { draft: true, body: null } : null, comment: failureComment(problem, push, transcript), outcome: null },
@@ -210,7 +214,7 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
 
   const pushable = commits.commits > 0;
   if (agentOutcome !== 'success') return fail('the agent run failed or reached its turn cap', pushable);
-  const outputs = readOutputs(repo);
+  const outputs = agentOutputs();
   if (outputs.problem) return fail(outputs.problem, pushable);
   const found = findSecrets(`${outputs.prBody}\n${outputs.comment}`, secretValues);
   if (found.length > 0) return fail(`its PR description or comment looked like it held ${[...new Set(found)].join(' and ')}`, pushable);
@@ -218,7 +222,7 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
   const done = outputs.outcome === 'done';
   if (done && commits.progressNote) return fail('it ended done but left the progress note committed', pushable);
   if (!done && !commits.progressNote) return fail(`it ended ${outputs.outcome} without committing the progress note`, pushable);
-  if (!pushable && runKind === 'fix' && done && testsOutcome === 'success' && !uncommitted(repo)) {
+  if (!pushable && runKind === 'fix' && done && testsOutcome === 'success' && !leftUncommitted()) {
     return {
       plan: { head: null, push: false, pr: null, comment: `${outputs.comment}\n\n${withTranscriptNote(NOTHING_CHANGED_NOTE, transcript)}`, outcome: null },
       lines: ['::error::The fix run ended done with no commits, though the workflow\'s build and tests pass.'],
@@ -226,7 +230,7 @@ export function decide({ repo, baseSha, runKind = 'implement', agentOutcome, tes
   }
   if (!pushable) return fail(`it ended ${outputs.outcome} with no commits`, false);
 
-  const dirty = done && uncommitted(repo);
+  const dirty = done && leftUncommitted();
   const testsFailed = done && (testsOutcome !== 'success' || dirty);
   const citations = done ? citationProblems(outputs.prBody, testMethodNames(repo, commits.head)) : [];
   const notes = [testsFailed && (dirty ? UNCOMMITTED_NOTE : FAILED_TESTS_NOTE), citations.length > 0 && citationsNote(citations)].filter(Boolean);
