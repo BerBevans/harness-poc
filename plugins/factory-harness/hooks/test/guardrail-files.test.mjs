@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { evaluate } from '../guard.mjs';
-import { bash, decisionTable, edit, fakeContext, powershell, read, REPO, write } from './helpers.mjs';
+import { bash, decisionTable, edit, fakeContext, read, REPO, write } from './helpers.mjs';
 
 const inRepo = relative => `${REPO}\\${relative}`;
 
@@ -37,7 +37,6 @@ decisionTable({
     ['env -S with a separate string', bash("env -S 'rm global.json'")],
     ['env -S attached', bash("env -S'rm global.json'")],
     ['env --split-string=', bash("env --split-string='rm global.json'")],
-    ['a wrapper in PowerShell', powershell('command rm .editorconfig')],
     // Behind a program that isn't a listed wrapper, a later bare word naming a writing program.
     ['ionice, then rm', bash('ionice -c 3 rm .editorconfig')],
     ['taskset with its mask, then rm', bash('taskset -c 0 rm .editorconfig')],
@@ -201,7 +200,7 @@ decisionTable({
     ['shell redirect into deploy', bash('echo "ALL ALL=(ALL) ALL" >> deploy/sudoers')],
     ['Edit of an architecture test', edit(inRepo('tests\\Tasks.ArchitectureTests\\LayerTests.cs'), 'a', 'b')],
     ['shell redirect into .editorconfig', bash('echo "root = true" > .editorconfig')],
-    ['shell append into nested props', bash('cat >> src/Directory.Build.props <<EOF')],
+    ['shell append into nested props', bash('cat >> src/Directory.Build.props <<EOF\n<Project />\nEOF')],
     ['sed in place on .editorconfig', bash("sed -i 's/error/none/' .editorconfig")],
     ['rm of a workflow', bash('rm .github/workflows/ci.yml')],
     ['cp over Directory.Packages.props', bash('cp /tmp/x.props Directory.Packages.props')],
@@ -210,9 +209,6 @@ decisionTable({
     ['git checkout of a guardrail from another branch', bash('git checkout other -- .editorconfig')],
     ['git checkout of a guardrail after --attr-source and its value', bash('git --attr-source x checkout other -- .editorconfig')],
     ['git rm of an architecture test', bash('git rm tests/Tasks.ArchitectureTests/LayerTests.cs')],
-    ['PowerShell Set-Content', powershell('Set-Content -Path .editorconfig -Value "root = true"')],
-    ['PowerShell Remove-Item', powershell('Remove-Item .\\.github\\workflows\\ci.yml')],
-    ['PowerShell WriteAllText', powershell('[IO.File]::WriteAllText("Directory.Build.props", "x")')],
     ['dotnet new editorconfig', bash('dotnet new editorconfig')],
     ['dotnet new tool-manifest', bash('dotnet new tool-manifest')],
     ['dotnet add package', bash('dotnet add src/Tasks package Newtonsoft.Json')],

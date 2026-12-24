@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { describeChange } from './lib/change.mjs';
 import { denyToolUse, isEntryPoint, parseInput, readStdin, writeOutput } from './lib/hook-io.mjs';
 import { nextStepAfterBlock } from './lib/next-step.mjs';
-import { foreignShellLines, parseError } from './lib/command.mjs';
+import { parseError } from './lib/command.mjs';
 import * as claudeConfig from './rules/claude-config.mjs';
 import * as guardrailFiles from './rules/guardrail-files.mjs';
 import * as secrets from './rules/secrets.mjs';
@@ -30,10 +30,6 @@ const RULES = [claudeConfig, guardrailFiles, secrets, suppressions, gitConfig, d
 // seen in real sessions is about 10 KB.
 export const MAX_COMMAND_BYTES = 32 * 1024;
 
-// A $'...' string with \' in it. The bash split reads one, but in PowerShell, and in lines a bash
-// command gives to pwsh or cmd, the text rules are all there is, so such a line is denied.
-const ANSI_QUOTE_WITH_ESCAPED_QUOTE = /\$'(?:[^'\\]|\\[^'])*\\'/;
-
 /** Returns a denial reason, or null to allow. */
 export function evaluate(input, context) {
   const change = describeChange(input, context);
@@ -42,21 +38,15 @@ export function evaluate(input, context) {
       'Write the script to a file with the Write tool and run the file, or split the command into smaller ones. ' +
       nextStepAfterBlock(context.env);
   }
-  // First, so PowerShell and cmd lines are denied for what they are before the text rules misread them.
+  // First: the other rules read bash alone.
   const windows = windowsPrograms.check(change, context);
   if (windows) return windows;
-  const textOnlyLines = !change.command ? [] : change.tool === 'Bash' ? foreignShellLines(change.command) : [change.command];
-  if (textOnlyLines.some(line => ANSI_QUOTE_WITH_ESCAPED_QUOTE.test(line))) {
-    return "Blocked: this PowerShell or cmd line has a $'...' string with \\' in it, which the guard can't split. " +
-      `Write it without one. ${nextStepAfterBlock(context.env)}`;
-  }
   for (const rule of RULES) {
     const reason = rule.check(change, context);
     if (reason) return reason;
   }
   // Bash the parser can't read could hide a command from the rules' bash reading, so it's denied.
-  // PowerShell is left to the text rules.
-  const unreadable = change.tool === 'Bash' && change.command ? parseError(change.command) : null;
+  const unreadable = change.command ? parseError(change.command) : null;
   if (unreadable) {
     return `Blocked: the guard couldn't read this command as bash (${unreadable}), so it can't tell what it runs. ` +
       'Write it out plainly (simpler quoting, a file for long scripts) and try again. If it can\'t be written so the ' +

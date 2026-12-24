@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bash, decisionTable, edit, fakeContext, powershell, write } from './helpers.mjs';
+import { bash, decisionTable, edit, fakeContext, write } from './helpers.mjs';
 import { evaluate } from '../guard.mjs';
 
 decisionTable({
@@ -38,7 +38,6 @@ decisionTable({
     ['clone --conf alias', bash('git clone --conf alias.r=reset https://example.com/x.git d')],
     ['clone -qc alias', bash('git clone -qc alias.r=reset https://example.com/x.git d')],
     ['clone -calias attached', bash('git clone -calias.r=reset https://example.com/x.git d')],
-    ['an alias with -c in PowerShell', powershell("git -c alias.r='reset --hard' r")],
     // git config naming an alias or include key, reads included.
     ['git config alias.x', bash("git config alias.r 'reset --hard'")],
     ['git config --global alias.x', bash("git config --global alias.r 'reset --hard'")],
@@ -61,9 +60,6 @@ decisionTable({
     ['a name with a backslash', bash(String.raw`export G\IT_CONFIG_COUNT=1; git status`)],
     ['a name attached to env -u', bash('env -uGIT_CONFIG_COUNT git status')],
     ['a name attached to env -S', bash(String.raw`env -SGIT_CONFIG_PARAMETERS=\'alias.r=reset\'\ git\ r`)],
-    ['$env:GIT_CONFIG_COUNT in PowerShell', powershell('$env:GIT_CONFIG_COUNT = 0; git status')],
-    ['Remove-Item Env:\\GIT_CONFIG_COUNT', powershell(String.raw`Remove-Item Env:\GIT_CONFIG_COUNT; git status`)],
-    ['Remove-Item Env:GIT_CONFIG_COUNT', powershell('Remove-Item Env:GIT_CONFIG_COUNT; git status')],
     ['env -i', bash('env -i /usr/bin/git status')],
     ['env --ignore-environment', bash('env --ignore-environment PATH=/usr/bin git status')],
     ['env -', bash('env - PATH=/usr/bin git status')],

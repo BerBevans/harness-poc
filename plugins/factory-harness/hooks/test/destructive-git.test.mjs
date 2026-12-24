@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { bash, decisionTable, fakeContext, powershell } from './helpers.mjs';
+import { bash, decisionTable, fakeContext } from './helpers.mjs';
 import { evaluate } from '../guard.mjs';
 
 decisionTable({
@@ -33,8 +33,7 @@ decisionTable({
     // An apostrophe in a here-document's prose must not hide the command after it.
     ['push -f after a here-document with an apostrophe',
       bash("git commit -F - <<'EOF'\nFix the docs' examples\nEOF\ngit push -f origin feature/42 && echo 'done'")],
-    // The bash parser's reading: the here-document is data, so the push after it is seen even
-    // when the prose names git first (the regex reading checks only the first git per segment).
+    // The here-document is data, so the push after it is seen even when the prose names git first.
     ['push -f after a here-document whose prose names git',
       bash("git commit -F - <<'EOF'\nFix the docs' git examples\nEOF\ngit push -f origin feature/42 && echo 'done'")],
     ['push to main after a here-document whose prose names git',
@@ -49,7 +48,6 @@ decisionTable({
     ['an unknown global option before a harmless subcommand', bash('git --future-opt x status')],
     ['an abbreviated global option (git rejects it)', bash('git --no-pag log -1')],
     ['-C with an attached value (git rejects it)', bash('git -Cdir status')],
-    ['an unknown global option in PowerShell', powershell('git --future-opt x push -f')],
     // Deliberate false positive: the word git is checked wherever it appears.
     ['the word git followed by another program\'s option', bash('grep -rn git --include=*.yml .')],
     ['reset --hard', bash('git reset --hard HEAD~1')],
@@ -62,14 +60,12 @@ decisionTable({
     ['branch -D', bash('git branch -D feature/41')],
     ['filter-branch', bash('git filter-branch --tree-filter "rm secrets" HEAD')],
     ['chained after add', bash('git add . && git push origin main')],
-    ['PowerShell push to main', powershell('git push origin main; Write-Host done')],
     ['gh pr merge', bash('gh pr merge 42 --squash')],
     // --output writes any file, as an option the redirect checks don't see.
     ['log --output= over the git config', bash('git log -1 --format=%B --output=.git/config')],
     ['diff --output with a separate value', bash('git diff --output out.txt')],
     ['show --output after a global option', bash('git -C repo show --output=/tmp/x HEAD')],
     ['--output in bash -c', bash(`bash -c 'git log --output=x'`)],
-    ['--output in PowerShell', powershell('git log --output=x')],
   ],
   allowed: [
     ['commit after a -c value quoted mid-word', bash("git -c user.name='Jane Doe' commit -m 'Add task'")],
