@@ -268,8 +268,8 @@ test('the agent\'s git settings replace any the caller set', () => {
 });
 
 test('the agent never gets R2 settings, even from the job environment', () => {
-  const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), R2_ACCESS_KEY_ID: 'id', R2_SECRET_ACCESS_KEY: 'secret', R2_ENDPOINT: 'https://x', PATH: '/bin' });
-  assert.deepEqual(Object.keys(env).filter(name => name.startsWith('R2_')), []);
+  const env = agentEnvironment({ FACTORY_BASE_SHA: 'a'.repeat(40), R2_ACCESS_KEY_ID: 'id', R2_SECRET_ACCESS_KEY: 'secret', R2_ENDPOINT: 'https://x', TRANSCRIPT_PRIVATE_KEY: 'key', PATH: '/bin' });
+  assert.deepEqual(Object.keys(env).filter(name => /^R2_|PRIVATE_KEY/.test(name)), []);
   assert.equal(env.PATH, '/bin');
 });
 

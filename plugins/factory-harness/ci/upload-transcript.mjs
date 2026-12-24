@@ -70,6 +70,16 @@ export function transcriptKey(env) {
   return `${repo}/${issue}/${run}-${env.AGENT_ROLE}.jsonl.gz`;
 }
 
+/** Puts an already gzipped transcript in the bucket. Throws if R2 refuses it. */
+export async function putTranscript({ env, key, body, fetchImpl = fetch, now }) {
+  const { url, init } = r2Request({ settings: env, method: 'PUT', key, body, now });
+  init.headers['content-type'] = 'application/gzip';
+  const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (response.ok) return;
+  const code = /<Code>([A-Za-z]+)<\/Code>/.exec(await response.text())?.[1];
+  throw new Error(`R2 answered ${response.status}${code ? ` ${code}` : ''}`);
+}
+
 /** Uploads the transcript. Never throws: resolves to { kept, key, lines }. */
 export async function keepTranscript({ env, transcriptFile, fetchImpl = fetch, now }) {
   const given = R2_SETTINGS.filter(name => env[name]);
@@ -80,13 +90,7 @@ export async function keepTranscript({ env, transcriptFile, fetchImpl = fetch, n
     key = transcriptKey(env);
     if (!fs.existsSync(transcriptFile)) return { kept: false, key: '', lines: ['::notice::The agent left no transcript, so there is nothing to keep.'] };
     const body = zlib.gzipSync(fs.readFileSync(transcriptFile));
-    const { url, init } = r2Request({ settings: env, method: 'PUT', key, body, now });
-    init.headers['content-type'] = 'application/gzip';
-    const response = await fetchImpl(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    if (!response.ok) {
-      const code = /<Code>([A-Za-z]+)<\/Code>/.exec(await response.text())?.[1];
-      throw new Error(`R2 answered ${response.status}${code ? ` ${code}` : ''}`);
-    }
+    await putTranscript({ env, key, body, fetchImpl, now });
     return { kept: true, key, lines: [`Kept the transcript as ${key} (${body.length} bytes compressed).`] };
   } catch (error) {
     // The message names settings or a status, never a value: fetch errors don't carry the headers.

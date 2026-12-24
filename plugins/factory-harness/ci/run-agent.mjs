@@ -84,7 +84,7 @@ export function agentEnvironment(env) {
   if (!COMMIT_SHA.test(env.FACTORY_BASE_SHA ?? '')) {
     throw new Error('FACTORY_BASE_SHA must be the full SHA of the trusted commit the run starts from, so the hooks can pin the build image.');
   }
-  const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG') && !name.startsWith('R2_')));
+  const callers = Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith('GIT_CONFIG') && !name.startsWith('R2_') && name !== 'TRANSCRIPT_PRIVATE_KEY'));
   return withoutRunnerFileCommands({ ...callers, FACTORY_DOTNET: 'container', CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1', CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR: '1', ...BASH_TIMEOUTS, ...gitEnvironment() });
 }
 

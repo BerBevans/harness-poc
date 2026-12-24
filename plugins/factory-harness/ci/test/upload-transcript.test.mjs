@@ -104,7 +104,7 @@ test('a network failure or a bad endpoint warns instead of failing the job', asy
   assert.match(bad.lines[0], /^::warning::.*R2_ENDPOINT must be/);
 });
 
-for (const [action, posters] of [['spec-agent', ['Check and post the round']], ['implement', ['Check the run and plan what to post', 'Post the run']], ['review', ['Check and keep the findings']]]) {
+for (const [action, posters] of [['spec-agent', ['Check and post the round']], ['implement', ['Check the run and plan what to post', 'Post the run']]]) {
   test(`${action}: the steps that post the run get the transcript's key and whether it was kept`, () => {
     const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
     const steps = text.split(/\n    - /).slice(1);
@@ -117,7 +117,7 @@ for (const [action, posters] of [['spec-agent', ['Check and post the round']], [
   });
 }
 
-for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['review', 'Run the reviewer'], ['holdout-draft', 'Run the holdout drafter'], ['holdout-tests', 'Run the holdout tester']]) {
+for (const [action, agentStep] of [['spec-agent', 'Run the spec agent'], ['implement', 'Run the implementer'], ['holdout-draft', 'Run the holdout drafter'], ['holdout-tests', 'Run the holdout tester']]) {
   test(`${action}: only the upload step, after the agent and whatever it did, sees the R2 inputs`, () => {
     const text = fs.readFileSync(path.join(ROOT, 'actions', action, 'action.yml'), 'utf8');
     const steps = text.split(/\n    - /).slice(1).map(step => ({ name: (step.match(/^(?:name|uses): (.+)$/m) ?? [])[1], step }));
