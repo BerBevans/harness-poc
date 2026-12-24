@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { FACTORY_IDENTITY } from '../branch-prep.mjs';
+import { FACTORY_IDENTITY, stepOutputs } from '../branch-prep.mjs';
 import { IMPLEMENTER_ALLOWED_TOOLS } from '../factory-launcher.mjs';
 import { FIX_JOB_NAMES } from '../fix-trigger.mjs';
 
@@ -22,7 +22,7 @@ const step = (job, name) => {
   return found;
 };
 const env = (text, name) => text.match(new RegExp(`^          ${name}: (.+)$`, 'm'))?.[1];
-const condition = text => text.match(/^ +if: (.+)$/m)?.[1];
+const condition = text => text.match(/^ +if: (?:>-\n +)?(.+?(?:&&\n.+)*)$/m)?.[1].replace(/\s+/g, ' ');
 const unique = (text, pattern) => [...new Set([...text.matchAll(pattern)].map(m => m[1]))].sort();
 
 test('each job holds only its own keys, and the agent\'s has none that can store, push or post', () => {
@@ -33,6 +33,8 @@ test('each job holds only its own keys, and the agent\'s has none that can store
     post: ['app-private-key'],
     'keep-transcript': ['r2-access-key-id', 'r2-bucket', 'r2-endpoint', 'r2-secret-access-key', 'transcript-private-key'],
   });
+  // A key set for the whole workflow would reach every job.
+  assert.doesNotMatch(code.slice(0, code.indexOf('\njobs:\n')), /^env:|secrets\./m);
   // Another way to write a secret or a token would get past the list above.
   assert.doesNotMatch(code, /secrets\s*\[|toJSON\(\s*(secrets|github|needs)|secrets:\s*inherit/i);
   for (const job of ['agent', 'post']) assert.doesNotMatch(jobs[job], /github\.token|github\s*\[/, job);
@@ -55,7 +57,7 @@ test('only keep-transcript has a job token that can write, and only to delete th
 
 test('post takes only answers from the agent\'s job, and what it checks them against from prepare', () => {
   assert.deepEqual(unique(jobs.post, /needs\.agent\.([\w.-]+)/g),
-    ['outputs.agent', 'outputs.tests', 'outputs.transcript-kept', 'outputs.transcript-key', 'outputs.uncommitted', 'outputs.withheld']);
+    ['outputs.agent', 'outputs.tests', 'outputs.transcript-kept', 'outputs.transcript-key', 'outputs.uncommitted', 'outputs.withheld', 'result']);
   const plan = step('post', 'Check the work and plan what to post');
   assert.equal(env(plan, 'FACTORY_BASE_SHA'), '${{ needs.prepare.outputs.base-sha }}');
   for (const text of [plan, step('post', 'Post the run')]) {
@@ -68,8 +70,48 @@ test('post takes only answers from the agent\'s job, and what it checks them aga
   assert.equal(steps('post').filter(text => text.includes('actions/checkout@')).length, 1);
 });
 
-test('post runs however the agent\'s job ended, and a failed download or plan still reaches the comment', () => {
-  assert.equal(condition(jobs.post), 'always() && needs.prepare.outputs.run == \'true\' && needs.prepare.outputs.fix-input != \'failure\'');
+/** Whether a job runs, given prepare's outputs, the agent's job's result and the attempt being run. */
+function runs(job, { prepare, agent, attempt = '1' }) {
+  const values = { 'github.run_attempt': attempt, 'needs.agent.result': agent, ...Object.fromEntries(Object.entries(prepare).map(([key, value]) => [`needs.prepare.outputs.${key}`, value])) };
+  // Without always(), GitHub skips a job when one it needs didn't succeed.
+  const needsPassed = job === 'post' ? agent === 'success' : prepare['fix-input'] !== 'failure';
+  if (!condition(jobs[job]).startsWith('always()') && !needsPassed) return false;
+  const text = condition(jobs[job]).replace('always()', 'true').replace(/\b(?:needs|github|inputs)\.[\w.-]+/g, name => JSON.stringify(values[name] ?? ''));
+  return Function(`return ${text}`)();
+}
+
+test('the agent and post run when they should, on a first attempt and on a re-run', () => {
+  const ready = { attempt: '1', run: 'true', prepared: 'true' };
+  const cases = [
+    // [what happened, prepare's outputs, the agent's job's result, the attempt, agent runs, post runs]
+    ['a normal run', ready, 'success', '1', true, true],
+    ['the agent\'s job failed, timed out or was cancelled', ready, 'failure', '1', true, true],
+    ['nothing to do', { attempt: '1', run: 'false' }, 'skipped', '1', false, false],
+    ['prepare stopped the run', { attempt: '1', run: 'true', prepared: 'false', stopped: '{}' }, 'skipped', '1', false, true],
+    ['prepare failed partway', { attempt: '1', run: 'true' }, 'skipped', '1', false, true],
+    ['a fix run\'s input couldn\'t be built', { ...ready, 'fix-input': 'failure' }, 'skipped', '1', false, false],
+    ['only post was re-run', ready, 'success', '2', false, true],
+    ['only post was re-run, after prepare stopped the run', { attempt: '1', run: 'true', prepared: 'false', stopped: '{}' }, 'skipped', '2', false, true],
+    ['the agent\'s job was re-run without prepare', ready, 'skipped', '2', false, false],
+    ['everything was re-run', { ...ready, attempt: '2' }, 'success', '2', true, true],
+  ];
+  for (const [what, prepare, agent, attempt, agentRuns, postRuns] of cases) {
+    assert.equal(runs('agent', { prepare, agent, attempt }), agentRuns, `agent: ${what}`);
+    assert.equal(runs('post', { prepare, agent, attempt }), postRuns, `post: ${what}`);
+  }
+});
+
+test('a run that prepare stopped reaches post as one line holding the whole plan', () => {
+  const lines = stepOutputs(7, { problem: 'the issue has no spec' }).trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0], 'prepared=false');
+  const plan = JSON.parse(lines[1].replace(/^stopped=/, ''));
+  assert.deepEqual([plan.issue, plan.push, plan.pr, plan.outcome], [7, false, null, null]);
+  assert.match(plan.comment, /the issue has no spec/);
+  assert.match(jobs.prepare, /^      stopped: \$\{\{ steps\.prep\.outputs\.stopped \}\}$/m);
+});
+
+test('a failed download or plan still reaches the comment', () => {
   for (const name of ['Fetch the work', 'Check the work and plan what to post']) assert.match(step('post', name), /continue-on-error: true/, name);
   assert.match(jobs.agent, /withheld: \$\{\{ steps\.give\.outputs\.withheld == 'secret' && 'secret' \|\| steps\.handover\.outcome == 'success' && steps\.give\.outputs\.withheld \|\| 'lost' \}\}/);
   assert.equal(condition(step('agent', 'Hand the work over')), 'steps.give.outputs.withheld != \'secret\'');
@@ -113,8 +155,7 @@ test('the harness is this workflow\'s own commit, and leaves the workspace befor
   for (const script of scripts) assert.ok(fs.existsSync(path.join(ROOT, 'plugins/factory-harness', script)), script);
 });
 
-test('the fix loop counts the agent\'s job, and re-running it alone can\'t start another fix', () => {
+test('the fix loop counts the agent\'s job', () => {
   assert.ok(FIX_JOB_NAMES.includes('Fix / agent'));
   assert.doesNotMatch(jobs.agent, /^    name:/m, 'a name would replace the id in "Fix / agent"');
-  assert.equal(condition(jobs.agent), 'needs.prepare.outputs.prepared == \'true\' && (inputs.mode != \'fix\' || github.run_attempt == 1)');
 });

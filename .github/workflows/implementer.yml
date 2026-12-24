@@ -1,5 +1,6 @@
 # One implementer run, in jobs of its own so that no job holds more than it needs. A product repo calls it
-# from one short job (docs/hooks.md has the callers), so it can't give a key to the wrong job:
+# from one short job, so it can't give a key to the wrong job. That job must grant actions write, and
+# checks, contents, issues and pull-requests read, or the run doesn't start:
 #   prepare          no agent, no key: decides whether to run, and makes the branch and the agent's input
 #   agent            the agent and the tests: the Claude and telemetry tokens, and nothing that can write
 #   post             no agent: checks the commits again, then pushes and comments with the App's key
@@ -62,6 +63,7 @@ jobs:
       issues: read
       pull-requests: read
     outputs:
+      attempt: ${{ github.run_attempt }}
       run: ${{ steps.trigger.outputs.run }}
       issue: ${{ steps.trigger.outputs.issue }}
       prepared: ${{ steps.prep.outputs.prepared }}
@@ -158,8 +160,8 @@ jobs:
 
   agent:
     needs: prepare
-    # Re-running only this job would skip the recheck in prepare, and a fix run gets one attempt.
-    if: needs.prepare.outputs.prepared == 'true' && (inputs.mode != 'fix' || github.run_attempt == 1)
+    # Re-running this job without prepare would skip the decision whether to run, so it does nothing.
+    if: needs.prepare.outputs.prepared == 'true' && needs.prepare.outputs.attempt == github.run_attempt
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
@@ -327,8 +329,10 @@ jobs:
   post:
     needs: [prepare, agent]
     # Whatever happened to the agent's job. Not when a fix run's input couldn't be built: the agent never
-    # ran, and there's nothing to say.
-    if: always() && needs.prepare.outputs.run == 'true' && needs.prepare.outputs.fix-input != 'failure'
+    # ran, and there's nothing to say. Nor when the agent's job was re-run without prepare and so did nothing.
+    if: >-
+      always() && needs.prepare.outputs.run == 'true' && needs.prepare.outputs.fix-input != 'failure' &&
+      (needs.agent.result != 'skipped' || needs.prepare.outputs.stopped != '' || needs.prepare.outputs.attempt == github.run_attempt)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -350,6 +354,8 @@ jobs:
       - name: Check the work and plan what to post
         id: plan
         continue-on-error: true
+        # Less than the job's, so a bundle that hangs git still gets a comment.
+        timeout-minutes: 5
         env:
           STOPPED_PLAN: ${{ needs.prepare.outputs.stopped }}
           FACTORY_REPO: ${{ runner.temp }}/repo

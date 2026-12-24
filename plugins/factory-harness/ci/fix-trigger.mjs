@@ -15,8 +15,8 @@
 //   attempts have run in all.
 //
 // Attempts are counted from this workflow's own runs, not from comments: every attempt of a job named in
-// FIX_JOB_NAMES that a runner started, so a fix run that posted nothing (cancelled, timed out, failed its
-// integrity check) still counts, and so does every re-run of the fix job itself. Runs whose fix job was skipped (Build passed,
+// FIX_JOB_NAMES that a runner started, so a fix run whose agent's job started but posted nothing (cancelled,
+// say) still counts, and so does every re-run of the fix job itself. Runs whose fix job was skipped (Build passed,
 // or this trigger said no) don't. A workflow_run job's own head is main's commit, so each run's name
 // carries the PR's head: the workflow must set run-name to FIX_RUN_NAME's format.
 //

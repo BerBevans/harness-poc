@@ -194,6 +194,11 @@ export function prepare({ repo, issue: { number, title, body }, sizeApproved = f
 export const stoppedPlan = (issue, problem) =>
   ({ issue, head: null, push: false, pr: null, comment: failureComment(problem, false), outcome: null });
 
+/** What the step tells the later ones. A stopped run's plan goes to a job with none of this one's files. */
+export const stepOutputs = (issue, result) => (result.problem
+  ? `prepared=false\nstopped=${JSON.stringify(stoppedPlan(issue, result.problem))}\n`
+  : `prepared=true\nbase-sha=${result.baseSha}\nmain-sha=${result.mainSha}\n`);
+
 await runIfMain(import.meta.url, async env => {
   const [planFile] = process.argv.slice(2);
   if (!planFile) throw new Error('Usage: branch-prep.mjs <plan file>');
@@ -204,13 +209,11 @@ await runIfMain(import.meta.url, async env => {
   if (issue.number !== number) throw new Error(`The API returned issue ${issue.number}, not #${number}.`);
 
   const result = prepare({ repo: env.FACTORY_REPO, issue, sizeApproved: env.FACTORY_SIZE_APPROVED === 'true' });
+  fs.appendFileSync(env.GITHUB_OUTPUT, stepOutputs(number, result));
   if (result.problem) {
     fs.mkdirSync(path.dirname(planFile), { recursive: true });
-    const plan = stoppedPlan(number, result.problem);
-    fs.writeFileSync(planFile, `${JSON.stringify(plan, null, 2)}\n`, { flag: 'wx' });
-    fs.appendFileSync(env.GITHUB_OUTPUT, `prepared=false\nstopped=${JSON.stringify(plan)}\n`);
+    fs.writeFileSync(planFile, `${JSON.stringify(stoppedPlan(number, result.problem), null, 2)}\n`, { flag: 'wx' });
     return { passed: true, lines: [`::error::Stopped before the agent: ${result.problem}.`] };
   }
-  fs.appendFileSync(env.GITHUB_OUTPUT, `prepared=true\nbase-sha=${result.baseSha}\nmain-sha=${result.mainSha}\n`);
   return { passed: true, lines: result.lines };
 });
