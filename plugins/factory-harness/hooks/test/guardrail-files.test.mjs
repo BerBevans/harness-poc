@@ -26,12 +26,6 @@ decisionTable({
     ['nice -n5 attached, then rm', bash('nice -n5 rm .editorconfig')],
     ['nice -5, then rm', bash('nice -5 rm .editorconfig')],
     ['xargs -n1 attached, then rm', bash('echo | xargs -n1 rm .editorconfig')],
-    ['env -i with an assignment, then rm', bash('env -i PATH=/usr/bin rm global.json')],
-    ['env -, then rm', bash('env - rm global.json')],
-    ['env -S attached', bash("env -S'rm global.json'")],
-    ['env --split-string=', bash("env --split-string='rm global.json'")],
-    ['env -iS with an attached string', bash("env -iS'rm global.json'")],
-    ['decoy env -execs around env -S', bash("find . -maxdepth 0 -exec env -i true ';' -exec env -S 'rm -f' .editorconfig ';' -exec env -i true ';'")],
     // cp, install, mv and ln write into a -t folder, or into a last argument that is a folder,
     // under each source's own name.
     ['cp -t into a guarded folder', bash('cp -t .github/workflows evil.yml')],

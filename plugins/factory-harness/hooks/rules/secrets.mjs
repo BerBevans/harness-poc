@@ -90,7 +90,7 @@ function printsVariables(program, args) {
 
 /**
  * True for printenv, env with no command to run, a shell built-in listing every variable, ps with
- * its environment option, whoever runs them (a full path, sudo, nohup, command).
+ * its environment option, whoever runs them (a full path, timeout, nohup, command).
  */
 function printsEnvironment(command) {
   const prints = ([all, start]) => {

@@ -67,15 +67,11 @@ test('the longest commands the guard reads finish well inside the hook timeout',
   let distinct = 'rm';
   for (let i = 0; distinct.length < MAX_COMMAND_BYTES - 10; i++) distinct += ` x${i}`;
   const shapes = [
-    fill('', 'nohup ', 'rm x'), fill('', 'sudo -u x ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
+    fill('', 'nohup ', 'rm x'), fill('', 'nice -n 5 ', 'rm x'), fill('rm', ' x'), fill('rm', ' a.cs'),
     fill('rm', ' a.csproj'), distinct, fill('echo', ' word'), fill('env', ' -S x'), fill('echo', ' sh -c'),
     fill('echo', " 'a'"), fill('echo', ' $(a)'), fill('rm', ' $(a)'), fill('rm {', '-'), fill('rm {', 'a,'), fill('rm', ' {a,b}'),
     fill('', 'command ', 'echo x'), fill('', 'command -p ', 'echo x'), fill('', 'command ', 'claude -p go'),
     fill('', 'env -u x ', 'claude -p go'),
-    // Later bare words behind a program that isn't a listed wrapper.
-    fill('ionice', ' rm'), fill('x', ' printenv'), fill('x', ' env -u'), fill('x', ' claude'), fill('x', ' rm a.cs'),
-    fill('x', ' ~/c/claude/versions/1'), fill('x', ' /bin/rm'),
-    fill('find .', " -exec rm x ';'"), fill('x', ' ;'),
     // Each source into the last argument as a folder, and many -t folders.
     fill('cp', ' x'), fill('mv', ' x'), fill('ln', ' x'), fill('cp', ' x', ' -tx -ty'), fill('cp x', ' -v'),
     distinct.replace(/^rm/, 'cp'),

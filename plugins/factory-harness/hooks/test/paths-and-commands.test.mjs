@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createContext, evaluate, resolveLinks } from '../guard.mjs';
-import { commandWriteTargets, parseError, parsedCommandWords } from '../lib/command.mjs';
+import { commandWriteTargets } from '../lib/command.mjs';
 import { collapseDots } from '../lib/paths.mjs';
 
 decisionTable({

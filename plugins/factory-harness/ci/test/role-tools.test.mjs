@@ -22,8 +22,12 @@ test('every role may run only the commands the guard was cut down to', () => {
   const found = {};
   for (const role of fs.readdirSync(ACTIONS)) {
     const action = fs.readFileSync(path.join(ACTIONS, role, 'action.yml'), 'utf8');
-    const block = action.match(/AGENT_ALLOWED_TOOLS: \|\n((?: {10}.+\n)+)/)?.[1];
-    if (block) found[role] = block.split('\n').map(line => line.trim()).filter(line => line.startsWith('Bash'));
+    // run-agent takes its caller's list.
+    if (role === 'run-agent' || !/allowed.tools/i.test(action)) continue;
+    // Blank lines too, since parseAllowedTools drops them.
+    const block = action.match(/AGENT_ALLOWED_TOOLS: \|\n((?:(?: {10}.*)?\n)+)/)?.[1];
+    assert.ok(block, `${role}'s allow list is written in a way this test can't read`);
+    found[role] = block.split('\n').map(line => line.trim()).filter(line => line.startsWith('Bash'));
   }
   assert.deepEqual(found, BASH_RULES);
 });
