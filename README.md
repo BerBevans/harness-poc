@@ -1,6 +1,6 @@
 # Software factory harness
 
-The central, human-owned part of a personal software factory: the guardrails every product repo consumes. `docs/decisions.md` is the design and the spec.
+The central, human-owned part of a personal software factory: the guardrails every product repo consumes. `docs/decisions.md` is the design and the spec. `docs/factory-map.html` is an interactive map of how work moves through the factory: download it and open it in a browser.
 
 | Folder | What it holds |
 | --- | --- |
