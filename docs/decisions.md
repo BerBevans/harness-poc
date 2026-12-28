@@ -45,7 +45,7 @@ GitHub Issues are the factory's intake. The spec author and the implementer are 
 4. Apply the `ready` label as the Definition of Ready. It removes `needs-spec` and starts the implementer, either automatically through an Action or manually.
 5. Before the implementer starts, the workflow commits the spec, the issue body above the original request, to `docs/specs/<issue>-<slug>.md`, so the spec and code merge in the same PR. A resumed run rewrites it from the current body, so answers written into the spec reach the repo. The issue stays the conversation; the repo is the record. The guardrail path check fails a PR from anyone not exempt if its factory branch doesn't hold exactly one copy matching the issue's current spec, or if it changes anything else under `docs/specs/`.
 
-Only I can start a run. The workflow checks who applied the label or wrote the comment, as the override labels do.
+Only I can start a run, or my session when it sends review findings back (see "Review and merge authority"). The workflow checks who applied the label or wrote the comment, as the override labels do.
 
 ## Ambiguity handling
 
@@ -59,23 +59,40 @@ The implementer behaves like a senior developer: it states its interpretation an
 - **Answers** are written back into the spec, not left only in the comment thread.
 - **A change that outgrows its spec:** counted as the PR size check counts, above 300 changed lines the implementer carries on and says so in the PR. At 380 it stops as it would at a blocking assumption: it opens the PR as a draft, comments the count and what's left, and either the issue is split or I take the size override and finish the work by hand. The 20 lines below the 400 limit leave room for the last commit and test fixes. Specs still aim at 250, because estimates have come in low. To keep an issue whole instead, I apply `size-approved` to it: a spec may then be complete up to 400, with an honest estimate, and the implementer stops only above 400. A resumed run that starts past its stop makes the reductions the spec asks for before it counts again. The label counts only when I was the last to apply it, and it doesn't pass the PR size check: a PR above 400 still needs `size-override`. Before this label, a stopped run couldn't be resumed by the factory: a spec round had to call a 400-line change a split, and the resumed run stopped again at once.
 
-Work resumes only when I re-apply the `ready` label. A reply comment alone doesn't restart it, because a clarification may take several rounds. **One exception, the fix loop:** when the Build checks fail on the implementer's own push after it ended `done`, the workflow sends it back with the failures as input, at most twice until I next apply `ready` and never twice on one commit. Attempts are counted from the fix workflow's own runs, so a run that crashed or posted nothing still counts. Only Build failures loop back (compile, tests, coverage, mutation); a failure anywhere else, such as the image build from a Dockerfile the implementer can't touch, and the size, guardrail path, spec copy and suppression checks still stop for me, because their way through is usually my override. A repo variable switches the loop off. **A `blocked` run is answered through the spec agent:** I reply to the questions and add `needs-spec`, the spec agent writes the answers into the spec, and then I put `ready` back. The spec stays the one place the decisions live. The trigger therefore accepts comments from every factory App, not only the role's own, so the spec agent sees the implementer's questions.
+Work resumes only when I re-apply the `ready` label. A reply comment alone doesn't restart it, because a clarification may take several rounds. Two exceptions. **Review findings:** my session sends them back (see "Review and merge authority"). **The fix loop:** when the Build checks fail on the implementer's own push after it ended `done`, the workflow sends it back with the failures as input, at most twice until `ready` is next applied (sending review findings back counts) and never twice on one commit. Attempts are counted from the fix workflow's own runs, so a run that crashed or posted nothing still counts. Only Build failures loop back (compile, tests, coverage, mutation); a failure anywhere else, such as the image build from a Dockerfile the implementer can't touch, and the size, guardrail path, spec copy and suppression checks still stop for me, because their way through is usually my override. A repo variable switches the loop off. **A `blocked` run is answered through the spec agent:** I reply to the questions and add `needs-spec`, the spec agent writes the answers into the spec, and then I put `ready` back. The spec stays the one place the decisions live. The trigger therefore accepts comments from every factory App, not only the role's own, so the spec agent sees the implementer's questions.
 
 ## Review and merge authority
 
 Autonomy is earned in phases on measured evidence, not granted up front.
 
-**Human code review.** Every review comment becomes a rule, lint, test or doc; if it can't be encoded, the reason is recorded. I reviewed the code myself at first. For now a reviewing subagent in my sessions reads each PR's diff and I approve every merge; the reviewer agent takes that over once it's built, and I step back from approving the code once comments per change trend towards zero.
+**Human code review.** Every review comment becomes a rule, lint, test or doc; if it can't be encoded, the reason is recorded. I read the specs, their assumptions and the hidden scenarios before the work is built, and no longer read the diffs of factory PRs, apart from those listed below. On the last seven (December 2026) my own read found nothing, while the other reviews found faults worth fixing on four. The hidden tests don't replace review: they prove only what someone thought to specify, and one of those PRs passed every check with a real bug in it.
+
+**When a factory PR can merge.** Every required check has passed, and both the reviewer agent and my reviewing subagent have reviewed the final commit and left no `blocking` or `should-fix` finding open. My subagent finishes its own review before it sees the reviewer agent's findings, so they can't anchor it. A review that failed or never ran holds the PR; it never counts as a clean one. Once the reviewer agent has earned merging on its own, its review is enough, except for a PR listed under "What I still read", which still waits for me. How such a PR is held back is settled before that phase starts.
+
+- **Fixes:** a `blocking` or `should-fix` finding goes back to the implementer without asking me, for at most two rounds. It comes to me if the fix would change the spec or what users see, if my session and my reviewing subagent can't agree whether a finding is real or how to fix it, or if two rounds don't settle it. A `nit` is fixed only alongside one of those.
+- **Whether a finding is real:** the author of a change can push back on a finding rather than accept it blindly. For a factory PR that's my session, since the implementer has ended by then. My session or my reviewing subagent checks each finding against the code, and the result is recorded with its reason. A finding stays open until it's fixed, judged not real, or deferred by me. Every one judged not real is listed in the summary I approve from. I break any tie, which can mean deferring the work. Once the reviewer agent's rejection sends work back on its own, the check happens afterwards and is recorded the same way.
+- **What I still read:** changes to sign-in or access, changes to stored data that are hard to undo, any PR that needs an override, and anything my session and my reviewing subagent can't settle. My session or my reviewing subagent flags a PR for me, and does so when in doubt.
+- **After a merge:** I don't spot-check a set number, though I may look at the odd PR. When a fault gets through, we find out why every reviewer missed it, and change the check, the prompt or the spec.
+
+This starts as a trial over ten factory PRs. During it I still approve each one, from a short summary of the review results and of any assumption the implementer made while building, and my session sends findings back by commenting on the issue and re-applying `ready` under my identity, which I allow for this and nothing else. The tenth PR is a point to stop and reflect, not a lower bar for automating: we carry on as we are, adjust, or abandon it and go back to my reading the diffs, and we can abandon it sooner if it's clearly going wrong. If it carries on, I keep approving on the summary until the reviewer agent reaches its merge phase and the code-owner rule is narrowed to allow it. My session keeps sending findings back for as long as my reviewing subagent reviews factory PRs.
+
+Other PRs (the harness, the private repo, Dependabot) are reviewed as before: my reviewing subagent reads the diff and I approve the merge, unless I've delegated it or, for dependency bumps, the reviewer agent's merge phase covers them.
 
 **Reviewer agent.** It runs with fresh context and never sees the implementer's reasoning. Its authority grows in phases:
 
-1. **Advise:** findings only, kept in the run's job summary and an artifact rather than on the PR, so they can't anchor my review. They're scored once my review is recorded. I approve merges. (Agreed.)
-2. **Veto:** a rejection sends the work back to the implementer automatically; an approval still needs me to merge, and I spot-check a sample of approved changes. (Agreed.)
+1. **Advise:** findings only, kept in the run's job summary and an artifact rather than on the PR. I approve merges. (Agreed.)
+2. **Veto:** a rejection sends the work back to the implementer automatically; an approval still needs me to merge. (Agreed.)
 3. **Merge:** it can approve and merge, starting with docs, test-only changes and dependency bumps, then widening to features. (Agreed.)
 
-The gate between phases is measured against findings, not PRs, over a rolling window. A finding counts when I accept it and someone other than the reviewer agent raised it: me, my reviewing subagent or my main session. I rarely write review comments myself now, so counting only mine would take months to reach the gate. Each accepted finding is scored as caught, partly caught or missed by the reviewer agent. A real finding only the reviewer raised doesn't count in the window, since it can never be a miss and would make the window easier to fill; it counts towards precision. Each of its findings I don't accept is a false positive. A significant miss is one about security, correctness, tests or backward compatibility. A partial catch of a significant finding counts as a significant miss, and so does one the reviewer caught but labelled a `nit`, since a nit reads as optional and could be skipped. Veto needs the last 30 accepted findings with no significant misses, and merge the last 60 with none, which bounds the significant-miss rate at about 5%. Any other miss, such as one about the spec, design or readability, is tracked as a miss rate but gates neither phase.
+Each phase is gated on what goes wrong if the reviewer is mistaken in it:
 
-Noise gates the phases only where it costs something: a wrong `blocking` finding would send the work back to the implementer and spend a run, while a wrong nit costs me a moment. A blocking finding I don't accept, or one about something a check already decides (formatting, say), is a wrong blocking finding. Each phase also needs at most 2 of them in the reviewer runs behind its window: every scored run from the commit of the window's oldest finding onwards, including runs on commits that had no accepted findings. Precision, the share of the reviewer's findings that are real, is tracked alongside, and so are real findings labelled `blocking` that should have been `should-fix`; neither gates a phase. The scores are kept in a markdown log in the journal repo.
+- **Veto:** a wrong rejection wastes a run, while a miss is still covered by the other reviews. Of its last 30 `blocking` or `should-fix` findings, at most 2 were wrong.
+- **Merge, with my reviewing subagent alongside:** no significant fault found after merge over the last 20 factory PRs merged since the trial began, and the same limit on wrong rejections.
+- **Merge, on its own:** the same, and over those 20 PRs no significant finding that someone else made and it missed. One it caught only in part, or graded `nit`, counts as missed.
+
+A significant fault or finding is one about security, correctness, tests or backward compatibility. A finding is real if the problem exists, whether or not I have it fixed, and wrong if it doesn't. A matter of taste isn't a problem.
+
+What each reviewer caught and missed is still scored in the journal repo, to show where the reviewer agent needs to improve, but misses don't gate a phase while my reviewing subagent reviews too. Findings graded too high are recorded as well, and don't gate. The earlier gate, no significant misses in 30 findings and then 60, was dropped: it compared one reviewer with everything the others found between them, which matters only once it reviews alone.
 
 **Deleted and weakened tests.** The reviewer agent's instructions require it to check every deleted test and every removed or loosened assertion, and to flag any the PR doesn't justify. Coverage catches deletions that lose coverage in code the PR didn't touch. The reviewer catches the rest, such as a deleted test whose code another test still covers.
 
@@ -87,7 +104,7 @@ Whitespace-only changes don't count towards the limit. The CI check accepts the 
 
 ## Security scanning
 
-Every public repo has GitHub's dependency scanning (Dependabot alerts and security updates) and secret scanning with push protection turned on. Both are free on public repos. Dependabot PRs go through the same checks and review phases as agent PRs.
+Every public repo has GitHub's dependency scanning (Dependabot alerts and security updates) and secret scanning with push protection turned on. Both are free on public repos. Dependabot PRs go through the same checks as agent PRs, and are reviewed as "Review and merge authority" says.
 
 ## Package management
 
@@ -116,7 +133,7 @@ There is no product owner or architecture agent in the pipeline. An agent role i
 - **Both sessions are skills in the harness plugin, not agent definitions.** They're interactive and run in my own session, so they're reusable for each project and transferable to work. They start thin and are refined after the to-do app's sessions.
 - **New architecture sessions** are run when the React frontend arrives and before the Slack bot's integrations. Frequent escalations would signal that a standing design-review agent has earned its place.
 
-**Sessions create backlog issues, never `ready` ones.** The product session ends by creating feature issues labelled `needs-spec`, each with its user-facing outcome, a link to the product document, a rough order and dependencies. The architecture session adds foundation issues only for work an agent may do. The project skeleton and architecture tests arrive in the session's own PR, and CI wiring is guardrail work done through the harness. Every issue then goes through spec refinement, which usually splits it to fit the PR size target, and only I apply `ready`.
+**Sessions create backlog issues, never `ready` ones.** The product session ends by creating feature issues labelled `needs-spec`, each with its user-facing outcome, a link to the product document, a rough order and dependencies. The architecture session adds foundation issues only for work an agent may do. The project skeleton and architecture tests arrive in the session's own PR, and CI wiring is guardrail work done through the harness. Every issue then goes through spec refinement, which usually splits it to fit the PR size target, and only I apply `ready` to start the first build.
 
 **The first `ready` issue is a walking skeleton:** the thinnest end-to-end slice, built, tested, reviewed, merged and deployed to the VPS behind Cloudflare. It tests the whole factory before any real feature depends on it.
 
@@ -151,9 +168,9 @@ These numbers are what will make the case for each step up in autonomy, at home 
 | Escaped defects | Holdout or oracle failures after merge |
 | Cost per merged change | Tokens or usage windows spent per change |
 | Rework rate | Changes reverted or fixed in a later task |
-| Review comments per change | When I can step back from code review |
+| Review comments per change | What the reviews still find, and which rules are missing |
 | Blocking stops per issue | Spec quality |
-| Reviewer recall and precision | Readiness for the veto and merge phases |
+| Reviewer recall and precision | Precision for the veto and merge phases; recall for merging without my reviewing subagent |
 | Missing check versus wrong spec | Whether the weak point is the harness or the specs |
 
 ## Observability
@@ -254,7 +271,7 @@ The factory is observed in two layers, joined by one trace per issue. This is wh
 ## Open questions
 
 - [x] Add the veto phase between advise and merge? Agreed.
-- [x] Value of N for the reviewer agent's gate? 30 accepted findings for veto, 60 for merge, no significant misses and at most 2 wrong blocking findings.
+- [x] Value of N for the reviewer agent's gates? At most 2 wrong rejections in its last 30 `blocking` or `should-fix` findings, for veto and for merge. Merge also needs no significant fault found after merge over the last 20 factory PRs merged since the trial began and, without my reviewing subagent, no significant finding missed over the same 20.
 - [x] A PR size limit? 200 target, 400 hard limit (300 until December 2026), override label.
 - [x] Counting rules for the size check? Whitespace excluded; only I can apply the override.
 - [x] Where holdout scenarios live? A private repo. A drafting run writes them, and a separate test agent writes their tests.

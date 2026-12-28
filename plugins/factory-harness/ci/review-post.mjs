@@ -1,11 +1,10 @@
 // Checks the reviewer's findings and keeps them, in the advise phase, where only the owner's
 // session collects them: the job summary and an artifact, never the PR. Shown on the PR, they would
-// anchor the owner's own review, and the comparison between the two is the evidence for the
-// reviewer's next phase.
+// anchor the owner's reviewing subagent, which finishes its own review before it sees them.
 //
 // Usage: node review-post.mjs <run folder> <artifact folder>
 // Environment: AGENT_OUTCOME (the agent step's outcome), PR_NUMBER, ISSUE_NUMBER, GITHUB_SHA (the
-// merge commit reviewed), HEAD_SHA (the PR's head, which the owner's review comments attach to),
+// merge commit reviewed), HEAD_SHA (the PR's head, which review comments attach to),
 // BASE_SHA (the merge commit's first parent), SECRET_VALUES, TRANSCRIPT_KEPT and TRANSCRIPT_KEY (as
 // for spec-post.mjs), GITHUB_STEP_SUMMARY.
 
