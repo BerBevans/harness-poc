@@ -9,7 +9,7 @@ inputs:
     description: The private repo holding the holdouts, as owner/name. Its owner must be this repo's owner.
     required: true
   issue:
-    description: The issue's number, from the job that decided to run the round, or the spec-agent action's issue output.
+    description: The issue's number, from the job that decided to run the round.
     required: true
   app-client-id:
     description: The test App's Client ID. It needs Actions read and write on the private repo only.
