@@ -48,7 +48,10 @@ export function compareVersions(a, b) {
   return left.labels.length - right.labels.length;
 }
 
-/** The version a restore picks for a dependency's range: the lowest one inside it, or undefined. */
+/**
+ * The version a restore picks for a dependency's range: the lowest one inside it, or undefined. It skips
+ * a prerelease unless the range starts at one (tried on 2026-12-29 with SDK 10.0).
+ */
 export function lowestMatch(range, versions) {
   const [, open, low, comma, high, close] = /^([[(])?\s*([^,\s\])]*)\s*(,)?\s*([^,\s\])]*)\s*([\])])?$/.exec(range ?? '') ?? [];
   if (!low && !comma) return undefined;
@@ -137,7 +140,7 @@ export function nugetClient({ fetchImpl = fetch, delays = RETRY_DELAYS_MS, sleep
         if (response.status === 404) return null;
         status = response.status;
       } catch (error) {
-        if (!(error instanceof TypeError)) throw error;
+        if (!(error instanceof TypeError) && error.name !== 'TimeoutError') throw error;
       }
       if (attempt >= delays.length || (status !== 'no answer' && status !== 429 && status < 500)) throw new Error(`nuget.org gave ${status} for ${url}.`);
       await sleep(delays[attempt]);
@@ -223,7 +226,7 @@ export function nugetClient({ fetchImpl = fetch, delays = RETRY_DELAYS_MS, sleep
       }
     }
     reached.delete(root);
-    return { packages: [...reached], problems };
+    return { packages: [...reached].filter(({ id }) => id.toLowerCase() !== root.id.toLowerCase()), problems };
   }
 
   return { versions, search, archive, bringsIn };

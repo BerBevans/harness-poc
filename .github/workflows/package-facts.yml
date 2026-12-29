@@ -1,0 +1,73 @@
+# Reports what nuget.org knows about a package, for the owner to decide on when an agent asks for it.
+# Started by hand. Run it here to try a package, with the report on the run's page only. A product repo
+# calls it to get the report as a comment on the issue too; its job must grant issues write.
+#   facts   reads strangers' files, so its job token can do nothing and it holds no secret
+#   post    writes the report, with everything a stranger wrote shown as code
+name: Package facts
+
+run-name: Package facts for ${{ inputs.package }} ${{ inputs.version }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      package: { description: Package ID, type: string, required: true }
+      version: { description: Exact version, type: string, required: true }
+  workflow_call:
+    inputs:
+      package: { type: string, required: true }
+      version: { type: string, required: true }
+      # The issue that gets the report. Empty for none.
+      issue: { type: string }
+
+permissions: {}
+
+jobs:
+  facts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - &harness
+        name: Fetch the harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Gather the facts
+        env:
+          PACKAGE_ID: ${{ inputs.package }}
+          PACKAGE_VERSION: ${{ inputs.version }}
+        run: node harness/plugins/factory-harness/ci/package-facts.mjs gather "$RUNNER_TEMP/facts/facts.json"
+
+      - name: Hand the facts over
+        uses: actions/upload-artifact@v7
+        with:
+          name: package-facts
+          path: ${{ runner.temp }}/facts/facts.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  post:
+    needs: facts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - *harness
+
+      - name: Fetch the facts
+        uses: actions/download-artifact@v8
+        with:
+          name: package-facts
+          path: ${{ runner.temp }}/facts
+
+      - name: Report the facts
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/package-facts.mjs post "$RUNNER_TEMP/facts/facts.json"

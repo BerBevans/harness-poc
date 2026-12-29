@@ -544,6 +544,21 @@ jobs:
 - **`post` never builds the tests.** It takes the build's result from the agent's job. If that were forged, the PR's own holdout run would fail, so read its comment before merging.
 - **A failed or timed-out run opens an issue in the holdout repo,** and a re-run does the same as for the drafter. If only the PR's holdout run failed to start, start `holdouts.yml` by hand.
 
+## Package facts
+
+When an agent needs a new package it stops and asks. `package-facts.yml` gives the owner facts the agent didn't choose, read from nuget.org by a script. There is no agent in it, and it decides nothing.
+
+Start it by hand under Actions, "Package facts", with a package ID and an exact version. Run in this repo, it reports on the run's page only. A product repo can call it with an `issue` to get the report as a comment there too.
+
+- **Hard stops:** a known vulnerability in the package or in anything it brings in, or a requested version that is unlisted or deprecated for critical bugs. Everything else is only shown.
+- **Warnings:** a version under 14 days old or a package under 90, and any brought-in version that is under 14 days old or unlisted.
+- **A fact it couldn't read** says so, and the package is reported as not cleared.
+- **What a build runs or imports** covers everything the package brings in, package by package. It can list a file that the package keeps from reaching projects that use it.
+- **Owners when signed** come from nuget.org's signature on this version, the one before, the oldest and the lowest, unlisted ones included, so a change of owner usually shows. Many unlisted versions are a reason to look by hand. Packages from before nuget.org signed everything, in 2018, carry the owners at signing, not at first push.
+- **It can name a package a restore would leave out**, because .NET provides some itself.
+
+The package is listed but never unpacked, restored or built, in a job whose token can do nothing. Whatever it says about itself is shown as code. The comment is by `github-actions[bot]`, which must never be in `factory-app-slugs`: the agents would then read strangers' words as trusted.
+
 ## The implementer
 
 The `implementer.yml` reusable workflow runs one implementer run on an issue. A product calls it from one short job, and it runs four of its own, so the job that runs the agent never holds a key that can push, post or store:

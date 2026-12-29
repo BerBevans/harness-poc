@@ -31,3 +31,19 @@ export function fakeApi(files, { status = 200 } = {}) {
   return { urls, fetchImpl };
 }
 
+/** A zip's index, which is all that is read, for files with these names. */
+export function zipIndex(names) {
+  const entries = names.map(name => {
+    const header = Buffer.alloc(46);
+    header.writeUInt32LE(0x02014b50, 0);
+    header.writeUInt16LE(Buffer.byteLength(name), 28);
+    header.writeUInt16LE(3, 30);
+    header.writeUInt16LE(2, 32);
+    return Buffer.concat([header, Buffer.from(`${name}extra`)]);
+  });
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(names.length, 10);
+  end.writeUInt32LE(4, 16);
+  return Buffer.concat([Buffer.from('data'), ...entries, end]);
+}
