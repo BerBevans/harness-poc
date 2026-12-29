@@ -269,13 +269,13 @@ A `claude -p` run never shows the trust dialog, and it ignores `extraKnownMarket
   - **It never fails:** a transcript that isn't kept is a warning, and the artifact is left so that the job can be run again within the day. With no file to open it gives only a notice: no agent ran, the agent's job has already said why it handed nothing over, or an earlier attempt kept the transcript and deleted the artifact.
   - **Where to look:** when the agent's run fails, the comment on the issue (the spec round's or the implementer's, including a fix run that changed nothing) and a failed review's job summary end with the object key the transcript should have, or, when the agent's job couldn't hand it over, say it wasn't kept. Only a key in the right shape is shown. A comment about a failed push or PR update has no note, since the run itself was checked. To read one, use `workstation/transcripts/fetch-transcript.mjs` with a read-only token.
   - Make the pair on your own machine: `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem`, then `openssl pkey -in private.pem -pubout -out public.pem`. The public key goes in the repo variable `TRANSCRIPT_PUBLIC_KEY` and the private one in the secret `TRANSCRIPT_PRIVATE_KEY`; mixing them up would print the private key in the public log. Every repo that runs agents needs its own pair and the R2 secrets, including the private repo for hidden tests. Then delete both files: nothing else needs them, since R2 holds the transcripts unencrypted. To replace the pair, set both again while no agent is running.
-- **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): outside `implementer.yml`, the agent still shares its runner with the steps that hold its role's keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
+- **The agent's tools are fenced.** It runs in `dontAsk` mode, so a tool call the role's `allowed-tools` don't allow is refused. A file tool or Bash with no path or command is rejected, however it's spelt (`Bash(:*)` and `Read(//**/*)` included). The agent's environment leaves out the runner's file commands (`GITHUB_ENV`, `GITHUB_PATH`, `GITHUB_OUTPUT`, `GITHUB_STATE`, `GITHUB_STEP_SUMMARY`), so code it runs can't easily change later steps; the container wrapper is the real fence for code it writes. A fixed deny list in `ci/run-agent.mjs`, which callers can't change, refuses reads and edits of `/proc`, `/sys`, `/dev`, `/run`, `/etc`, the home dotfiles, the runner's temp folder and the plugin folder, and edits of any `.git` in the checkout. It also refuses git's `--output` on `git diff`, `log` and `show`, which can write any file on the runner, the harness's own scripts included; the allow rules alone let it through (tried with the hooks taken out on 2026-12-23). The rules match any option that starts that way, such as `--output-indicator-new`, and a search for the text itself. The guard hook blocks it too. The `git-output-denied` job in `Run-agent check` proves the deny rules without the hooks. Neither is a boundary (Claude Code's docs say so of deny rules): outside `implementer.yml` and `spec-agent.yml`, the agent still shares its runner with the steps that hold its role's keys. Through `GIT_CONFIG_COUNT`, which beats any repo's own config and reaches git's child processes, every git the agent and its hooks run has `core.fsmonitor` off, ignores submodules in diffs and status, doesn't recurse into them, and finds a bare repo only when told where it is (`safe.bareRepository=explicit`); settings the caller passed that way are dropped. `git add` of a nested repo still runs its clean filters, which is why the container wrapper removes nested repos. Read-only commands such as `ls`, `cat` and `grep` inside the checkout still run without being allowed, under the same path checks. `max-turns` caps the run.
 - **It loads no settings files.** `--setting-sources ''` keeps out the user, project and local settings, so a checked-out `.claude/settings.json` can't add hooks (which would run with the step's environment, token included), `env` values that get past the telemetry strip, or allow rules that get past the fence. The plugin still loads from `--plugin-dir`. Claude Code's docs don't say this keeps out the worktree's `CLAUDE.md`, and they say a subfolder's loads as soon as the agent touches a file there, so before the agent starts `run-agent` fails the run if any `CLAUDE.md`, `CLAUDE.local.md` or `AGENTS.md` in the worktree (any depth, any case, links included) differs from `base-sha` or isn't in it. These names are guardrail files, so the guard blocks an agent writing one and the CI path check fails the PR; code the agent builds can still write one mid-run, which the workflow refuses to push and CI fails (a known limit within the run itself). Any copy that matches the base commit still fails the run if it has an `@` import. `run-agent` also reads the root `CLAUDE.md` as committed at `base-sha`, with plumbing, ignoring system and global config, and appends it to the system prompt, so nothing a run commits or plants changes what the next run is told. No file, or a blank one, appends nothing; a link, a folder, a submodule, a NUL byte, an `@` import (which would pull in a file the agent can edit) or a file over 16 KiB fails the run. `product-claude-md: false` turns the appending off, as several of the check jobs do; the worktree check still runs, so every caller needs the repo checked out. The CODEOWNERS template owns the file, as it does the architecture document. The telemetry check job plants a hostile `.claude/settings.json` and fails if its hook runs or its prompt logging exports the canary.
 - **The event payload file is deleted before the agent starts,** because it holds every comment on the issue. Later steps must read event data from the `github` context.
 - **Check out with `persist-credentials: false`, and set no token in the job's `env`.** Otherwise the agent can read the token from `.git/config` or its environment.
 - **`issue` becomes `FACTORY_ISSUE`,** so a hook that blocks the agent tells it to comment on that issue and write a progress note.
 - **Telemetry is Claude Code's OpenTelemetry export of metrics, events and, with `otel-traces`, traces,** over OTLP/HTTP to `otel-endpoint`, and off when that's empty. The script sets every `OTEL_` variable itself and drops Claude Code's telemetry beta switches, including `BETA_TRACING_ENDPOINT`, so a job's `env` can't switch on prompts, tool content, responses, request bodies or traces, or send telemetry elsewhere. An inherited `TRACEPARENT` is dropped too. The resource attributes are `claude.origin` (always `factory`; local sessions send `wsl` or `admin`), `factory.role`, `factory.model` (the run's `model` input, or `default`), `factory.effort` (the `review` action's `effort` input, or `default` when none was given, as for every other action), `factory.harness_version` (the ref the caller pinned, such as a tag or commit, or `checkout` when the harness runs from a checkout), `factory.claude_code_version`, `factory.issue`, `github.repository` and `github.run_id`, so cost and tokens split by role, and by the model, effort and versions a run was started with. Claude Code's own `model` attribute is per request and includes its background Haiku calls. Keep the whole header, such as `Authorization=Basic%20<base64 of instance ID:token>` (the space percent-encoded or literal: `run-agent` URL-decodes header names and values, because Claude Code sends them as given and Grafana refuses `Basic%20`), in one secret so the log masks it, and use a token that can only write metrics, logs and traces: the agent's commands can see the environment. Metrics are exported with cumulative temporality: Claude Code defaults to delta, which Grafana Cloud discards. On a subscription token, `claude_code.cost.usage` is an estimate at API prices, not the bill.
-- **Traces join each run to its issue.** They are a beta feature of Claude Code, so check them whenever `CLAUDE_CODE_VERSION` moves. The `spec-agent`, `implement` and `review` actions and `implementer.yml` send them when telemetry is on; the two hidden-test actions don't yet.
+- **Traces join each run to its issue.** They are a beta feature of Claude Code, so check them whenever `CLAUDE_CODE_VERSION` moves. The `spec-agent`, `implement` and `review` actions, `spec-agent.yml` and `implementer.yml` send them when telemetry is on; the two hidden-test actions don't yet.
   - `ci/trace.mjs` hashes the product repo's name and the issue number into the trace ID, so every workflow works out the same one with nothing stored or passed on. A workflow in another repo names the product repo in `run-agent`'s `trace-repository`. A run with no issue number gets no trace.
   - Each agent run sends its own span, with Claude Code's spans under it, and sends the issue's root span again, starting when that run did. A run that is cancelled or times out sends no span of its own, so its children show without a parent.
   - Sending a span never fails the job. A refusal is a warning in the log with the HTTP status, and most likely means the token can't write traces.
@@ -344,7 +344,15 @@ Compiled code gets past the text fence: an MSBuild target, an analyser or a test
 
 ## The spec agent
 
-The `spec-agent` action runs one round of spec refinement on an issue: the trigger check, the agent, then the posting, with the spec App's token created only after the agent has exited.
+The `spec-agent.yml` reusable workflow runs one round of spec refinement on an issue. A product calls it from one short job, and it runs five of its own, so the job that runs the agent never holds a key that can post, store or start another run:
+
+| Job | What it does | Keys |
+|---|---|---|
+| `prepare` | the trigger check and the agent's input | none |
+| `agent` | the agent | the Claude and telemetry tokens |
+| `post` | checks the files, then writes the spec and a comment | the spec App's key |
+| `request` | after a complete round, asks for the holdout scenarios | the test App's key |
+| `keep-transcript` | moves the encrypted transcript to R2 | the transcript's private key and the R2 token |
 
 ```yaml
 name: Spec
@@ -368,38 +376,42 @@ concurrency:
 
 jobs:
   spec:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - id: spec
-        uses: <owner>/harness-poc/actions/spec-agent@v0.34.0
-        with:
-          owner-user-ids: <your numeric user ID>
-          factory-app-slugs: <every factory App's slug, comma-separated>
-          app-client-id: ${{ vars.SPEC_APP_CLIENT_ID }}
-          app-private-key: ${{ secrets.SPEC_APP_PRIVATE_KEY }}
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
-          otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
-          transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
-      - if: steps.spec.outputs.outcome == 'complete'
-        uses: <owner>/harness-poc/actions/holdout-request@v0.34.0
-        with:
-          holdout-repository: <owner>/<private repo>
-          issue: ${{ steps.spec.outputs.issue }}
-          app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
-          app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
-
-  # and a keep-transcript job that needs spec, as for the reviewer, with role: spec
+    # The most any of its jobs asks for. With less, the run doesn't start.
+    permissions:
+      actions: write
+      contents: read
+      issues: read
+    uses: <owner>/harness-poc/.github/workflows/spec-agent.yml@v0.34.0
+    with:
+      owner-user-ids: <your numeric user ID>
+      factory-app-slugs: <every factory App's slug, comma-separated>
+      app-client-id: ${{ vars.SPEC_APP_CLIENT_ID }}
+      holdout-repository: <owner>/<private repo>
+      test-app-client-id: ${{ vars.TEST_APP_CLIENT_ID }}
+      otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+      transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+    secrets:
+      app-private-key: ${{ secrets.SPEC_APP_PRIVATE_KEY }}
+      test-app-private-key: ${{ secrets.TEST_APP_PRIVATE_KEY }}
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+      transcript-private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}
+      r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+      r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+      r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+      r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
-- **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that step fails, the job fails but the round stands. Leave it out in a repo with no holdouts.
+- **A round that ends `complete` asks for holdout scenarios** (see [the holdout drafter](#the-holdout-drafter)), once the spec is posted. If that job fails, the round stands, and re-running the job asks again without posting the round twice. Leave `holdout-repository` out in a repo with no holdouts.
+- **`ci/spec-handover.mjs` carries the round to `post`.** Before the files are uploaded, the agent's job looks for secrets in them, its own tokens included, and hands nothing over if it finds one. Everything it hands over is untrusted: the issue and the size approval come from `prepare`, and `post` makes every check again, looking for secrets by shape only, since it doesn't hold those tokens.
+- **`post` runs however the agent's job ended,** so a timed-out or cancelled round gets a comment too. To start another round, comment on the issue. Re-running the agent's job does nothing, because it would skip the decision whether to run. "Re-run failed jobs" depends on what failed: after `prepare`, it starts the round from the beginning; after the agent's job, it does nothing; after only `post`, it posts the same round again within the day its artifact lasts, which helps if GitHub was at fault and repeats the failure comment if the round was. Don't re-run `post` once a newer round has posted: it posts its own round again, over the newer spec.
+- **The `spec-agent` action is the old, single-job version.** It still works, so a product can move its pins first and its workflow after. It will be removed.
 - **The spec names what people see on each page:** its address, field labels, button text and messages. Controls that would share a name get an accessible name each, and an `id` goes only on something with no name of its own. Holdout tests are written before the page exists, so those names are all they have to find things by.
-- **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end the job with the reason in the log.
+- **Only the owner starts a round,** by applying `needs-spec` or commenting on an issue that has it, and only on an issue the owner opened. Other events end after `prepare`, with the reason in its log.
 - **The agent reads only trusted text:** `ci/factory-trigger.mjs` builds `.factory/run/input.md` from the API, with the comments by the owner and the factory Apps, each App headed with its role, and says how many others it left out. Every factory App counts, so a round reads a blocked implementer's questions.
 - **Its instructions are `prompts/spec-agent.md`,** sent as the prompt, because the deny list keeps the agent out of the plugin folder. It may write only under `.factory/run/`.
 - **`ci/spec-post.mjs` checks the files before posting:** exactly the expected files, a valid outcome, size limits, and no secret value or credential shape. The secret values are the Claude token and the OTLP headers, each header value with and without its scheme, and a Base64 `user:password` credential decoded, whole and as the password alone. A `complete` outcome estimated above 250 changed lines is refused (above 400 when the owner approved the issue's size), because the prompt says such a change must be split. The trigger reads who last applied `size-approved` from the issue's events, adds a Size approval section to the input, and passes the approval to this step. Then it replaces the body with the spec and keeps the original request below it in a collapsed section, carried between rounds by the script. A failed run, a run that reaches its turn cap or a failed check leaves the body alone and posts a failure comment.
-- **The spec App needs Issues read and write.** The action asks its token for issues write only.
+- **The spec App needs Issues read and write.** `post` asks its token for issues write only.
 
 ## The holdout drafter
 
