@@ -488,7 +488,7 @@ jobs:
 
 ## The holdout tester
 
-The `holdout-tests` action turns approved scenarios into tests and opens a second PR with them. It runs in the private holdout repo too, when the owner merges a change to an issue's scenarios:
+The `holdout-tests.yml` reusable workflow turns approved scenarios into tests and opens a second PR with them. The private holdout repo calls it too, when the owner merges a change to an issue's scenarios. It has the same five jobs as [the drafter](#the-holdout-drafter). The agent's job token can read that repo, because the tests are built there, but can't write to it:
 
 ```yaml
 name: Write holdout tests
@@ -512,24 +512,21 @@ concurrency:
 
 jobs:
   write:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The most any of its jobs asks for. With less, the run doesn't start.
     permissions:
       actions: write
       contents: write
       issues: write
       pull-requests: write
-    steps:
-      - uses: <owner>/harness-poc/actions/holdout-tests@v0.36.0
-        with:
-          product-repository: <owner>/<product repo>
-          issue: ${{ inputs.issue }}
-          test-project: tests/<Product>.Holdouts
-          owner-user-ids: <your numeric user ID>
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # and the otel- inputs and transcript-public-key, as for the spec agent
-
-  # and a keep-transcript job that needs write, as for the reviewer, with role: holdout-tests
+    uses: <owner>/harness-poc/.github/workflows/holdout-tests.yml@v0.36.0
+    with:
+      product-repository: <owner>/<product repo>
+      issue: ${{ inputs.issue }}
+      test-project: tests/<Product>.Holdouts
+      owner-user-ids: <your numeric user ID>
+      otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+      transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+    # and secrets, the same seven as for the drafter
 ```
 
 - **Merging the PR approves the tests.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
@@ -539,7 +536,9 @@ jobs:
 - **The PR says how the tests did against the product's `main`.** The action starts `holdouts.yml` on the PR's branch with the inputs `request`, `sha`, `issue` and `report-pr`. With `report-pr` set, that workflow must run the issue's tests with a TRX logger, let them fail, and call `actions/holdout-report` in a job with pull-requests write. Most should fail, because the feature isn't built yet, and nothing blocks the merge.
 - **After editing a tests PR by hand, start `holdouts.yml` on its branch** with the same inputs to run the edited tests. A push runs only the sign-in and helper tests. A rerun of the agent starts from your edits while the PR is open. Closing the PR discards them.
 - **The first real proof of a test is the implementer's PR.** A test that fails at its first step on `main` shows nothing about its later steps.
-- **A failed or timed-out run opens an issue in the holdout repo,** as for the drafter.
+- **`post` never builds the tests.** It takes the build's result from the agent's job. If that were forged, the PR's own holdout run would fail, so read its comment before merging.
+- **The `holdout-tests` action is the old, single-job version.** It still works, and will be removed.
+- **A failed or timed-out run opens an issue in the holdout repo,** and a re-run does the same as for the drafter.
 
 ## The implementer
 

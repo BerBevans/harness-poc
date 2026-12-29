@@ -1,0 +1,360 @@
+# Turns a product issue's approved holdout scenarios into tests and opens a PR with them, in jobs of its
+# own so that no job holds more than it needs. The private holdout repo calls it, on a push to main that
+# changes scenarios or by hand. The calling job must grant actions, contents, issues and pull-requests
+# write, or the run doesn't start, and that repo must allow Actions to create pull requests:
+#   prepare          no agent: reads the approved scenarios, the public spec and any current tests
+#   agent            the agent, then the build: the Claude and telemetry tokens, and a job token that can
+#                    only read the private repo
+#   post             no agent: checks the test file, commits it, opens or updates the PR and starts its run
+#   notice           no agent: opens an issue that tells the owner when a run fails
+#   keep-transcript  no agent: moves the encrypted transcript to R2
+#
+# Every job checks the harness out at the commit this file came from, so the caller's tag is the only
+# version. Everything that comes out of the agent job is untrusted, its outputs included, and it could
+# replace the other jobs' artifacts. So post checks what prepare read against a hash from prepare itself.
+# It never builds the tests: a false answer about the build only gets a PR whose own run fails.
+name: Holdout tests
+
+on:
+  workflow_call:
+    inputs:
+      # The public product repo, as owner/name.
+      product-repository: { type: string, required: true }
+      # The product issue's number. Empty on a push, where the changed scenarios file names it.
+      issue: { type: string }
+      # The test project's folder, such as tests/Product.Holdouts.
+      test-project: { type: string, required: true }
+      # Numeric GitHub user IDs who can open a product issue that gets tests, comma-separated.
+      owner-user-ids: { type: string, required: true }
+      model: { type: string, default: claude-sonnet-5-6 }
+      max-turns: { type: string, default: '40' }
+      # As for run-agent. Empty turns telemetry off.
+      otel-endpoint: { type: string }
+      # The PEM key that encrypts the transcript. It isn't a secret. Empty keeps no transcript.
+      transcript-public-key: { type: string }
+    secrets:
+      # From claude setup-token, so usage stays within the subscription.
+      claude-code-oauth-token: { required: true }
+      # Holds a telemetry token that can only write metrics, logs and traces.
+      otel-headers: { required: false }
+      # The rest are for keep-transcript, as for the action of that name.
+      transcript-private-key: { required: false }
+      r2-endpoint: { required: false }
+      r2-bucket: { required: false }
+      r2-access-key-id: { required: false }
+      r2-secret-access-key: { required: false }
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      run: ${{ steps.prepare.outputs.run }}
+      issue: ${{ steps.prepare.outputs.issue }}
+      file: ${{ steps.prepare.outputs.file }}
+      state-hash: ${{ steps.prepare.outputs.state-hash }}
+      commit: ${{ steps.checkout.outputs.commit }}
+      product-commit: ${{ steps.product.outputs.commit }}
+    steps:
+      # First, because a checkout into the workspace's root empties it.
+      - name: Check out the tests
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+
+      - &harness
+        name: Fetch the harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          persist-credentials: false
+
+      # Only to fix the commit that the agent reads and the PR's run tests.
+      - name: Check out the product
+        id: product
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.product-repository }}
+          path: product
+          persist-credentials: false
+
+      - name: Read the scenarios and the spec
+        id: prepare
+        env:
+          PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+          ISSUE_NUMBER: ${{ inputs.issue }}
+          TEST_PROJECT: ${{ inputs.test-project }}
+          OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/holdout-tests.mjs prepare "$RUNNER_TEMP/input" "$RUNNER_TEMP/state/state.json"
+
+      # An open PR's tests, with the owner's edits, are where the agent starts. They aren't on main.
+      - name: Add any current tests to the input
+        if: steps.prepare.outputs.run == 'true'
+        env:
+          TEST_FILE: ${{ steps.prepare.outputs.file }}
+        run: if [ -f "$TEST_FILE" ]; then cp "$TEST_FILE" "$RUNNER_TEMP/input/current.cs"; fi
+
+      - name: Hand the input over
+        if: steps.prepare.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-input
+          path: ${{ runner.temp }}/input
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Hand over what was read
+        if: steps.prepare.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-state
+          path: ${{ runner.temp }}/state/state.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  agent:
+    needs: prepare
+    # Re-running this job without prepare would start from what an earlier attempt read, so it does nothing.
+    if: needs.prepare.outputs.run == 'true' && needs.prepare.outputs.attempt == github.run_attempt
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read # it builds in the private repo
+    outputs:
+      agent: ${{ steps.agent.outcome }}
+      build: ${{ steps.build.outcome }}
+      withheld: ${{ steps.pack.outputs.withheld != 'none' && steps.pack.outputs.withheld || steps.handover.outcome == 'success' && 'none' || 'lost' }}
+    steps:
+      - *harness
+
+      # A folder laid out as GitHub lays out an action's, where run-agent reads the tag, and out of the
+      # agent's reach.
+      - name: Move the harness out of the workspace
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          tag="${WORKFLOW_REF##*@}"
+          folder="$RUNNER_TEMP/_actions/$WORKFLOW_REPOSITORY/${tag#refs/*/}"
+          mkdir -p "$(dirname "$folder")"
+          mv harness "$folder"
+          echo "HARNESS=$folder/plugins/factory-harness" >> "$GITHUB_ENV"
+
+      - name: Check out the tests
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+
+      - name: Check out the product
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.product-repository }}
+          ref: ${{ needs.prepare.outputs.product-commit }}
+          path: product
+          persist-credentials: false
+
+      # The build wrapper removes nested repos and links and fails the build over them, and run-agent
+      # refuses instruction files that the holdout repo's own commit doesn't have.
+      - name: Keep only the product's files
+        run: |
+          rm -rf product/.git
+          find product -type l -delete
+          find product -type f '(' -iname claude.md -o -iname claude.local.md -o -iname agents.md ')' -delete
+
+      - name: Fetch the input
+        uses: actions/download-artifact@v8
+        with:
+          name: tests-input
+          path: ${{ runner.temp }}/input
+
+      - name: Put the input in place
+        env:
+          TEST_FILE: ${{ needs.prepare.outputs.file }}
+        run: |
+          mkdir -p .factory/run
+          cp "$RUNNER_TEMP/input/input.md" .factory/run/input.md
+          if [ -f "$RUNNER_TEMP/input/current.cs" ]; then cp "$RUNNER_TEMP/input/current.cs" "$TEST_FILE"; fi
+
+      - name: Write the factory command and pull the SDK image
+        env:
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.commit }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+        run: |
+          node "$HARNESS/ci/factory-launcher.mjs" "$RUNNER_TEMP/factory-bin"
+          node "$HARNESS/ci/pull-sdk-image.mjs"
+
+      # Only the test project: building product/ would run its code beside the scenarios, with a network.
+      - name: Run the holdout tester
+        id: agent
+        continue-on-error: true
+        env:
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+          AGENT_ROLE: holdout-tests
+          AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+          AGENT_OTEL_HEADERS: ${{ secrets.otel-headers }}
+          AGENT_OTEL_TRACES: 'false'
+          AGENT_ALLOWED_TOOLS: |
+            Read(./**)
+            Edit(./${{ needs.prepare.outputs.file }})
+            Bash(factory build ${{ inputs.test-project }}*)
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.commit }}
+        run: |
+          AGENT_PROMPT="$(cat "$HARNESS/prompts/holdout-tester.md")" PLUGIN_DIR="$HARNESS" PATH="$RUNNER_TEMP/factory-bin:$PATH" \
+            node "$HARNESS/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+      # Anyone who can read the repo can download an artifact, so only the encrypted file is uploaded.
+      - name: Encrypt the transcript
+        id: transcript
+        if: always() && steps.agent.outcome != 'skipped'
+        # The later steps must still run, so a failure here must not skip them.
+        continue-on-error: true
+        env:
+          AGENT_ROLE: holdout-tests
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+        run: node "$HARNESS/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+      - name: Hand the encrypted transcript over
+        id: transcript-handover
+        if: always() && steps.transcript.outputs.kept == 'sealed'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-transcript-holdout-tests
+          path: ${{ runner.temp }}/sealed/transcript.sealed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Warn that the transcript is lost
+        if: always() && steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success'
+        continue-on-error: true
+        run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
+
+      - name: Build the tests
+        id: build
+        if: steps.agent.outcome == 'success'
+        continue-on-error: true
+        env:
+          CI: 'true'
+          FACTORY_REPO: ${{ github.workspace }}
+          FACTORY_BASE_SHA: ${{ needs.prepare.outputs.commit }}
+          TEST_PROJECT: ${{ inputs.test-project }}
+        run: node "$HARNESS/ci/dotnet.mjs" build "$TEST_PROJECT"
+
+      # Looks for secrets first, and copies nothing if it finds one.
+      - name: Pack the tests
+        id: pack
+        if: steps.agent.outcome == 'success'
+        env:
+          SECRET_VALUES: |
+            ${{ secrets.claude-code-oauth-token }}
+            ${{ secrets.otel-headers }}
+          TEST_FILE: ${{ needs.prepare.outputs.file }}
+        run: node "$HARNESS/ci/pack-files.mjs" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/tests" "$TEST_FILE"
+
+      - name: Hand the tests over
+        id: handover
+        if: steps.pack.outputs.withheld == 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: tests-file
+          path: ${{ runner.temp }}/tests
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  post:
+    needs: [prepare, agent]
+    # Whatever happened to the agent's job, but not when it was re-run without prepare and so did nothing.
+    if: >-
+      always() && needs.prepare.outputs.run == 'true' &&
+      (needs.agent.result != 'skipped' || needs.prepare.outputs.attempt == github.run_attempt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to start the holdout run that reports on the tests
+      contents: write
+      pull-requests: write
+    steps:
+      - *harness
+
+      - name: Fetch what was read
+        uses: actions/download-artifact@v8
+        with:
+          name: tests-state
+          path: ${{ runner.temp }}/state
+
+      - name: Fetch the tests
+        id: fetch
+        if: needs.agent.outputs.withheld == 'none'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: tests-file
+          path: ${{ runner.temp }}/tests
+
+      - name: Check the tests and open their PR
+        env:
+          AGENT_OUTCOME: ${{ needs.agent.outputs.agent }}
+          BUILD_OUTCOME: ${{ needs.agent.outputs.build }}
+          WITHHELD: ${{ steps.fetch.outcome != 'failure' && needs.agent.outputs.withheld || 'lost' }}
+          STATE_HASH: ${{ needs.prepare.outputs.state-hash }}
+          PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+          PRODUCT_COMMIT: ${{ needs.prepare.outputs.product-commit }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/holdout-tests.mjs post "$RUNNER_TEMP/tests" "$RUNNER_TEMP/state/state.json"
+
+  # Merging the scenarios starts this, so nobody is watching it. This reads each job's result,
+  # because for a whole job cancelled() is about the run, so it misses a job that timed out.
+  notice:
+    needs: [prepare, agent, post]
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Tell the owner about a failure
+        env:
+          ISSUE_NUMBER: ${{ needs.prepare.outputs.issue || inputs.issue || 'unknown' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Writing the holdout tests for issue $ISSUE_NUMBER failed" \
+            --body "@$GITHUB_REPOSITORY_OWNER the reason is in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run the workflow by hand to try again."
+
+  keep-transcript:
+    needs: agent
+    if: always() && needs.agent.result != 'skipped' && inputs.transcript-public-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to delete the encrypted artifact
+    steps:
+      - *harness
+      - uses: ./harness/actions/keep-transcript
+        with:
+          role: holdout-tests
+          private-key: ${{ secrets.transcript-private-key }}
+          r2-endpoint: ${{ secrets.r2-endpoint }}
+          r2-bucket: ${{ secrets.r2-bucket }}
+          r2-access-key-id: ${{ secrets.r2-access-key-id }}
+          r2-secret-access-key: ${{ secrets.r2-secret-access-key }}
