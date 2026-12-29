@@ -15,7 +15,7 @@ const fileText = text => `# Holdout scenarios for issue 5: Add jobs\n\n${text}\n
 
 const env = (overrides = {}) => ({
   GITHUB_API_URL: 'https://api', GITHUB_REPOSITORY: 'o/private', GITHUB_REPOSITORY_OWNER: 'o', GITHUB_TOKEN: 't', PRODUCT_REPOSITORY: 'o/product',
-  ISSUE_NUMBER: '5', OWNER_USER_IDS: String(OWNER), AUTOMATIC: 'false', AGENT_OUTCOME: 'success', SECRET_VALUES: TOKEN, ...overrides,
+  ISSUE_NUMBER: '5', OWNER_USER_IDS: String(OWNER), AUTOMATIC: 'false', AGENT_OUTCOME: 'success', WITHHELD: 'none', SECRET_VALUES: TOKEN, ...overrides,
 });
 
 /** The two repos: `main` and `branch` are the scenario file's text there, `pr` an open PR's number. */
@@ -58,7 +58,7 @@ async function draft(t, github, files = {}, overrides = {}) {
   assert.equal(prepared.run, true);
   const all = { 'scenarios.md': scenario(1), 'gaps.md': 'None.', ...files };
   for (const [name, text] of Object.entries(all)) if (text !== null) fs.writeFileSync(path.join(where.dir, name), text);
-  return post({ ...where, env: env(overrides), fetchImpl: github.fetchImpl });
+  return post({ ...where, env: env({ STATE_HASH: prepared.stateHash, ...overrides }), fetchImpl: github.fetchImpl });
 }
 const calls = github => github.sent.map(({ call }) => call);
 
@@ -117,21 +117,21 @@ test('the run output tells the action whether to start the agent', async t => {
   }
 });
 
-test('in a job of its own, post refuses files that weren\'t handed over, and a state prepare didn\'t write', async t => {
+test('post refuses files that weren\'t handed over, and a state prepare didn\'t write', async t => {
   const where = folders(t);
   const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
   fs.writeFileSync(path.join(where.dir, 'scenarios.md'), scenario(1));
   fs.writeFileSync(path.join(where.dir, 'gaps.md'), 'None.');
   const posting = async overrides => {
     const github = fakeGitHub();
-    const result = await post({ ...where, env: env({ SECRET_VALUES: undefined, WITHHELD: 'none', STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
+    const result = await post({ ...where, env: env({ SECRET_VALUES: undefined, STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
     assert.equal(github.sent.length > 0, result.passed);
     return result.lines[0];
   };
   assert.match(await posting({}), /Opened PR #12/);
   assert.match(await posting({ WITHHELD: 'secret' }), /weren't handed over \(secret\)/);
-  for (const WITHHELD of ['', 'lost', 'toString', 'x\n::notice::y']) assert.match(await posting({ WITHHELD }), /weren't handed over \(lost\), as the log of its job or this one says\.$/);
-  assert.match(await posting({ STATE_HASH: '' }), /was changed on its way here/);
+  for (const WITHHELD of [undefined, '', 'lost', 'toString', 'x\n::notice::y']) assert.match(await posting({ WITHHELD }), /weren't handed over \(lost\), as the log of its job or this one says\.$/);
+  for (const STATE_HASH of [undefined, '']) assert.match(await posting({ STATE_HASH }), /was changed on its way here/);
   const state = JSON.parse(fs.readFileSync(where.stateFile, 'utf8'));
   fs.writeFileSync(where.stateFile, JSON.stringify({ ...state, issue: 6 }));
   assert.match(await posting({}), /was changed on its way here/);
@@ -140,11 +140,11 @@ test('in a job of its own, post refuses files that weren\'t handed over, and a s
 test('running only post again leaves the PR it opened alone', async t => {
   const github = fakeGitHub();
   const where = folders(t);
-  await prepare({ ...where, env: env(), fetchImpl: github.fetchImpl });
+  const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: github.fetchImpl });
   fs.writeFileSync(path.join(where.dir, 'scenarios.md'), scenario(1));
   fs.writeFileSync(path.join(where.dir, 'gaps.md'), 'None.');
   const later = fakeGitHub({ pr: 12, branch: fileText(scenario(2)), leftover: true });
-  const again = await post({ ...where, env: env(), fetchImpl: later.fetchImpl });
+  const again = await post({ ...where, env: env({ STATE_HASH: stateHash }), fetchImpl: later.fetchImpl });
   assert.match(again.lines[0], /PR #12 is already open/);
   assert.deepEqual(later.sent, []);
 });

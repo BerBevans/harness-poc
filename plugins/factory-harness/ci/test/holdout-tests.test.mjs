@@ -21,7 +21,7 @@ const marked = (text, scenarios = SCENARIOS) => `${versionMark(5, blobSha(scenar
 
 const env = (overrides = {}) => ({
   GITHUB_API_URL: 'https://api', GITHUB_REPOSITORY: 'o/private', GITHUB_REPOSITORY_OWNER: 'o', GITHUB_TOKEN: 't', GITHUB_RUN_ID: '77', PRODUCT_REPOSITORY: 'o/product',
-  ISSUE_NUMBER: '5', TEST_PROJECT: 'tests/P', OWNER_USER_IDS: '7', AGENT_OUTCOME: 'success', BUILD_OUTCOME: 'success', PRODUCT_COMMIT: COMMIT, SECRET_VALUES: TOKEN, ...overrides,
+  ISSUE_NUMBER: '5', TEST_PROJECT: 'tests/P', OWNER_USER_IDS: '7', AGENT_OUTCOME: 'success', WITHHELD: 'none', BUILD_OUTCOME: 'success', PRODUCT_COMMIT: COMMIT, SECRET_VALUES: TOKEN, ...overrides,
 });
 
 /** The two repos: `main` and `branch` are the test file's text there, `pr` an open PR's number. */
@@ -65,13 +65,21 @@ function checkout(t, { scenarios = SCENARIOS, main = null } = {}) {
   return { dir: '.factory/run', stateFile: path.join(root, 'state', 'state.json') };
 }
 
+/** Hands the test file over as it is in the checkout, and returns the folder post reads it from. */
+function handOver() {
+  const dir = path.resolve('handed-over');
+  fs.mkdirSync(dir);
+  if (fs.existsSync(FILE)) fs.copyFileSync(FILE, path.join(dir, path.basename(FILE)));
+  return dir;
+}
+
 /** Prepares, writes the agent's test file and posts. */
 async function write(t, state = {}, text = GOOD, overrides = {}) {
   const github = fakeGitHub(state);
   const where = checkout(t, state);
-  await prepare({ ...where, env: env(), fetchImpl: github.fetchImpl });
+  const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: github.fetchImpl });
   if (text !== null) fs.writeFileSync(FILE, text);
-  const result = await post({ ...where, env: env(overrides), fetchImpl: github.fetchImpl });
+  const result = await post({ ...where, dir: handOver(), env: env({ STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
   return { ...result, sent: github.sent, calls: github.sent.map(({ call }) => call) };
 }
 
@@ -126,7 +134,7 @@ test('a push names its issue by the scenarios file it changed', async t => {
   await assert.rejects(start([file(5), file(6)]), /issues 5, 6/);
 });
 
-test('in a job of its own, post takes the handed-over file, and refuses a lost one or a state prepare didn\'t write', async t => {
+test('post takes the handed-over file, and refuses a lost one or a state prepare didn\'t write', async t => {
   const where = checkout(t);
   const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
   const dir = path.resolve('handed-over');
@@ -135,14 +143,15 @@ test('in a job of its own, post takes the handed-over file, and refuses a lost o
   fs.writeFileSync(FILE, 'not this one');
   const posting = async overrides => {
     const github = fakeGitHub();
-    const result = await post({ ...where, dir, env: env({ SECRET_VALUES: undefined, WITHHELD: 'none', STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
+    const result = await post({ ...where, dir, env: env({ SECRET_VALUES: undefined, STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
     assert.equal(github.sent.length > 0, result.passed);
     return result.lines[0];
   };
   assert.match(await posting({}), /Opened PR #12/);
   assert.match(await posting({ WITHHELD: 'secret' }), /weren't handed over \(secret\)/);
+  assert.match(await posting({ WITHHELD: undefined }), /weren't handed over \(lost\)/);
   assert.match(await posting({ BUILD_OUTCOME: 'failure' }), /don't compile/);
-  assert.match(await posting({ STATE_HASH: '' }), /was changed on its way here/);
+  for (const STATE_HASH of [undefined, '']) assert.match(await posting({ STATE_HASH }), /was changed on its way here/);
   fs.rmSync(path.join(dir, 'Issue5Tests.cs'));
   fs.symlinkSync(path.resolve('scenarios/issue-5.md'), path.join(dir, 'Issue5Tests.cs'));
   assert.match(await posting({}), /isn't a plain file/);
@@ -152,10 +161,10 @@ test('in a job of its own, post takes the handed-over file, and refuses a lost o
 
 test('running only post again leaves the PR it opened alone', async t => {
   const where = checkout(t);
-  await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
+  const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
   fs.writeFileSync(FILE, GOOD);
   const later = fakeGitHub({ pr: 12, branch: GOOD });
-  assert.match((await post({ ...where, env: env(), fetchImpl: later.fetchImpl })).lines[0], /PR #12 is already open/);
+  assert.match((await post({ ...where, dir: handOver(), env: env({ STATE_HASH: stateHash }), fetchImpl: later.fetchImpl })).lines[0], /PR #12 is already open/);
   assert.deepEqual(later.sent, []);
 });
 

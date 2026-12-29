@@ -6,8 +6,8 @@
 // it from round to round; the agent never writes it, so a round can't rewrite what was asked.
 //
 // Usage: node spec-post.mjs <run folder>
-// Environment: AGENT_OUTCOME (the agent step's outcome), WITHHELD (from pack-files.mjs, when the agent
-// ran in another job: a reason in WITHHELD below, or none), ISSUE_NUMBER, SIZE_APPROVED (true when the
+// Environment: AGENT_OUTCOME (the agent step's outcome), WITHHELD (from pack-files.mjs: a
+// reason in WITHHELD below, or none; unset counts as lost), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
 // the Claude token, then the OTLP headers or an empty line; empty in a job that doesn't hold them, which
 // leaves the scan by shape), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
@@ -153,9 +153,8 @@ async function send(method, url, token, body, fetchImpl) {
 
 function roundResult({ dir, env, secretValues }) {
   if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap' };
-  // The workflow always sets it. The default is left from when one job did both. Any other unknown answer is lost work.
-  const withheld = env.WITHHELD ?? 'none';
-  if (withheld !== 'none') return { problem: Object.hasOwn(WITHHELD, withheld) ? WITHHELD[withheld] : WITHHELD.lost };
+  // An unknown answer, or none at all, is lost work.
+  if (env.WITHHELD !== 'none') return { problem: Object.hasOwn(WITHHELD, env.WITHHELD) ? WITHHELD[env.WITHHELD] : WITHHELD.lost };
   return readOutputs(dir, secretValues, { sizeApproved: env.SIZE_APPROVED === 'true' });
 }
 

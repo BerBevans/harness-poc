@@ -13,8 +13,8 @@
 // Environment: GITHUB_API_URL, GITHUB_REPOSITORY (the holdout repo), GITHUB_REPOSITORY_OWNER, GITHUB_TOKEN
 // (contents and pull requests write there), PRODUCT_REPOSITORY (public, owner/name), ISSUE_NUMBER; for
 // prepare, OWNER_USER_IDS, AUTOMATIC (true when the spec workflow asked) and GITHUB_OUTPUT, which gets
-// run=true|false and state-hash; for post, AGENT_OUTCOME and SECRET_VALUES, as for spec-post.mjs, and in a
-// job of its own STATE_HASH and WITHHELD (from pack-files.mjs, or lost).
+// run=true|false and state-hash; for post, AGENT_OUTCOME and SECRET_VALUES, as for spec-post.mjs, and
+// STATE_HASH and WITHHELD, as lib/holdout-handover.mjs says.
 
 import fs from 'node:fs';
 import path from 'node:path';
