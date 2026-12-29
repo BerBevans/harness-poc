@@ -152,7 +152,7 @@ async function send(method, url, token, body, fetchImpl) {
 }
 
 function roundResult({ dir, env, secretValues }) {
-  if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent didn\'t run, failed, timed out or reached its turn cap' };
+  if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap' };
   // Unset in the spec-agent action, where nothing is handed over. Any other unknown answer is lost work.
   const withheld = env.WITHHELD ?? 'none';
   if (withheld !== 'none') return { problem: Object.hasOwn(WITHHELD, withheld) ? WITHHELD[withheld] : WITHHELD.lost };
