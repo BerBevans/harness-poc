@@ -39,7 +39,6 @@ const PROGRESS_NOTE = '.factory/progress.md';
 const RUN_FILES = ['input.md', 'outcome.json', 'pr.md', 'comment.md'];
 const MAX_PR_BODY = 60000;
 const MAX_COMMENT = 4000;
-// Larger than either limit allows, so an oversized file is refused before it is read into memory.
 const SYMLINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
 
