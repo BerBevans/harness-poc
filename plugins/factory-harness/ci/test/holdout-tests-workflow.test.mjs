@@ -29,10 +29,27 @@ test('post takes only answers from the agent\'s job, and everything it acts on f
   const post = step('post', 'Check the tests and open their PR');
   const given = { AGENT_OUTCOME: 'needs.agent.outputs.agent', BUILD_OUTCOME: 'needs.agent.outputs.build', STATE_HASH: 'needs.prepare.outputs.state-hash', PRODUCT_COMMIT: 'needs.prepare.outputs.product-commit' };
   for (const [name, value] of Object.entries(given)) assert.equal(env(post, name), `\${{ ${value} }}`);
+  // Not the step's conclusion, which continue-on-error makes a success whatever happened.
+  assert.match(jobs.agent, /^      agent: \$\{\{ steps\.agent\.outcome \}\}$/m);
   assert.match(jobs.agent, /^      build: \$\{\{ steps\.build\.outcome \}\}$/m);
-  assert.match(step('agent', 'Build the tests'), /id: build\n +if: steps\.agent\.outcome == 'success'\n +continue-on-error: true/);
+  assert.match(step('agent', 'Build the tests'), /id: build\n +if: steps\.agent\.outcome == 'success'\n +continue-on-error: true\n[^]*\/ci\/dotnet\.mjs" build "\$TEST_PROJECT"$/m);
+  // Without either of these the agent and post are skipped, and the run is green with nothing done.
+  assert.match(jobs.prepare, /^      attempt: \$\{\{ github\.run_attempt \}\}$/m);
+  assert.match(step('prepare', 'Read the scenarios and the spec'), /^ +id: prepare$/m);
   for (const name of ['run', 'issue', 'file', 'state-hash']) assert.ok(jobs.prepare.includes(`      ${name}: \${{ steps.prepare.outputs.${name} }}\n`), name);
   for (const [name, id] of [['commit', 'checkout'], ['product-commit', 'product']]) assert.ok(jobs.prepare.includes(`      ${name}: \${{ steps.${id}.outputs.commit }}\n`), name);
+  assert.match(step('agent', 'Check out the tests'), /ref: \$\{\{ needs\.prepare\.outputs\.commit \}\}\n/);
+  assert.match(step('agent', 'Check out the product'), /ref: \$\{\{ needs\.prepare\.outputs\.product-commit \}\}\n/);
+  for (const name of Object.keys(jobs).filter(job => job !== 'notice')) assert.match(step(name, 'Fetch the harness'), /repository: \$\{\{ job\.workflow_repository \}\}\n\s+ref: \$\{\{ job\.workflow_sha \}\}/, name);
+});
+
+test('the documented caller gives what the workflow asks for, or the run wouldn\'t start', () => {
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+  const [, inputs, secrets] = docs.match(/^    uses: \S+\/holdout-tests\.yml@\S+\n    with:\n((?:      .+\n)+)    secrets:\n((?:      .+\n)+)/m);
+  const [declaredInputs, declaredSecrets] = code.slice(code.indexOf('    inputs:\n'), code.indexOf('\npermissions:')).split('    secrets:\n');
+  const names = text => [...text.matchAll(/^ {6}([\w-]+):/gm)].map(m => m[1]).sort();
+  assert.deepEqual(names(secrets), names(declaredSecrets));
+  assert.deepEqual(names(inputs), names(declaredInputs).filter(name => !['max-turns', 'model'].includes(name)));
 });
 
 test('the jobs run, fail and lose files exactly as the drafter\'s do', () => {
