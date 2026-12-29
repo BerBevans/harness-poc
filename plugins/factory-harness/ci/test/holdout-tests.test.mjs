@@ -117,13 +117,46 @@ test('a push names its issue by the scenarios file it changed', async t => {
     const result = await prepare({
       ...where, env: env({ ISSUE_NUMBER: '', GITHUB_OUTPUT }), fetchImpl: fakeGitHub({ changed }).fetchImpl, readEvent: () => ({ before: 'aaa', after: 'bbb' }),
     });
-    return [result.run, fs.readFileSync(GITHUB_OUTPUT, 'utf8')];
+    return [result.run, fs.readFileSync(GITHUB_OUTPUT, 'utf8').replace(/(?<=^state-hash=)[0-9a-f]{64}$/m, '<hash>')];
   };
   const file = (number, status = 'added') => ({ filename: `scenarios/issue-${number}.md`, status });
-  assert.deepEqual(await start([file(5), { filename: 'README.md', status: 'modified' }]), [true, `run=true\nissue=5\nfile=${FILE}\n`]);
+  assert.deepEqual(await start([file(5), { filename: 'README.md', status: 'modified' }]), [true, `run=true\nissue=5\nfile=${FILE}\nstate-hash=<hash>\n`]);
   assert.deepEqual(await start([file(5, 'removed')]), [false, 'run=false\n']);
   assert.deepEqual(await start([file(5)], 'None: too small.\n'), [false, 'run=false\n']);
   await assert.rejects(start([file(5), file(6)]), /issues 5, 6/);
+});
+
+test('in a job of its own, post takes the handed-over file, and refuses a lost one or a state prepare didn\'t write', async t => {
+  const where = checkout(t);
+  const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
+  const dir = path.resolve('handed-over');
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, 'Issue5Tests.cs'), GOOD);
+  fs.writeFileSync(FILE, 'not this one');
+  const posting = async overrides => {
+    const github = fakeGitHub();
+    const result = await post({ ...where, dir, env: env({ SECRET_VALUES: undefined, WITHHELD: 'none', STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
+    assert.equal(github.sent.length > 0, result.passed);
+    return result.lines[0];
+  };
+  assert.match(await posting({}), /Opened PR #12/);
+  assert.match(await posting({ WITHHELD: 'secret' }), /weren't handed over \(secret\)/);
+  assert.match(await posting({ BUILD_OUTCOME: 'failure' }), /don't compile/);
+  assert.match(await posting({ STATE_HASH: '' }), /was changed on its way here/);
+  fs.rmSync(path.join(dir, 'Issue5Tests.cs'));
+  fs.symlinkSync(path.resolve('scenarios/issue-5.md'), path.join(dir, 'Issue5Tests.cs'));
+  assert.match(await posting({}), /isn't a plain file/);
+  fs.writeFileSync(where.stateFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(where.stateFile, 'utf8')), issue: 6 }));
+  assert.match(await posting({}), /was changed on its way here/);
+});
+
+test('running only post again leaves the PR it opened alone', async t => {
+  const where = checkout(t);
+  await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
+  fs.writeFileSync(FILE, GOOD);
+  const later = fakeGitHub({ pr: 12, branch: GOOD });
+  assert.match((await post({ ...where, env: env(), fetchImpl: later.fetchImpl })).lines[0], /PR #12 is already open/);
+  assert.deepEqual(later.sent, []);
 });
 
 test('scenarios that aren\'t on main are refused', async t => {
@@ -161,7 +194,7 @@ test('a scenario tested only in part lists the rest in the PR', async t => {
 
 test('a failed run, a failed build or a bad file posts nothing', async t => {
   const cases = [
-    [GOOD, { AGENT_OUTCOME: 'failure' }, /agent run failed/],
+    [GOOD, { AGENT_OUTCOME: 'failure' }, /agent didn't run, failed/],
     [GOOD, { BUILD_OUTCOME: 'failure' }, /don't compile/],
     [GOOD, { BUILD_OUTCOME: '' }, /don't compile/],
     [null, {}, /wrote no test file/],

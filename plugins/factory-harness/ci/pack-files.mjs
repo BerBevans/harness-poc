@@ -7,6 +7,8 @@
 // says what was wrong.
 //
 // Usage: node pack-files.mjs <checkout> <folder> <file>...
+// A file is a name in the run folder or, with a folder in it, a path from the checkout. It's handed over by
+// its own name either way.
 // Environment: SECRET_VALUES (as for spec-post.mjs) and GITHUB_OUTPUT, which gets withheld=<a reason in
 // WITHHELD in spec-post.mjs, or none>.
 
@@ -27,13 +29,15 @@ export function packFiles({ repo, folder, names, secretValues }) {
   const extra = present.filter(name => name !== INPUT && !names.includes(name));
   if (extra.length > 0) return withhold('unusable', `${extra.length} unexpected file${extra.length === 1 ? '' : 's'} in ${RUN_FOLDER}`);
 
+  const source = name => name.includes('/') ? name : `${RUN_FOLDER}/${name}`;
+  const written = names.filter(name => fs.lstatSync(path.join(repo, source(name)), { throwIfNoEntry: false }));
   // An empty folder can't be uploaded, so the posting job would only see lost files.
-  if (!present.some(name => names.includes(name))) return withhold('empty', 'the agent wrote none of its files');
+  if (written.length === 0) return withhold('empty', 'the agent wrote none of its files');
 
   const files = [];
-  for (const name of names.filter(file => present.includes(file))) {
+  for (const name of written) {
     try {
-      files.push([name, readUntrusted(repo, `${RUN_FOLDER}/${name}`)]);
+      files.push([path.basename(name), readUntrusted(repo, source(name))]);
     } catch {
       return withhold('unusable', `${name} isn't a plain file of a sensible size`);
     }

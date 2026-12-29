@@ -4,17 +4,22 @@
 // agent left can reach the PR. Merging the PR approves the tests.
 //
 // Usage: node holdout-tests.mjs prepare|post <run folder> <state file>, from the holdout repo's checkout
-// The state file carries what prepare read to post, so keep it where the agent can't write.
+// The state file carries what prepare read to post, as lib/holdout-handover.mjs says. Keep it where the
+// agent can't write. In a job of its own, post reads the test file from the run folder, and STATE_HASH
+// says so.
 // Environment: as lib/holdout-repo.mjs says, with contents, pull requests and actions write; for
 // prepare, ISSUE_NUMBER (empty on a push, where the changed scenarios file names it), TEST_PROJECT,
-// GITHUB_EVENT_PATH and GITHUB_OUTPUT, which gets run=true|false, issue and file; for post,
-// AGENT_OUTCOME, BUILD_OUTCOME, PRODUCT_COMMIT, GITHUB_RUN_ID and SECRET_VALUES, as for spec-post.mjs.
+// GITHUB_EVENT_PATH and GITHUB_OUTPUT, which gets run=true|false, issue, file and state-hash; for post,
+// AGENT_OUTCOME, BUILD_OUTCOME, PRODUCT_COMMIT, GITHUB_RUN_ID and SECRET_VALUES, as for spec-post.mjs, and
+// in a job of its own STATE_HASH and WITHHELD.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { blobSha, hasNoHoldouts, scenariosPath, testClass, testPath, versionMark } from './lib/holdout-files.mjs';
+import { readState, saveState, startNewBranch } from './lib/holdout-handover.mjs';
 import { BASE, holdoutRepo, issueNumber, readSpec } from './lib/holdout-repo.mjs';
 import { annotation, runIfMain } from './lib/pull-request.mjs';
+import { readUntrusted } from './lib/untrusted-file.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 
 const MAX_TEXT = 60000;
@@ -58,12 +63,11 @@ export async function prepare({ dir, stateFile, env, fetchImpl = fetch, readEven
   const current = await repo.getOrNull(`contents/${file}?ref=${pr ? branchFor(issue) : BASE}`);
   // An open PR's file, with any edits the owner made, is where the agent starts.
   if (current) fs.writeFileSync(file, Buffer.from(current.content, 'base64'));
-  fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify({ issue, scenarios, file, fileSha: current?.sha ?? null, pr: pr?.number ?? null }));
+  const stateHash = saveState(stateFile, { issue, scenarios, file, fileSha: current?.sha ?? null, pr: pr?.number ?? null });
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'input.md'), buildInput({ issue, title, spec, scenarios, file }));
-  output(`run=true\nissue=${issue}\nfile=${file}\n`);
-  return { passed: true, run: true, lines: [`Writing the tests for issue ${issue}.`] };
+  output(`run=true\nissue=${issue}\nfile=${file}\nstate-hash=${stateHash}\n`);
+  return { passed: true, run: true, stateHash, lines: [`Writing the tests for issue ${issue}.`] };
 }
 
 const numbers = (text, pattern) => [...new Set([...text.matchAll(pattern)].map(match => match[1]))];
@@ -106,13 +110,19 @@ const prBody = ({ issue, scenarios, product, commit, untested }) => [
 ].join('\n');
 
 /** Checks the test file, commits it to its PR and starts the run that reports on it. */
-export async function post({ stateFile, env, fetchImpl = fetch }) {
+export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   const failed = problem => ({ passed: false, lines: [annotation(null, `No tests were posted: ${problem}.`)] });
-  if (env.AGENT_OUTCOME !== 'success') return failed('the agent run failed or reached its turn cap');
+  const { problem: lost, state } = readState(stateFile, env);
+  if (lost) return failed(lost);
   if (env.BUILD_OUTCOME !== 'success') return failed('the tests don\'t compile');
-  const { issue, scenarios, file, fileSha, pr } = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return failed('the agent wrote no test file');
-  const written = fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '').replace(/^\/\/ Written from scenarios\/.*\r?\n/, '');
+  const { issue, scenarios, file, fileSha, pr } = state;
+  let source;
+  try {
+    source = env.STATE_HASH === undefined ? readUntrusted('.', file) : readUntrusted(dir, path.basename(file));
+  } catch {
+    return failed('the agent wrote no test file, or one that isn\'t a plain file of a sensible size');
+  }
+  const written = source.replace(/^\uFEFF/, '').replace(/^\/\/ Written from scenarios\/.*\r?\n/, '');
   if (written.length > MAX_TEXT) return failed('the test file is too long');
   const secrets = findSecrets(written, knownSecrets(env.SECRET_VALUES));
   if (secrets.length > 0) return failed(`the test file looked like it held ${[...new Set(secrets)].join(' and ')}`);
@@ -130,7 +140,8 @@ export async function post({ stateFile, env, fetchImpl = fetch }) {
     // The branch may predate the scenarios now on main, and the holdout run checks the two match.
     await repo.send('POST', 'merges', { base: branch, head: BASE });
   } else {
-    await repo.startBranch(branch);
+    const unsafe = await startNewBranch(repo, branch);
+    if (unsafe) return failed(unsafe);
   }
   if (changed) {
     // With the old file's sha, GitHub refuses the write if the owner edited it while the agent ran.
@@ -152,5 +163,5 @@ export async function post({ stateFile, env, fetchImpl = fetch }) {
 await runIfMain(import.meta.url, async env => {
   const [mode, dir, stateFile] = process.argv.slice(2);
   if (!['prepare', 'post'].includes(mode) || !dir || !stateFile) throw new Error('Usage: holdout-tests.mjs prepare|post <run folder> <state file>');
-  return mode === 'post' ? post({ stateFile, env }) : prepare({ dir, stateFile, env });
+  return mode === 'post' ? post({ dir, stateFile, env }) : prepare({ dir, stateFile, env });
 });

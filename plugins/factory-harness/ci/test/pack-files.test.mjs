@@ -65,6 +65,29 @@ test('an unexpected file, a link or a folder in place of a file stops the handov
   }
 });
 
+test('a file outside the run folder is handed over by its own name, and never through a link', t => {
+  const file = 'tests/P/Issue5Tests.cs';
+  const cases = {
+    none: repo => fs.writeFileSync(path.join(repo, file), 'class'),
+    empty: () => {},
+    secret: repo => fs.writeFileSync(path.join(repo, file), TOKEN),
+    unusable: repo => fs.mkdirSync(path.join(repo, file)),
+  };
+  for (const [answer, write] of Object.entries(cases)) {
+    const r = round(t, { 'spec.md': null, 'comment.md': null, 'outcome.json': null });
+    fs.mkdirSync(path.join(r.repo, 'tests/P'), { recursive: true });
+    write(r.repo);
+    assert.equal(packFiles({ repo: r.repo, folder: r.folder, names: [file], secretValues: [TOKEN] }).withheld, answer);
+    assert.deepEqual(fs.existsSync(r.folder) ? fs.readdirSync(r.folder) : [], answer === 'none' ? ['Issue5Tests.cs'] : []);
+  }
+  const r = round(t, { 'spec.md': null, 'comment.md': null, 'outcome.json': null });
+  fs.mkdirSync(path.join(r.repo, 'elsewhere'));
+  fs.writeFileSync(path.join(r.repo, 'elsewhere/Issue5Tests.cs'), 'class');
+  fs.mkdirSync(path.join(r.repo, 'tests'));
+  fs.symlinkSync(path.join(r.repo, 'elsewhere'), path.join(r.repo, 'tests/P'));
+  assert.equal(packFiles({ repo: r.repo, folder: r.folder, names: [file], secretValues: [] }).withheld, 'unusable');
+});
+
 test('a missing or invalid file is handed over as it is, so the comment can say what was wrong', async t => {
   for (const [files, problem] of [[{ 'spec.md': null }, /didn't write spec\.md/], [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 300 }' }, /over the 250-line aim/]]) {
     const r = round(t, files);
