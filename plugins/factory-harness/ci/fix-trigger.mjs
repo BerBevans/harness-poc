@@ -61,7 +61,7 @@ const MAX_RUNS = 1000;
 
 /**
  * The jobs whose attempts count: the agent's job when the calling job, named Fix, uses implementer.yml, and
- * a job named Fix that uses the implement action, since a branch can have had fix runs of both kinds.
+ * a job named Fix that used the old implement action, since a branch can have had fix runs of both kinds.
  */
 export const FIX_JOB_NAMES = ['Fix / agent', 'Fix'];
 
