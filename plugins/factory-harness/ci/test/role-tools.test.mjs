@@ -27,7 +27,7 @@ const WORKFLOW_RULES = {
 /** The Bash rules in the one allow list this text gives an agent. */
 function bashRules(role, text) {
   const lists = [...text.matchAll(/^( *)AGENT_ALLOWED_TOOLS: \|\n((?:(?:\1  .*)?\n)+)/gm)];
-  assert.equal(lists.length, 1, `${role}'s allow list is written in a way this test can't read`);
+  assert.deepEqual([lists.length, text.split('AGENT_ALLOWED_TOOLS').length - 1], [1, 1], `${role}'s allow list is written in a way this test can't read`);
   // Blank lines too, since parseAllowedTools drops them.
   return lists[0][2].split('\n').map(line => line.trim()).filter(line => line.startsWith('Bash'));
 }
