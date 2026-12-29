@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildTimeFiles, checkIdentity, compareVersions, dependenciesFor, listArchive, lowestMatch, MAX_ARCHIVE_BYTES, nugetClient, signedOwners,
+  buildTimeFiles, checkIdentity, compareVersions, dependenciesFor, listArchive, lowestMatch, MAX_ARCHIVE_BYTES, MAX_PACKAGES, nugetClient, signedOwners,
 } from '../lib/nuget.mjs';
 
 const REGISTRATION = 'https://api.nuget.org/v3/registration5-gz-semver2';
@@ -30,7 +30,9 @@ function zipIndex(names) {
     const header = Buffer.alloc(46);
     header.writeUInt32LE(0x02014b50, 0);
     header.writeUInt16LE(Buffer.byteLength(name), 28);
-    return Buffer.concat([header, Buffer.from(name)]);
+    header.writeUInt16LE(3, 30);
+    header.writeUInt16LE(2, 32);
+    return Buffer.concat([header, Buffer.from(`${name}extra`)]);
   });
   const end = Buffer.alloc(22);
   end.writeUInt32LE(0x06054b50, 0);
@@ -55,8 +57,9 @@ test('a range gives the lowest version inside it', () => {
   const versions = ['2.0.0', '1.0.0', '1.5.0-beta', '1.5.0', '3.0.0'];
   for (const [range, expected] of [
     ['[1.0.0, )', '1.0.0'], ['1.2', '1.5.0'], ['(1.0.0, )', '1.5.0'], ['[1.5.0-alpha, )', '1.5.0-beta'], ['[2.0.0]', '2.0.0'],
-    ['[1.1.0, 1.5.0)', undefined], ['[1.1.0, 1.5.0]', '1.5.0'], ['[4.0.0, )', undefined], ['(, 2.0.0]', undefined], [undefined, undefined],
+    ['[1.1.0, 1.5.0)', undefined], ['[1.1.0, 1.5.0]', '1.5.0'], ['[4.0.0, )', undefined], ['(, 2.0.0]', '1.0.0'], ['(, )', '1.0.0'], [undefined, undefined],
   ]) assert.equal(lowestMatch(range, versions), expected, range);
+  assert.equal(lowestMatch('[1.0.0, )', ['1.0.0+build-5']), '1.0.0+build-5', 'a hyphen in build metadata is not a prerelease');
 });
 
 test('dependencies come from the closest framework a .NET 10 project can use', () => {
@@ -64,26 +67,49 @@ test('dependencies come from the closest framework a .NET 10 project can use', (
   for (const [names, expected] of [
     [['.NETStandard2.0', 'net8.0', 'net10.0', 'net11.0'], 'net10.0'], [['.NETStandard2.0', '.NETCoreApp3.1', 'net8.0'], 'net8.0'],
     [['.NETFramework4.8', '.NETStandard2.0', '.NETStandard2.1'], '.NETStandard2.1'], [['', '.NETFramework4.8'], 'any'], [['net8.0-windows7.0', 'net6.0'], 'net6.0'],
+    // Dapper 2.1.66 gives its .NET 8 group this name.
+    [['.NETFramework4.6.1', '.NETStandard2.0', '.NETFramework8.0'], '.NETFramework8.0'], [['.NETCoreApp6.0', '.NETCoreApp3.1'], '.NETCoreApp6.0'],
+    [['', 'netstandard2.0'], 'netstandard2.0'], [['net4.8', '.NETStandard2.0'], '.NETStandard2.0'], [['MonoAndroid1.0', '.NETPortable0.0-Profile259', 'net9.0'], 'net9.0'],
   ]) assert.equal(dependenciesFor(groups(...names), 10)[0].id, expected, names.join());
   assert.deepEqual(dependenciesFor({}, 10), []);
   assert.deepEqual(dependenciesFor({ dependencyGroups: [{ targetFramework: 'net10.0' }] }, 10), []);
   assert.equal(dependenciesFor(groups('.NETFramework4.8', 'net11.0'), 10), null);
+  assert.equal(dependenciesFor(groups('', 'net10.0', 'somethingnew1.0'), 10), null, 'an unknown framework is never passed over');
 });
 
-test('what a package brings in is followed all the way down, at the higher of two versions, and loops end', async () => {
-  const root = entry('Root', '1.0.0', [['A', '[1.0.0, )'], ['B', '[1.0.0, )'], ['Gone', '[1.0.0, )']]);
+const names = ({ packages: found }) => found.map(({ id, version }) => `${id} ${version}`).sort();
+
+test('what a package brings in is followed all the way down, at the higher of two versions, whichever comes first', async () => {
   const { client } = fakeNuget(packages(
-    entry('A', '1.0.0', [['C', '[1.0.0, )']]), entry('B', '1.0.0', [['c', '[2.0.0, )'], ['A', '[1.0.0, )']]),
-    entry('C', '1.0.0'), entry('C', '2.0.0', [['D', '[1.0.0, )']]), entry('D', '1.0.0'),
+    entry('A', '1.0.0', [['C', '[1.0.0, )']]), entry('B', '1.0.0', [['c', '[2.0.0, )']]),
+    entry('C', '1.0.0', [['Dropped', '[1.0.0, )'], ['Missing', '[1.0.0, )']]), entry('C', '2.0.0', [['D', '[1.0.0, )']]), entry('D', '1.0.0'), entry('Dropped', '1.0.0'),
   ));
-  const { packages: found, problems } = await client.bringsIn(root, 10);
-  assert.deepEqual(found.map(({ id, version }) => `${id} ${version}`).sort(), ['A 1.0.0', 'B 1.0.0', 'C 2.0.0', 'D 1.0.0']);
-  assert.deepEqual(problems, ['Gone [1.0.0, ) has no match']);
+  for (const order of [['A', 'B'], ['B', 'A']]) {
+    const result = await client.bringsIn(entry('Root', '1.0.0', [...order, 'Gone'].map(id => [id, '[1.0.0, )'])), 10);
+    assert.deepEqual(names(result), ['A 1.0.0', 'B 1.0.0', 'C 2.0.0', 'D 1.0.0']);
+    assert.deepEqual(result.problems, ['Gone [1.0.0, ) has no match']);
+  }
+});
+
+test('packages that need each other end the walk, and too many packages stop it', { timeout: 5000 }, async () => {
+  const loop = fakeNuget(packages(entry('A', '1.0.0', [['B', '[1.0.0, )']]), entry('B', '1.0.0', [['A', '[1.0.0, )']])));
+  assert.deepEqual(names(await loop.client.bringsIn(entry('Root', '1.0.0', [['A', '1.0.0']]), 10)), ['A 1.0.0', 'B 1.0.0']);
+  const many = count => entry('Root', '1.0.0', Array.from({ length: count }, (_, i) => [`Missing${i}`, '1.0.0']));
+  assert.equal((await fakeNuget({}).client.bringsIn(many(MAX_PACKAGES), 10)).problems.length, MAX_PACKAGES);
+  await assert.rejects(fakeNuget({}).client.bringsIn(many(MAX_PACKAGES + 1), 10), /more than 200/);
+});
+
+test('a hostile ID never reaches an address, wherever it comes from', async () => {
+  const { client, requests } = fakeNuget({});
+  const { problems } = await client.bringsIn(entry('Root', '1.0.0', [['../../evil', '1.0.0']]), 10);
+  assert.deepEqual(problems, ['../../evil 1.0.0 has no match']);
+  for (const call of [client.versions('../x'), client.search('a&q=b'), client.archive('a/b', '1.0.0'), client.archive('A', '1/../2')]) await assert.rejects(call, /package ID|exact/);
+  assert.equal(requests.length, 0);
 });
 
 test('a package with nothing for the project\'s framework is reported, not taken to bring in nothing', async () => {
   const root = { id: 'Old', version: '1.0.0', dependencyGroups: [{ targetFramework: '.NETFramework4.8' }] };
-  assert.deepEqual(await fakeNuget({}).client.bringsIn(root, 10), { packages: [], problems: ['Old lists nothing for .NET 10'] });
+  assert.deepEqual(await fakeNuget({}).client.bringsIn(root, 10), { packages: [], problems: ['what Old 1.0.0 needs on .NET 10 isn\'t clear'] });
 });
 
 test('versions come back in order from every page, and an unknown package is null', async () => {
@@ -94,7 +120,10 @@ test('versions come back in order from every page, and an unknown package is nul
   });
   assert.deepEqual((await client.versions('A')).map(({ version }) => version), ['1.0.0', '2.0.0', '10.0.0']);
   assert.equal(await client.versions('Missing'), null);
-  assert.ok(requests.every(({ options }) => options === undefined), 'nothing but the address is sent');
+  for (const { options } of requests) {
+    assert.deepEqual(Object.keys(options).sort(), ['redirect', 'signal'], 'no token or other header is sent');
+    assert.equal(options.redirect, 'error');
+  }
 });
 
 test('a passing failure is retried, a lasting one throws, and another site is never read', async () => {
@@ -135,18 +164,25 @@ test('a package\'s files are listed from its index, and a damaged one is refused
   const names = ['A.nuspec', 'lib/net10.0/A.dll', 'build/A.targets'];
   assert.deepEqual(listArchive(zipIndex(names)), names);
   assert.throws(() => listArchive(Buffer.from('not a zip')), /isn't a zip/);
-  const damaged = zipIndex(names);
-  damaged.writeUInt16LE(9, damaged.length - 12);
-  assert.throws(() => listArchive(damaged), /can't be read/);
+  for (const count of [2, 9]) {
+    const damaged = zipIndex(names);
+    damaged.writeUInt16LE(count, damaged.length - 12);
+    assert.throws(() => listArchive(damaged), /can't be read/, `says it holds ${count} files`);
+  }
 });
 
 test('only files a build picks up by itself count as running at build time', () => {
   const running = ['build/A.props', 'buildTransitive/net10.0/A.targets', 'buildMultiTargeting/A.targets', 'analyzers/dotnet/cs/A.dll'];
   assert.deepEqual(buildTimeFiles([...running, 'build/_._', 'build/readme.txt', 'tools/A.dll', 'lib/net10.0/A.dll', 'content/build/A.props']), running);
+  for (const hidden of ['b%75ild/A.targets', './build/A.targets', '/build/A.targets', 'lib/../build/A.targets', 'build\\A.targets', 'BUILD/A.TARGETS', 'buildCrossTargeting/A.targets']) {
+    assert.equal(buildTimeFiles([hidden]).length, 1, hidden);
+  }
 });
 
 test('owners are read from nuget.org\'s signature, never from the author\'s', () => {
-  const author = 'Signature type: Author\n  Subject Name: CN=Someone\nOwners: Forged\n';
-  assert.deepEqual(signedOwners(`${author}\nSignature type: Repository\nService index: https://api.nuget.org/v3/index.json\nOwners: dotnetfoundation, Humanizer\n`), ['dotnetfoundation', 'Humanizer']);
-  for (const output of ['', author, 'Signature type: Repository\n']) assert.throws(() => signedOwners(output), /no owners/);
+  // From `dotnet nuget verify` on Humanizer.Core 3.0.10, with the certificate details cut.
+  const author = 'Signature type: Author\nVerifying the author primary signature with certificate: \n  Subject Name: CN=Humanizer (.NET Foundation)\nTimestamp: 03/07/2026 05:19:17\n';
+  const repository = 'Signature type: Repository\nService index: https://api.nuget.org/v3/index.json\nOwners: dotnetfoundation, Humanizer\nVerifying the repository countersignature with certificate: \n';
+  assert.deepEqual(signedOwners(`${author}\n${repository}`), ['dotnetfoundation', 'Humanizer']);
+  for (const output of ['', author, `Owners: Forged\n${author}`, repository.replace(/^Owners.*\n/m, '')]) assert.throws(() => signedOwners(output), /no owners/);
 });

@@ -2,6 +2,7 @@
 // for a new one. Everything a package says about itself was written by a stranger, so it is only read:
 // an archive is listed but never unpacked, restored or built, and nothing here holds a token.
 
+import path from 'node:path';
 import { RETRY_DELAYS_MS } from './pull-request.mjs';
 
 const API = 'https://api.nuget.org/v3/';
@@ -9,13 +10,16 @@ const FILES = 'https://api.nuget.org/v3-flatcontainer/';
 const TRUSTED_URL = /^https:\/\/(api|azuresearch-[a-z]+)\.nuget\.org\//;
 export const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 export const MAX_PACKAGES = 200;
+const TIMEOUT_MS = 60_000;
 
 const ID = /^\w+([.-]\w+)*$/;
 const VERSION = /^\d+(\.\d+){0,3}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
 
-/** Throws unless both are plainly a package ID and an exact version, so they are safe in a URL. */
+const isId = id => ID.test(id ?? '') && id.length <= 100;
+
+/** Throws unless both are plainly a package ID and an exact version, so they are safe in an address. */
 export function checkIdentity(id, version) {
-  if (!ID.test(id ?? '') || id.length > 100) throw new Error('The package ID isn\'t one nuget.org allows.');
+  if (!isId(id)) throw new Error('The package ID isn\'t one nuget.org allows.');
   if (!VERSION.test(version ?? '') || version.length > 64) throw new Error('The version must be exact, such as 1.2.3 or 1.2.3-beta.1.');
 }
 
@@ -47,11 +51,12 @@ export function compareVersions(a, b) {
 /** The version a restore picks for a dependency's range: the lowest one inside it, or undefined. */
 export function lowestMatch(range, versions) {
   const [, open, low, comma, high, close] = /^([[(])?\s*([^,\s\])]*)\s*(,)?\s*([^,\s\])]*)\s*([\])])?$/.exec(range ?? '') ?? [];
-  if (!low) return undefined;
+  if (!low && !comma) return undefined;
   const exact = open && !comma;
+  const allowsPrerelease = low && parseVersion(low).labels.length > 0;
   return versions.filter(version => {
-    if (version.includes('-') && !low.includes('-')) return false;
-    const above = compareVersions(version, low);
+    if (!allowsPrerelease && parseVersion(version).labels.length > 0) return false;
+    const above = low ? compareVersions(version, low) : 1;
     if (exact) return above === 0;
     if (open === '(' ? above <= 0 : above < 0) return false;
     if (!high) return true;
@@ -60,21 +65,30 @@ export function lowestMatch(range, versions) {
   }).sort(compareVersions)[0];
 }
 
+const OTHER_PLATFORMS = /^(\.NETFramework[1-4]\.|\.NETPortable|\.NETCore\d|\.NETPlatform|ASP\.Net|DNX|Mono|Silverlight|UAP|Windows|Xamarin|Tizen|native)|^net\d+\.\d+-/i;
+
+/** How close a framework is to .NET `major`: 0 is unusable, and undefined is a name this doesn't know. */
 function closeness(framework, major) {
   if (!framework) return 1;
-  const [, name, number] = /^(net|\.NETCoreApp|\.NETStandard)(\d+\.\d+)$/i.exec(framework) ?? [];
-  if (!name) return 0;
-  if (/standard/i.test(name)) return 10 + Number(number);
-  return Number(number) >= major + 1 ? 0 : 100 + Number(number);
+  if (OTHER_PLATFORMS.test(framework)) return 0;
+  const standard = /^\.?NETStandard(\d+(\.\d+)?)$/i.exec(framework);
+  if (standard) return 10 + Number(standard[1]);
+  // nuget.org gives some packages' .NET 5 and later as .NETFramework8.0 or .NETCoreApp6.0.
+  const [, name, number] = /^(net|\.?NETCoreApp|\.NETFramework)(\d+(?:\.\d+)?)$/i.exec(framework) ?? [];
+  if (!name) return undefined;
+  const usable = Number(number) < major + 1 && (Number(number) >= 5 || /app$/i.test(name));
+  return usable ? 100 + Number(number) : 0;
 }
 
-/** The dependencies a project on .NET `major` gets, or null when the package lists none it could use. */
+/**
+ * The dependencies a project on .NET `major` gets, or null when that isn't certain: the package lists
+ * none for a framework it could use, or names a framework this doesn't know.
+ */
 export function dependenciesFor(entry, major) {
-  const groups = entry.dependencyGroups ?? [];
+  const groups = (entry.dependencyGroups ?? []).map(group => ({ ...group, score: closeness(group.targetFramework, major) }));
   if (groups.length === 0) return [];
-  const best = groups.map(group => ({ group, score: closeness(group.targetFramework, major) }))
-    .filter(({ score }) => score > 0).sort((a, b) => b.score - a.score)[0];
-  return best ? best.group.dependencies ?? [] : null;
+  const best = groups.toSorted((a, b) => b.score - a.score)[0];
+  return groups.some(({ score }) => score === undefined) || best.score === 0 ? null : best.dependencies ?? [];
 }
 
 /** The names of the files in a package, read from the zip's index without unpacking anything. */
@@ -90,12 +104,18 @@ export function listArchive(zip) {
     names.push(zip.toString('utf8', at + 46, at + 46 + length));
     at += 46 + length + zip.readUInt16LE(at + 30) + zip.readUInt16LE(at + 32);
   }
+  if (at !== end) throw new Error('The package\'s zip index can\'t be read.');
   return names;
 }
 
-/** The files a build runs or imports just because the package is referenced. `_._` is an empty marker. */
-export const buildTimeFiles = names => names.filter(name =>
-  /^(build|buildTransitive|buildMultiTargeting|analyzers)[/\\]/i.test(name) && /\.(props|targets|dll)$/i.test(name));
+// A restore decodes %62uild/A.targets and tidies ./build/A.targets, and the build then runs both
+// (tried on 2026-12-29 with SDK 10.0).
+const restoredName = name => path.posix.normalize(`/${name
+  .replace(/%([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16))).replaceAll('\\', '/')}`).slice(1);
+
+/** The files a build runs or imports just because the package is referenced. */
+export const buildTimeFiles = names => names.map(restoredName).filter(name =>
+  /^(build|buildTransitive|buildMultiTargeting|buildCrossTargeting|analyzers)\//i.test(name) && /\.(props|targets|dll)$/i.test(name));
 
 /** The owners nuget.org signed into a package when it was pushed, from `dotnet nuget verify`'s output. */
 export function signedOwners(output) {
@@ -112,7 +132,7 @@ export function nugetClient({ fetchImpl = fetch, delays = RETRY_DELAYS_MS, sleep
     for (let attempt = 0; ; attempt++) {
       let status = 'no answer';
       try {
-        const response = await fetchImpl(url);
+        const response = await fetchImpl(url, { redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
         if (response.ok) return response;
         if (response.status === 404) return null;
         status = response.status;
@@ -124,25 +144,33 @@ export function nugetClient({ fetchImpl = fetch, delays = RETRY_DELAYS_MS, sleep
     }
   }
   const json = async url => (await get(url))?.json() ?? null;
+  async function required(url) {
+    const answer = await json(url);
+    if (!answer) throw new Error(`nuget.org gave 404 for ${url}.`);
+    return answer;
+  }
 
   /** Every version of a package, lowest first, or null when nuget.org has no such package. */
   async function versions(id) {
+    checkIdentity(id, '1.0.0');
     const index = await json(`${API}registration5-gz-semver2/${id.toLowerCase()}/index.json`);
     if (!index) return null;
-    const pages = await Promise.all(index.items.map(async page => page.items ?? (await json(page['@id'])).items));
+    const pages = await Promise.all(index.items.map(async page => page.items ?? (await required(page['@id'])).items));
     return pages.flat().map(item => item.catalogEntry).sort((a, b) => compareVersions(a.version, b.version));
   }
 
   /** What the search service adds: the current owners, the downloads and whether the prefix is reserved. */
   async function search(id) {
-    const { resources } = await json(`${API}index.json`);
+    checkIdentity(id, '1.0.0');
+    const { resources } = await required(`${API}index.json`);
     const service = resources.find(resource => resource['@type'].startsWith('SearchQueryService'))['@id'];
-    const { data } = await json(`${service}?q=packageid:${id}&prerelease=true&semVerLevel=2.0.0`);
+    const { data } = await required(`${service}?q=packageid:${id}&prerelease=true&semVerLevel=2.0.0`);
     return data.find(found => found.id.toLowerCase() === id.toLowerCase()) ?? null;
   }
 
   async function archive(id, version) {
     const [name, number] = [id, version.split('+')[0]].map(text => text.toLowerCase());
+    checkIdentity(name, number);
     const response = await get(`${FILES}${name}/${number}/${name}.${number}.nupkg`);
     if (!response) throw new Error('nuget.org has no file for this version.');
     const chunks = [];
@@ -156,32 +184,46 @@ export function nugetClient({ fetchImpl = fetch, delays = RETRY_DELAYS_MS, sleep
   }
 
   /**
-   * Everything the package brings into a project on .NET `major`, at the versions a restore would pick,
-   * the higher one when two are asked for. Resolves to the packages and what couldn't be followed.
+   * Everything the package brings into a project on .NET `major`, and what couldn't be followed. Where
+   * two versions are asked for, the higher one counts, even if what asked for it was itself replaced.
    */
   async function bringsIn(root, major) {
-    const found = new Map();
-    const problems = [];
     const known = new Map();
+    const found = new Map();
+    const resolve = async ({ id, range }) => {
+      const key = id.toLowerCase();
+      if (!known.has(key)) {
+        if (known.size >= MAX_PACKAGES) throw new Error(`It brings in more than ${MAX_PACKAGES} packages.`);
+        known.set(key, isId(id) ? await versions(id) ?? [] : []);
+      }
+      const version = lowestMatch(range, known.get(key).map(entry => entry.version));
+      return { key, match: known.get(key).find(entry => entry.version === version) };
+    };
+
     const queue = [root];
     while (queue.length > 0) {
-      const entry = queue.shift();
-      const dependencies = dependenciesFor(entry, major);
-      if (!dependencies) problems.push(`${entry.id} lists nothing for .NET ${major}`);
-      for (const { id, range } of dependencies ?? []) {
-        const key = id.toLowerCase();
-        if (!known.has(key)) known.set(key, await versions(id));
-        const all = known.get(key) ?? [];
-        const version = lowestMatch(range, all.map(candidate => candidate.version));
-        if (!version) { problems.push(`${id} ${range} has no match`); continue; }
-        if (found.has(key) && compareVersions(found.get(key).version, version) >= 0) continue;
-        const match = all.find(candidate => candidate.version === version);
+      for (const dependency of dependenciesFor(queue.shift(), major) ?? []) {
+        const { key, match } = await resolve(dependency);
+        if (!match || (found.has(key) && compareVersions(found.get(key).version, match.version) >= 0)) continue;
         found.set(key, match);
-        if (found.size > MAX_PACKAGES) throw new Error(`It brings in more than ${MAX_PACKAGES} packages.`);
         queue.push(match);
       }
     }
-    return { packages: [...found.values()], problems };
+
+    // A second walk over the final versions leaves out what only a replaced version needed.
+    const reached = new Set([root]);
+    const problems = [];
+    for (const entry of reached) {
+      const dependencies = dependenciesFor(entry, major);
+      if (!dependencies) problems.push(`what ${entry.id} ${entry.version} needs on .NET ${major} isn't clear`);
+      for (const dependency of dependencies ?? []) {
+        const { key, match } = await resolve(dependency);
+        if (match) reached.add(found.get(key));
+        else problems.push(`${dependency.id} ${dependency.range} has no match`);
+      }
+    }
+    reached.delete(root);
+    return { packages: [...reached], problems };
   }
 
   return { versions, search, archive, bringsIn };
