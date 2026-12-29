@@ -1,0 +1,281 @@
+# One spec agent round on an issue, in jobs of its own so that no job holds more than it needs. A product
+# repo calls it from one short job, so it can't give a key to the wrong job. That job must grant actions
+# write, and contents and issues read, or the run doesn't start:
+#   prepare          no agent, no key: decides whether to start a round, and builds the agent's input
+#   agent            the agent: the Claude and telemetry tokens, and nothing that can write
+#   post             no agent: checks the agent's files, then writes to the issue with the spec App's key
+#   request          no agent: after a complete round, asks the private repo to draft the holdout scenarios
+#   keep-transcript  no agent: moves the encrypted transcript to R2
+#
+# Every job checks the harness out at the commit this file came from, so the caller's tag is the only
+# version. Everything that comes out of the agent job is untrusted, its outputs included. The issue, the
+# size approval and whether to run come from prepare.
+name: Spec agent
+
+on:
+  workflow_call:
+    inputs:
+      # Numeric GitHub user IDs who can start a round, and every factory App's slug, both comma-separated.
+      owner-user-ids: { type: string, required: true }
+      factory-app-slugs: { type: string, required: true }
+      # The spec App needs Issues read and write on the calling repo.
+      app-client-id: { type: string, required: true }
+      # The private repo, as owner/name, and the test App, which needs Actions read and write on that repo
+      # only. No repo means no request for scenarios.
+      holdout-repository: { type: string }
+      test-app-client-id: { type: string }
+      model: { type: string, default: claude-sonnet-5-5 }
+      # A round that reaches the cap posts a failure comment.
+      max-turns: { type: string, default: '20' }
+      # As for run-agent. Empty turns telemetry off.
+      otel-endpoint: { type: string }
+      # The PEM key that encrypts the transcript. It isn't a secret. Empty keeps no transcript.
+      transcript-public-key: { type: string }
+    secrets:
+      app-private-key: { required: true }
+      test-app-private-key: { required: false }
+      # From claude setup-token, so usage stays within the subscription.
+      claude-code-oauth-token: { required: true }
+      # Holds a telemetry token that can only write metrics, logs and traces.
+      otel-headers: { required: false }
+      # The rest are for keep-transcript, as for the action of that name.
+      transcript-private-key: { required: false }
+      r2-endpoint: { required: false }
+      r2-bucket: { required: false }
+      r2-access-key-id: { required: false }
+      r2-secret-access-key: { required: false }
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      run: ${{ steps.trigger.outputs.run }}
+      issue: ${{ steps.trigger.outputs.issue }}
+      size-approved: ${{ steps.trigger.outputs.size-approved }}
+    steps:
+      - &harness
+        name: Fetch the harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Decide whether to start a round
+        id: trigger
+        env:
+          OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+          FACTORY_APP_SLUGS: ${{ inputs.factory-app-slugs }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/factory-trigger.mjs spec "$RUNNER_TEMP/input/input.md"
+
+      # Public, like the issue it is made from.
+      - name: Hand the input over
+        if: steps.trigger.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: spec-input
+          path: ${{ runner.temp }}/input/input.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  agent:
+    needs: prepare
+    # Re-running this job without prepare would skip the decision whether to run, so it does nothing.
+    if: needs.prepare.outputs.run == 'true' && needs.prepare.outputs.attempt == github.run_attempt
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      agent: ${{ steps.agent.outcome }}
+      withheld: ${{ steps.give.outputs.withheld != 'none' && steps.give.outputs.withheld || steps.handover.outcome == 'success' && 'none' || 'lost' }}
+      transcript-kept: ${{ steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success' && 'false' || steps.transcript.outputs.kept }}
+      transcript-key: ${{ steps.transcript.outputs.key }}
+    steps:
+      - *harness
+
+      # A folder laid out as GitHub lays out an action's, where run-agent reads the tag, and out of the
+      # agent's reach.
+      - name: Move the harness out of the workspace
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          tag="${WORKFLOW_REF##*@}"
+          folder="$RUNNER_TEMP/_actions/$WORKFLOW_REPOSITORY/${tag#refs/*/}"
+          mkdir -p "$(dirname "$folder")"
+          mv harness "$folder"
+          echo "HARNESS=$folder/plugins/factory-harness" >> "$GITHUB_ENV"
+
+      - name: Check out the product
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch the input
+        uses: actions/download-artifact@v8
+        with:
+          name: spec-input
+          path: .factory/run
+
+      - name: Run the spec agent
+        id: agent
+        continue-on-error: true
+        env:
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+          AGENT_ROLE: spec
+          AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+          AGENT_OTEL_HEADERS: ${{ secrets.otel-headers }}
+          AGENT_OTEL_TRACES: 'true'
+          AGENT_TRACE_REPOSITORY: ''
+          AGENT_ALLOWED_TOOLS: |
+            Read(./**)
+            Edit(./.factory/run/**)
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          # The checkout above has no ref, so it is this commit.
+          FACTORY_BASE_SHA: ${{ github.sha }}
+        run: |
+          AGENT_PROMPT="$(cat "$HARNESS/prompts/spec-agent.md")" PLUGIN_DIR="$HARNESS" \
+            node "$HARNESS/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+      # Anyone can download an artifact, so only the encrypted file is uploaded.
+      - name: Encrypt the transcript
+        id: transcript
+        if: always() && steps.agent.outcome != 'skipped'
+        # The later steps must still run, so a failure here must not skip them.
+        continue-on-error: true
+        env:
+          AGENT_ROLE: spec
+          FACTORY_ISSUE: ${{ needs.prepare.outputs.issue }}
+          TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+        run: node "$HARNESS/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+      - name: Hand the encrypted transcript over
+        id: transcript-handover
+        if: always() && steps.transcript.outputs.kept == 'sealed'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-transcript-spec
+          path: ${{ runner.temp }}/sealed/transcript.sealed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Warn that the transcript is lost
+        if: always() && steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success'
+        continue-on-error: true
+        run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
+
+      # Looks for secrets first, and copies nothing if it finds one: the artifact is public.
+      - name: Pack the round
+        id: give
+        if: steps.agent.outcome == 'success'
+        env:
+          SECRET_VALUES: |
+            ${{ secrets.claude-code-oauth-token }}
+            ${{ secrets.otel-headers }}
+        run: node "$HARNESS/ci/spec-handover.mjs" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/round"
+
+      - name: Hand the round over
+        id: handover
+        if: steps.give.outputs.withheld == 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: spec-round
+          path: ${{ runner.temp }}/round
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  post:
+    needs: [prepare, agent]
+    # Whatever happened to the agent's job, but not when it was re-run without prepare and so did nothing.
+    if: >-
+      always() && needs.prepare.outputs.run == 'true' &&
+      (needs.agent.result != 'skipped' || needs.prepare.outputs.attempt == github.run_attempt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      outcome: ${{ steps.post.outputs.outcome }}
+    steps:
+      - *harness
+
+      - name: Fetch the round
+        id: fetch
+        if: needs.agent.outputs.withheld == 'none'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: spec-round
+          path: ${{ runner.temp }}/round
+
+      - name: Create the spec App's token
+        id: token
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-issues: write
+
+      - name: Check and post the round
+        id: post
+        env:
+          AGENT_OUTCOME: ${{ needs.agent.outputs.agent }}
+          WITHHELD: ${{ steps.fetch.outcome != 'failure' && needs.agent.outputs.withheld || 'lost' }}
+          ISSUE_NUMBER: ${{ needs.prepare.outputs.issue }}
+          SIZE_APPROVED: ${{ needs.prepare.outputs.size-approved }}
+          TRANSCRIPT_KEPT: ${{ needs.agent.outputs.transcript-kept }}
+          TRANSCRIPT_KEY: ${{ needs.agent.outputs.transcript-key }}
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+        run: node harness/plugins/factory-harness/ci/spec-post.mjs "$RUNNER_TEMP/round"
+
+  # A job of its own, so re-running it after a failure doesn't post the round again.
+  request:
+    needs: [prepare, post]
+    if: always() && needs.post.outputs.outcome == 'complete' && inputs.holdout-repository != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - *harness
+      - uses: ./harness/actions/holdout-request
+        with:
+          holdout-repository: ${{ inputs.holdout-repository }}
+          issue: ${{ needs.prepare.outputs.issue }}
+          app-client-id: ${{ inputs.test-app-client-id }}
+          app-private-key: ${{ secrets.test-app-private-key }}
+
+  keep-transcript:
+    needs: agent
+    if: always() && needs.agent.result != 'skipped' && inputs.transcript-public-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to delete the encrypted artifact
+      contents: read
+    steps:
+      - *harness
+      - uses: ./harness/actions/keep-transcript
+        with:
+          role: spec
+          private-key: ${{ secrets.transcript-private-key }}
+          r2-endpoint: ${{ secrets.r2-endpoint }}
+          r2-bucket: ${{ secrets.r2-bucket }}
+          r2-access-key-id: ${{ secrets.r2-access-key-id }}
+          r2-secret-access-key: ${{ secrets.r2-secret-access-key }}
