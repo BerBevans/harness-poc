@@ -3,15 +3,15 @@
 // and starts a holdout run that reports on it. Only that file is ever read back, so nothing else the
 // agent left can reach the PR. Merging the PR approves the tests.
 //
-// Usage: node holdout-tests.mjs prepare|post <run folder> <state file>, from the holdout repo's checkout
+// Usage: node holdout-tests.mjs prepare|post <run folder> <state file>
+// Prepare runs from the holdout repo's checkout.
 // The state file carries what prepare read to post, as lib/holdout-handover.mjs says. Keep it where the
-// agent can't write. In a job of its own, post reads the test file from the run folder, and STATE_HASH
-// says so.
+// agent can't write. Post is a job of its own, and reads the test file from the run folder.
 // Environment: as lib/holdout-repo.mjs says, with contents, pull requests and actions write; for
 // prepare, ISSUE_NUMBER (empty on a push, where the changed scenarios file names it), TEST_PROJECT,
 // GITHUB_EVENT_PATH and GITHUB_OUTPUT, which gets run=true|false, issue, file and state-hash; for post,
-// AGENT_OUTCOME, BUILD_OUTCOME, PRODUCT_COMMIT, GITHUB_RUN_ID and SECRET_VALUES, as for spec-post.mjs, and
-// in a job of its own STATE_HASH and WITHHELD.
+// AGENT_OUTCOME, STATE_HASH and WITHHELD, as lib/holdout-handover.mjs says, BUILD_OUTCOME, PRODUCT_COMMIT,
+// GITHUB_RUN_ID and SECRET_VALUES, as for spec-post.mjs.
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -41,7 +41,7 @@ const buildInput = ({ issue, title, spec, scenarios, file }) => [
   '## The approved scenarios', '', scenarios.trim(), '', '## The public spec', '', spec.trim(), '',
 ].join('\n');
 
-/** Resolves to { passed, lines, run }, and writes the action's outputs. */
+/** Resolves to { passed, lines, run }, and writes the job's outputs. */
 export async function prepare({ dir, stateFile, env, fetchImpl = fetch, readEvent = file => JSON.parse(fs.readFileSync(file, 'utf8')) }) {
   const output = text => env.GITHUB_OUTPUT && fs.appendFileSync(env.GITHUB_OUTPUT, text);
   const skip = line => {
@@ -118,7 +118,7 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   const { issue, scenarios, file, fileSha, pr } = state;
   let source;
   try {
-    source = env.STATE_HASH === undefined ? readUntrusted('.', file) : readUntrusted(dir, path.basename(file));
+    source = readUntrusted(dir, path.basename(file));
   } catch {
     return failed('the agent wrote no test file, or one that isn\'t a plain file of a sensible size');
   }

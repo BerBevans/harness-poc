@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { LIMIT } from '../pr-size.mjs';
-import { MAX_COMPLETE_LINES, OUTCOMES, composeBody, failureComment, findSecrets, knownSecrets, originalRequest, readOutputs, run } from '../spec-post.mjs';
+import { MAX_COMPLETE_LINES, OUTCOMES, WITHHELD, composeBody, failureComment, findSecrets, knownSecrets, originalRequest, readOutputs, run } from '../spec-post.mjs';
 
 const TOKEN = 'sk-ant-oat01-abcdefghijklmnopqrstuvwxyz';
 // Shaped like no known token, so only the derived values can catch it.
@@ -99,7 +99,7 @@ const fakeApi = (body = 'The original ask.') => {
   return { calls, fetchImpl };
 };
 const env = (overrides = {}) => ({
-  AGENT_OUTCOME: 'success', ISSUE_NUMBER: '4', SECRET_VALUES: `${TOKEN}\n`,
+  AGENT_OUTCOME: 'success', WITHHELD: 'none', ISSUE_NUMBER: '4', SECRET_VALUES: `${TOKEN}\n`,
   GITHUB_API_URL: 'https://api.test', GITHUB_REPOSITORY: 'o/r', GITHUB_TOKEN: 'app-token', ...overrides,
 });
 
@@ -136,6 +136,7 @@ test('the outcome is written for the workflow only when the round is posted', as
 test('a failed agent run or a bad file leaves the body alone and posts only a failure comment', async t => {
   for (const [overrides, files, problem] of [
     [{ AGENT_OUTCOME: 'failure' }, {}, 'the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap'],
+    [{ WITHHELD: undefined }, {}, WITHHELD.lost],
     [{}, { 'spec.md': `Token: ${TOKEN}` }, 'its output looked like it held a secret value and an Anthropic key or token, so nothing was posted'],
   ]) {
     const api = fakeApi();
