@@ -482,7 +482,6 @@ jobs:
 - **The agent works as the spec agent does:** it reads the product checkout, writes only under `.factory/run/` and holds no GitHub token. Its instructions are `prompts/holdout-drafter.md`.
 - **`post` trusts nothing from the agent's job.** The files arrive through `ci/pack-files.mjs`, as the spec agent's do, and `post` checks them again, looking for secrets by shape only. What `prepare` read travels as an artifact the agent's job could replace, so `post` compares it with a hash `prepare` gave directly.
 - **To try again, run the workflow by hand.** "Re-run failed jobs" starts again after `prepare` fails and does nothing after the agent's job fails. After `post` fails it helps only if nothing was committed to an open PR. While a PR is open, re-running `post` never overwrites your edits: it fails instead. Don't re-run it once the PR is closed, because it starts the branch again.
-- **The `holdout-draft` action is the old, single-job version.** It still works, and will be removed.
 - **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
 - **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.
 
@@ -544,7 +543,6 @@ jobs:
 - **After editing a tests PR by hand, start `holdouts.yml` on its branch** with the same inputs to run the edited tests. A push runs only the sign-in and helper tests. A new run of the workflow starts from your edits while the PR is open. Closing the PR discards them.
 - **The first real proof of a test is the implementer's PR.** A test that fails at its first step on `main` shows nothing about its later steps.
 - **`post` never builds the tests.** It takes the build's result from the agent's job. If that were forged, the PR's own holdout run would fail, so read its comment before merging.
-- **The `holdout-tests` action is the old, single-job version.** It still works, and will be removed.
 - **A failed or timed-out run opens an issue in the holdout repo,** and a re-run does the same as for the drafter. If only the PR's holdout run failed to start, start `holdouts.yml` by hand.
 
 ## The implementer
