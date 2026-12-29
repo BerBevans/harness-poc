@@ -6,7 +6,7 @@
 // it from round to round; the agent never writes it, so a round can't rewrite what was asked.
 //
 // Usage: node spec-post.mjs <run folder>
-// Environment: AGENT_OUTCOME (the agent step's outcome), WITHHELD (from spec-handover.mjs, when the agent
+// Environment: AGENT_OUTCOME (the agent step's outcome), WITHHELD (from pack-files.mjs, when the agent
 // ran in another job: a reason in WITHHELD below, or none), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
 // the Claude token, then the OTLP headers or an empty line; empty in a job that doesn't hold them, which

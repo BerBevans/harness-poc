@@ -9,6 +9,10 @@ export const unique = (text, pattern) => [...new Set([...text.matchAll(pattern)]
 export const env = (text, name) => text.match(new RegExp(`^          ${name}: (.+)$`, 'm'))?.[1];
 export const condition = text => text.match(/^ +if: (?:>-\n +)?(.+?(?:&&\n.+)*)$/m)?.[1].replace(/\s+/g, ' ');
 
+/** Evaluates an expression made of names, strings, ==, !=, && and ||, with a missing value as ''. */
+export const evaluate = (text, values) =>
+  Function(`return ${text.replace('always()', 'true').replace(/\b(?:needs|github|inputs|steps)\.[\w.-]+/g, name => JSON.stringify(values[name] ?? ''))}`)();
+
 /** The workflow with its comments left out, and each job's text by its id, with steps shared through anchors written in. */
 export function readWorkflow(name) {
   const code = fs.readFileSync(path.join(ROOT, '.github/workflows', name), 'utf8').split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
@@ -22,6 +26,6 @@ export function readWorkflow(name) {
     return found;
   };
   const keys = () => Object.fromEntries(Object.entries(jobs).map(([job, text]) => [job, unique(text, /secrets\.([\w-]+)/g)]));
-  const granted = () => Object.fromEntries(Object.entries(jobs).map(([job, text]) => [job, text.match(/^    permissions:\n((?: {6}.+\n)+)/m)[1].trim().split(/\n\s+/).map(line => line.replace(/ #.*/, ''))]));
+  const granted = () => Object.fromEntries(Object.entries(jobs).map(([job, text]) => [job, (/^    permissions: \{\}$/m.test(text) ? '' : text.match(/^    permissions:\n((?: {6}.+\n)+)/m)[1]).trim().split(/\n\s+/).map(line => line.replace(/ #.*/, '')).filter(Boolean)]));
   return { code, jobs, steps, step, keys, granted };
 }

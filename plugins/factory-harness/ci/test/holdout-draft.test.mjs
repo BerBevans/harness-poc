@@ -113,8 +113,40 @@ test('the run output tells the action whether to start the agent', async t => {
     const where = folders(t);
     const GITHUB_OUTPUT = path.join(path.dirname(where.dir), 'output');
     await prepare({ ...where, env: env({ AUTOMATIC: 'true', GITHUB_OUTPUT }), fetchImpl: fakeGitHub(state).fetchImpl });
-    assert.equal(fs.readFileSync(GITHUB_OUTPUT, 'utf8'), `run=${expected}\n`, JSON.stringify(state));
+    assert.match(fs.readFileSync(GITHUB_OUTPUT, 'utf8'), new RegExp(`^run=${expected}\nstate-hash=${expected === 'true' ? '[0-9a-f]{64}' : ''}\n$`), JSON.stringify(state));
   }
+});
+
+test('in a job of its own, post refuses files that weren\'t handed over, and a state prepare didn\'t write', async t => {
+  const where = folders(t);
+  const { stateHash } = await prepare({ ...where, env: env(), fetchImpl: fakeGitHub().fetchImpl });
+  fs.writeFileSync(path.join(where.dir, 'scenarios.md'), scenario(1));
+  fs.writeFileSync(path.join(where.dir, 'gaps.md'), 'None.');
+  const posting = async overrides => {
+    const github = fakeGitHub();
+    const result = await post({ ...where, env: env({ SECRET_VALUES: undefined, WITHHELD: 'none', STATE_HASH: stateHash, ...overrides }), fetchImpl: github.fetchImpl });
+    assert.equal(github.sent.length > 0, result.passed);
+    return result.lines[0];
+  };
+  assert.match(await posting({}), /Opened PR #12/);
+  assert.match(await posting({ WITHHELD: 'secret' }), /weren't handed over \(secret\)/);
+  for (const WITHHELD of ['', 'lost', 'toString', 'x\n::notice::y']) assert.match(await posting({ WITHHELD }), /weren't handed over \(lost\), as its job's log says\.$/);
+  assert.match(await posting({ STATE_HASH: '' }), /was changed on its way here/);
+  const state = JSON.parse(fs.readFileSync(where.stateFile, 'utf8'));
+  fs.writeFileSync(where.stateFile, JSON.stringify({ ...state, issue: 6 }));
+  assert.match(await posting({}), /was changed on its way here/);
+});
+
+test('running only post again leaves the PR it opened alone', async t => {
+  const github = fakeGitHub();
+  const where = folders(t);
+  await prepare({ ...where, env: env(), fetchImpl: github.fetchImpl });
+  fs.writeFileSync(path.join(where.dir, 'scenarios.md'), scenario(1));
+  fs.writeFileSync(path.join(where.dir, 'gaps.md'), 'None.');
+  const later = fakeGitHub({ pr: 12, branch: fileText(scenario(2)), leftover: true });
+  const again = await post({ ...where, env: env(), fetchImpl: later.fetchImpl });
+  assert.match(again.lines[0], /PR #12 was opened after this run started/);
+  assert.deepEqual(later.sent, []);
 });
 
 test('an edit made while the agent ran stops the redraft', async t => {

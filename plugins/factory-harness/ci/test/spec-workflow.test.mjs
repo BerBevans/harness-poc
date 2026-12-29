@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { condition, env, readWorkflow, ROOT, unique } from './workflow-jobs.mjs';
+import { condition, env, evaluate, readWorkflow, ROOT, unique } from './workflow-jobs.mjs';
 
 const { code, jobs, steps, step, keys, granted } = readWorkflow('spec-agent.yml');
 
@@ -42,10 +42,6 @@ test('the issue, the size approval and whether to run come from prepare, never f
   // Only the harness is checked out next to a key.
   for (const job of ['post', 'request']) assert.equal(steps(job).filter(text => text.includes('actions/checkout@')).length, 1, job);
 });
-
-/** Evaluates an expression made of names, strings, ==, !=, && and ||, with a missing value as ''. */
-const evaluate = (text, values) =>
-  Function(`return ${text.replace('always()', 'true').replace(/\b(?:needs|github|inputs|steps)\.[\w.-]+/g, name => JSON.stringify(values[name] ?? ''))}`)();
 
 test('each job runs when it should, on a first attempt and on a re-run', () => {
   const cases = [
@@ -97,7 +93,7 @@ test('what one job hands over is what the next one reads', () => {
   const names = (job, action) => steps(job).filter(text => text.includes(`actions/${action}-artifact@`)).map(text => env(text, 'name'));
   assert.deepEqual([names('prepare', 'upload'), names('agent', 'download')], [['spec-input'], ['spec-input']]);
   assert.deepEqual([names('agent', 'upload'), names('post', 'download')], [['sealed-transcript-spec', 'spec-round'], ['spec-round']]);
-  assert.match(step('agent', 'Pack the round'), /"\$RUNNER_TEMP\/round"$/m);
+  assert.match(step('agent', 'Pack the round'), /"\$RUNNER_TEMP\/round" spec\.md comment\.md outcome\.json$/m);
   assert.equal(env(step('post', 'Fetch the round'), 'path'), '${{ runner.temp }}/round');
   assert.match(step('post', 'Check and post the round'), /^ +id: post\n[^]*spec-post\.mjs "\$RUNNER_TEMP\/round"$/m);
   assert.match(jobs.post, /^      outcome: \$\{\{ steps\.post\.outputs\.outcome \}\}$/m);
