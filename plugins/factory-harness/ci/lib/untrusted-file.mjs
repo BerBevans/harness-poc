@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
+// Larger than any agent's file may be, so an oversized one is refused before it is read into memory.
 export const MAX_FILE_BYTES = 256 * 1024;
 
 /**

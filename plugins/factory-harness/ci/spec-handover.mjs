@@ -24,6 +24,9 @@ export function giveRound({ repo, folder, secretValues }) {
   const extra = present.filter(name => !AGENT_FILES.includes(name));
   if (extra.length > 0) return withhold('unusable', `${extra.length} unexpected file${extra.length === 1 ? '' : 's'} in ${RUN_FOLDER}`);
 
+  // An empty folder can't be uploaded, so the posting job would only see lost files.
+  if (!present.some(name => AGENT_FILES.slice(1).includes(name))) return withhold('empty', 'the agent wrote none of its files');
+
   const files = [];
   for (const name of AGENT_FILES.slice(1).filter(file => present.includes(file))) {
     try {

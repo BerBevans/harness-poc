@@ -1,11 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { giveRound } from '../spec-handover.mjs';
 import { run } from '../spec-post.mjs';
 
+const SCRIPT = fileURLToPath(new URL('../spec-handover.mjs', import.meta.url));
 const TOKEN = 'a-token-shaped-like-nothing-known';
 const FILES = { 'input.md': '# Issue', 'spec.md': '## Summary', 'comment.md': 'First round.', 'outcome.json': '{ "outcome": "complete", "estimatedLines": 200 }' };
 
@@ -68,6 +71,22 @@ test('a missing or invalid file is handed over as it is, so the comment can say 
     const calls = await post(r.folder);
     assert.deepEqual(calls.map(call => call.method), ['POST']);
     assert.match(calls[0].body, problem);
+  }
+});
+
+test('a round with none of its files is withheld, and the comment says so', async t => {
+  const r = round(t, { 'spec.md': null, 'comment.md': null, 'outcome.json': null });
+  assert.equal(give(r), 'empty');
+  assert.match((await post(r.folder, { WITHHELD: 'empty' }))[0].body, /didn't write spec\.md, comment\.md or outcome\.json/);
+});
+
+test('the command looks for the secrets it is given, and writes its answer for the workflow', t => {
+  for (const [files, answer] of [[{}, 'none'], [{ 'spec.md': 'a-header-password-9' }, 'secret']]) {
+    const r = round(t, files);
+    const output = path.join(r.repo, 'output');
+    const ran = spawnSync(process.execPath, [SCRIPT, r.repo, r.folder], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, SECRET_VALUES: `${TOKEN}\nx-key=a-header-password-9\n` } });
+    assert.equal(ran.status, 0, ran.stdout);
+    assert.equal(fs.readFileSync(output, 'utf8'), `withheld=${answer}\n`);
   }
 });
 

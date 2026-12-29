@@ -15,7 +15,6 @@
 // GITHUB_OUTPUT, which gets outcome=<the outcome> once the round is posted.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 import { LIMIT, SPEC_AIM } from './pr-size.mjs';
 import { composeBody as composeIssueBody, END, START } from './lib/spec-body.mjs';
@@ -27,6 +26,7 @@ export const AGENT_FILES = ['input.md', 'spec.md', 'comment.md', 'outcome.json']
 /** Why the agent's job handed no files over, with the problem the issue comment gives. */
 export const WITHHELD = {
   secret: 'its output looked like it held a secret, so nothing was posted',
+  empty: 'it didn\'t write spec.md, comment.md or outcome.json',
   unusable: 'it wrote a file it shouldn\'t have, or one that can\'t be used, as the agent job\'s log says',
   lost: 'its files weren\'t handed over',
 };
@@ -152,7 +152,7 @@ async function send(method, url, token, body, fetchImpl) {
 }
 
 function roundResult({ dir, env, secretValues }) {
-  if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent run failed or reached its turn cap' };
+  if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent didn\'t run, failed, timed out or reached its turn cap' };
   // Unset in the spec-agent action, where nothing is handed over. Any other unknown answer is lost work.
   const withheld = env.WITHHELD ?? 'none';
   if (withheld !== 'none') return { problem: Object.hasOwn(WITHHELD, withheld) ? WITHHELD[withheld] : WITHHELD.lost };
