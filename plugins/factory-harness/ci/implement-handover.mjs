@@ -28,10 +28,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INPUT_FILE } from './branch-prep.mjs';
 import { COMMIT_SHA } from './dotnet.mjs';
-import { commitPatches, decide, failureComment, readOutputs, readUntrusted, uncommitted } from './implement-plan.mjs';
+import { commitPatches, decide, failureComment, readOutputs, uncommitted } from './implement-plan.mjs';
 import { branchName } from './implement-post.mjs';
 import { runIfMain } from './lib/pull-request.mjs';
 import { RUN_KINDS } from './lib/run-marker.mjs';
+import { readUntrusted } from './lib/untrusted-file.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 

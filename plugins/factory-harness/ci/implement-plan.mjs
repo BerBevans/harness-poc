@@ -29,6 +29,7 @@ import { holdsMarker, RUN_KINDS } from './lib/run-marker.mjs';
 import { git } from './pr-lines.mjs';
 import { findSecrets, knownSecrets } from './spec-post.mjs';
 import { withTranscriptNote } from './lib/transcript.mjs';
+import { MAX_FILE_BYTES, readUntrusted } from './lib/untrusted-file.mjs';
 import { citationProblems, testMethodNames } from './lib/scenario-citations.mjs';
 
 export const OUTCOMES = ['done', 'blocked', 'too-big'];
@@ -38,33 +39,10 @@ const PROGRESS_NOTE = '.factory/progress.md';
 const RUN_FILES = ['input.md', 'outcome.json', 'pr.md', 'comment.md'];
 const MAX_PR_BODY = 60000;
 const MAX_COMMENT = 4000;
-// Larger than either limit allows, so an oversized file is refused before it is read into memory.
-const MAX_FILE_BYTES = 256 * 1024;
 const SYMLINK_MODE = '120000';
 const SUBMODULE_MODE = '160000';
 
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-/**
- * Reads a file the agent may have planted, refusing a symlink anywhere below the repo. The checks and
- * the open are separate steps, so this is safe only once nothing the agent started is still running.
- */
-export function readUntrusted(repo, relative) {
-  let current = repo;
-  for (const part of relative.split('/')) {
-    current = path.join(current, part);
-    if (fs.lstatSync(current).isSymbolicLink()) throw new Error('symlink');
-  }
-  // O_NONBLOCK: a FIFO planted at the path would otherwise hang the open until the job times out.
-  const fd = fs.openSync(current, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
-  try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > MAX_FILE_BYTES) throw new Error('not a plain file');
-    return fs.readFileSync(fd, 'utf8');
-  } finally {
-    fs.closeSync(fd);
-  }
-}
 
 /** Reads and checks the agent's files. Returns { problem } or { outcome, prBody, comment }. */
 export function readOutputs(repo) {

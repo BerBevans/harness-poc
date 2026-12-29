@@ -6,21 +6,30 @@
 // it from round to round; the agent never writes it, so a round can't rewrite what was asked.
 //
 // Usage: node spec-post.mjs <run folder>
-// Environment: AGENT_OUTCOME (the agent step's outcome), ISSUE_NUMBER, SIZE_APPROVED (true when the
+// Environment: AGENT_OUTCOME (the agent step's outcome), WITHHELD (from spec-handover.mjs, when the agent
+// ran in another job: a reason in WITHHELD below, or none), ISSUE_NUMBER, SIZE_APPROVED (true when the
 // owner approved the issue's size), SECRET_VALUES (one per line:
-// the Claude token, then the OTLP headers or an empty line), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
+// the Claude token, then the OTLP headers or an empty line; empty in a job that doesn't hold them, which
+// leaves the scan by shape), TRANSCRIPT_KEPT and TRANSCRIPT_KEY (the
 // Encrypt the transcript step's outputs), GITHUB_API_URL, GITHUB_REPOSITORY, GITHUB_TOKEN (the App's, issues write),
 // GITHUB_OUTPUT, which gets outcome=<the outcome> once the round is posted.
 
 import fs from 'node:fs';
-import path from 'node:path';
 import { getJson, runIfMain } from './lib/pull-request.mjs';
 import { LIMIT, SPEC_AIM } from './pr-size.mjs';
 import { composeBody as composeIssueBody, END, START } from './lib/spec-body.mjs';
 import { withTranscriptNote } from './lib/transcript.mjs';
+import { MAX_FILE_BYTES, readUntrusted } from './lib/untrusted-file.mjs';
 
 export const OUTCOMES = ['questions', 'complete', 'split'];
-const AGENT_FILES = ['input.md', 'spec.md', 'comment.md', 'outcome.json'];
+export const AGENT_FILES = ['input.md', 'spec.md', 'comment.md', 'outcome.json'];
+/** Why the agent's job handed no files over, with the problem the issue comment gives. */
+export const WITHHELD = {
+  secret: 'its output looked like it held a secret, so nothing was posted',
+  empty: 'it didn\'t write spec.md, comment.md or outcome.json',
+  unusable: 'it wrote a file it shouldn\'t have, or one that can\'t be used, as the agent job\'s log says',
+  lost: 'its files weren\'t handed over',
+};
 const MAX_SPEC = 50000;
 const MAX_COMMENT = 4000;
 const MAX_ISSUE_BODY = 65536;
@@ -84,10 +93,17 @@ export function readOutputs(dir, secretValues, { sizeApproved = false } = {}) {
   const missing = AGENT_FILES.slice(1).filter(name => !present.includes(name));
   if (missing.length > 0) return { problem: `it didn't write ${missing.join(', ')}` };
 
-  const read = name => fs.readFileSync(path.join(dir, name), 'utf8');
+  const files = {};
+  for (const name of AGENT_FILES.slice(1)) {
+    try {
+      files[name] = readUntrusted(dir, name);
+    } catch {
+      return { problem: `${name} isn't a plain file under ${MAX_FILE_BYTES / 1024} KiB` };
+    }
+  }
   let parsed;
   try {
-    parsed = JSON.parse(read('outcome.json'));
+    parsed = JSON.parse(files['outcome.json']);
   } catch {
     return { problem: 'outcome.json isn\'t valid JSON' };
   }
@@ -99,13 +115,13 @@ export function readOutputs(dir, secretValues, { sizeApproved = false } = {}) {
     return { problem: `it marked the spec complete at about ${parsed.estimatedLines} lines, over ${over}, so the outcome must be split` };
   }
 
-  const spec = read('spec.md').trim();
-  const comment = read('comment.md').trim();
+  const spec = files['spec.md'].trim();
+  const comment = files['comment.md'].trim();
   if (!spec || spec.length > MAX_SPEC) return { problem: `the spec is empty or over ${MAX_SPEC} characters` };
   if (!comment || comment.length > MAX_COMMENT) return { problem: `the comment is empty or over ${MAX_COMMENT} characters` };
   if (spec.includes(START) || spec.includes(END)) return { problem: 'the spec contains the original request markers' };
 
-  const secrets = findSecrets(`${spec}\n${comment}\n${read('outcome.json')}`, secretValues);
+  const secrets = findSecrets(`${spec}\n${comment}\n${files['outcome.json']}`, secretValues);
   if (secrets.length > 0) return { problem: `its output looked like it held ${[...new Set(secrets)].join(' and ')}, so nothing was posted` };
   return { outcome: parsed.outcome, estimatedLines: parsed.estimatedLines, spec, comment };
 }
@@ -135,14 +151,20 @@ async function send(method, url, token, body, fetchImpl) {
   if (!response.ok) throw new Error(`GitHub API returned ${response.status} for ${method} ${url}.`);
 }
 
+function roundResult({ dir, env, secretValues }) {
+  if (env.AGENT_OUTCOME !== 'success') return { problem: 'the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap' };
+  // Unset in the spec-agent action, where nothing is handed over. Any other unknown answer is lost work.
+  const withheld = env.WITHHELD ?? 'none';
+  if (withheld !== 'none') return { problem: Object.hasOwn(WITHHELD, withheld) ? WITHHELD[withheld] : WITHHELD.lost };
+  return readOutputs(dir, secretValues, { sizeApproved: env.SIZE_APPROVED === 'true' });
+}
+
 /** Checks and posts the round. Resolves to { passed, lines }, and writes the outcome to GITHUB_OUTPUT once it's posted. */
 export async function run({ dir, env, fetchImpl = fetch }) {
   if (!/^\d+$/.test(env.ISSUE_NUMBER ?? '')) throw new Error(`ISSUE_NUMBER must be an issue number, not "${env.ISSUE_NUMBER}".`);
   const issueUrl = `${env.GITHUB_API_URL}/repos/${env.GITHUB_REPOSITORY}/issues/${env.ISSUE_NUMBER}`;
   const secretValues = knownSecrets(env.SECRET_VALUES);
-  const result = env.AGENT_OUTCOME === 'success'
-    ? readOutputs(dir, secretValues, { sizeApproved: env.SIZE_APPROVED === 'true' })
-    : { problem: 'the agent run failed or reached its turn cap' };
+  const result = roundResult({ dir, env, secretValues });
 
   if (result.problem) {
     await send('POST', `${issueUrl}/comments`, env.GITHUB_TOKEN, { body: failureComment(result.problem, env) }, fetchImpl);
