@@ -31,7 +31,7 @@ A harness repo and a consumer repo exist from the first commit, all public on Gi
 
 Each consumer pins its harness version. The harness has its own tests, including a run against a sample consumer, and consumers upgrade deliberately rather than automatically.
 
-**Agent identities.** Each agent role (spec, test, implementer, reviewer, security) has its own GitHub App with only the permissions its job needs. That allows code-owner review of agent PRs, keeps agent work distinguishable from mine in the metrics, and uses short-lived tokens. My own interactive sessions run under my identity. The reviewer has no App in the advise phase: it writes nothing to GitHub, and the workflow's own read-only token covers what it reads. Its App is created when the veto phase starts, rather than giving the workflow token write access. Proposed: from then it reports through a required status check, and its App merges in the merge phase.
+**Agent identities.** Each agent role (spec, test, implementer, reviewer) has its own GitHub App with only the permissions its job needs. That allows code-owner review of agent PRs, keeps agent work distinguishable from mine in the metrics, and uses short-lived tokens. My own interactive sessions run under my identity. The reviewer has no App in the advise phase: it writes nothing to GitHub, and the workflow's own read-only token covers what it reads. Its App is created when the veto phase starts, rather than giving the workflow token write access. Proposed: from then it reports through a required status check, and its App merges in the merge phase.
 
 **Hosting.** The to-do app runs on a small VPS costing a few pounds a month, behind Cloudflare Tunnel and Cloudflare Access. It opens no inbound ports. Access handles sign-in, so agents never write a sign-in flow or handle passwords or sessions. The app validates Access's signed token with the framework's standard handler, reads the email from it, and decides membership itself, so inviting people and assigning work stay in the repo. All Cloudflare services use a personal account.
 
@@ -119,8 +119,10 @@ New packages are gated by policy and objective checks, not by the judgement of t
 The approval flow:
 
 1. The implementer requests the package in an issue comment, giving the reason, the alternatives considered and why the framework isn't enough.
-2. A separate security agent, with its own App, fresh context and a brief to find reasons not to add it, assembles an evidence pack from scripted facts: age, downloads and release history; publisher verification and prefix ownership; source repository activity and any recent change of owner; known vulnerabilities and licence; new transitive packages; and name similarity to popular packages.
-3. I decide using a short rubric based on the evidence pack.
+2. I start a script by hand that gathers facts from nuget.org the implementer didn't choose: age, downloads and release history; owners, including earlier ones; known vulnerabilities, deprecation and licence; and what the package brings in and runs during a build. A known vulnerability is a hard stop, and so is a requested version that is unlisted or deprecated for critical bugs. The script posts with the workflow's own token, so it needs no App.
+3. I decide using the short rubric in the report.
+
+Not built: a security agent to argue against the package, a check for names close to popular ones, and source repository activity. I'll decide whether an agent is worth adding once I've used the script on real requests.
 
 ## Product and architecture
 
