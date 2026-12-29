@@ -14,7 +14,6 @@ const WORKFLOWS = path.join(ROOT, '.github/workflows');
 const IMPLEMENTER = ['Bash(factory *)', 'Bash(rm *)', 'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
   'Bash(git add *)', 'Bash(git rm *)', 'Bash(git commit *)', 'Bash(git checkout * -- *)'];
 const ACTION_RULES = {
-  implement: IMPLEMENTER,
   review: ['Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)'],
 };
 const WORKFLOW_RULES = {

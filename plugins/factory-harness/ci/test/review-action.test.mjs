@@ -24,10 +24,7 @@ test('the reviewer runs at the action\'s effort level', () => {
 });
 
 test('every role names its model in full, so a Claude Code upgrade can\'t change it', () => {
-  for (const action of ['review', 'implement']) {
-    const text = fs.readFileSync(path.join(ROOT, `actions/${action}/action.yml`), 'utf8');
-    assert.match(text, /\n  model:\n.*\n    default: claude-[a-z]+-\d+-\d+\n/, action);
-  }
+  assert.match(ACTION, /\n  model:\n.*\n    default: claude-[a-z]+-\d+-\d+\n/, 'review');
   for (const workflow of ['implementer', 'spec-agent', 'holdout-draft', 'holdout-tests']) {
     const text = fs.readFileSync(path.join(ROOT, `.github/workflows/${workflow}.yml`), 'utf8');
     assert.match(text, /\n      model: \{ type: string, default: claude-[a-z]+-\d+-\d+ \}\n/, workflow);
