@@ -3,7 +3,8 @@
 // and starts a holdout run that reports on it. Only that file is ever read back, so nothing else the
 // agent left can reach the PR. Merging the PR approves the tests.
 //
-// Usage: node holdout-tests.mjs prepare|post <run folder> <state file>, from the holdout repo's checkout
+// Usage: node holdout-tests.mjs prepare|post <run folder> <state file>
+// Prepare runs from the holdout repo's checkout.
 // The state file carries what prepare read to post, as lib/holdout-handover.mjs says. Keep it where the
 // agent can't write. Post is a job of its own, and reads the test file from the run folder.
 // Environment: as lib/holdout-repo.mjs says, with contents, pull requests and actions write; for
@@ -40,7 +41,7 @@ const buildInput = ({ issue, title, spec, scenarios, file }) => [
   '## The approved scenarios', '', scenarios.trim(), '', '## The public spec', '', spec.trim(), '',
 ].join('\n');
 
-/** Resolves to { passed, lines, run }, and writes the action's outputs. */
+/** Resolves to { passed, lines, run }, and writes the job's outputs. */
 export async function prepare({ dir, stateFile, env, fetchImpl = fetch, readEvent = file => JSON.parse(fs.readFileSync(file, 'utf8')) }) {
   const output = text => env.GITHUB_OUTPUT && fs.appendFileSync(env.GITHUB_OUTPUT, text);
   const skip = line => {

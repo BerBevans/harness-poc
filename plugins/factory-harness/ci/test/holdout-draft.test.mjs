@@ -107,7 +107,7 @@ test('a PR merged or closed while the agent ran isn\'t written to', async t => {
   assert.deepEqual(github.sent, []);
 });
 
-test('the run output tells the action whether to start the agent', async t => {
+test('the run output tells the workflow whether to start the agent', async t => {
   const approved = fileText(scenario(2));
   for (const [state, expected] of [[{}, 'true'], [{ main: approved }, 'false'], [{ main: approved, branch: approved, pr: 3 }, 'true']]) {
     const where = folders(t);
