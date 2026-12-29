@@ -60,11 +60,12 @@ export async function gather({ id, version, client = nugetClient(), owners = ver
   if (!entry) return { id, version, missing: 'version' };
 
   // An unlisted version's date is 1900, so it says nothing about age. It still counts for the owners, or
-  // someone who took a package over could hide that by unlisting the versions from before.
+  // someone who took a package over could hide that by unlisting the versions from before. The oldest by
+  // date counts as well as the lowest, or they could hide it by publishing a low version number.
   const dated = all.filter(candidate => new Date(candidate.published).getFullYear() > 1900);
   const first = dated.toSorted((a, b) => new Date(a.published) - new Date(b.published))[0];
   const signed = async candidate => ({ version: candidate.version, owners: owners(await client.archive(candidate.id, candidate.version)) });
-  const others = [...new Set([all[all.indexOf(entry) - 1], all[0]])].filter(candidate => candidate && candidate !== entry);
+  const others = [...new Set([all[all.indexOf(entry) - 1], first, all[0]])].filter(candidate => candidate && candidate !== entry);
   const filesIn = async found => ({
     of: `${found.id} ${found.version}`,
     ...await attempt(async () => buildTimeFiles(listArchive(await client.archive(found.id, found.version)))),
@@ -90,7 +91,10 @@ export async function gather({ id, version, client = nugetClient(), owners = ver
       const buildFiles = [];
       for (const found of packages) buildFiles.push(await filesIn(found));
       return {
-        packages: packages.map(found => ({ name: `${found.id} ${found.version}`, isNew: found.listed !== false && ageOf(found) < NEW_VERSION_DAYS })),
+        packages: packages.map(found => ({
+          name: `${found.id} ${found.version}`,
+          warning: found.listed === false ? 'unlisted, age unknown' : ageOf(found) < NEW_VERSION_DAYS ? `under ${NEW_VERSION_DAYS} days old` : '',
+        })).toSorted((a, b) => Number(b.warning !== '') - Number(a.warning !== '')),
         problems: [...new Set(problems)], vulnerabilities: packages.flatMap(vulnerabilities), buildFiles,
       };
     }),
@@ -127,8 +131,8 @@ export function hardStops(facts) {
 }
 
 /**
- * The files a build picks up, by package, with the ones that can run anything first. A package often has
- * the same file for each framework and language, so each name is shown once.
+ * The files a build picks up, by package, props and targets first. A package often has the same file for
+ * each framework and language, so each name is shown once.
  */
 function buildRow(facts) {
   const isDll = name => Number(/\.dll$/i.test(name));
@@ -151,7 +155,7 @@ function rows(facts) {
     ['Owners when signed', facts.signedOwners.map(signed => or(signed, ({ version, owners }) => `${code(version)}: ${list(owners)}`)).join('<br>')],
     ['Runs or is imported during a build', buildRow(facts)],
     [`Brings in, on .NET ${DOTNET_MAJOR}`, or(facts.bringsIn, ({ packages }) => packages.length === 0 ? 'none' :
-      shown(packages, ', ', ({ name, isNew }) => code(name) + (isNew ? ` (**under ${NEW_VERSION_DAYS} days old**)` : '')))],
+      shown(packages, ', ', ({ name, warning }) => code(name) + (warning && ` (**${warning}**)`)))],
     ['Project page', facts.project ? code(facts.project) : 'none'],
   ];
 }

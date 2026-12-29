@@ -28,7 +28,7 @@ const factsOf = ({ asked = {}, versions, client = {}, ...more } = {}) => gather(
 });
 const failing = async () => { throw new Error('nuget.org gave 503'); };
 
-test('a sound package has no hard stop, and shows its owners when this version, the last one and the first were signed', async () => {
+test('a sound package has no hard stop, and shows its owners when this version, the one before and the oldest were signed', async () => {
   const facts = await factsOf();
   assert.deepEqual(hardStops(facts), { stops: [], unchecked: [] });
   assert.deepEqual([facts.id, facts.version, facts.versionDays, facts.packageDays], ['Sound', '2.0.0', 200, 900]);
@@ -59,19 +59,22 @@ test('only a known vulnerability, an unlisted version or a critical bug is a har
   assert.match(shown, /\*\*none listed\*\*/);
 });
 
-test('what a dependency runs during a build is shown, and a new one is flagged', async () => {
+test('what a dependency runs during a build is shown, and a new or unlisted one is flagged ahead of the rest', async () => {
   const archive = async id => zipIndex(id === 'Dep' ? ['analyzers/cs/Dep.dll', 'analyzers/vb/Dep.dll', 'analyzers/cs/Other.dll', 'build/net8.0/Dep.targets', 'build/net10.0/Dep.targets'] : ['lib/Sound.dll']);
-  const packages = [{ id: 'Dep', version: '1.0.0', published: daysAgo(NEW_VERSION_DAYS - 1) }, { id: 'Old', version: '3.0.0', published: daysAgo(NEW_VERSION_DAYS) }];
+  const old = Array.from({ length: 40 }, (_, i) => ({ id: `Old${i}`, version: '3.0.0', published: daysAgo(NEW_VERSION_DAYS) }));
+  const packages = [...old, { id: 'Dep', version: '1.0.0', published: daysAgo(NEW_VERSION_DAYS - 1) }, { id: 'Gone', version: '1.0.0', listed: false, published: '1900-01-01T00:00:00Z' }];
   const text = report(await factsOf({ client: { archive, bringsIn: async () => ({ packages, problems: [] }) }, owners: () => ['someone'] }));
   assert.match(text, /during a build \| `Dep 1\.0\.0`: `build: Dep\.targets`, `analyzers: Dep\.dll`, `analyzers: Other\.dll` \|/);
-  assert.match(text, /\| `Dep 1\.0\.0` \(\*\*under 14 days old\*\*\), `Old 3\.0\.0` \|/);
+  assert.match(text, /\| `Dep 1\.0\.0` \(\*\*under 14 days old\*\*\), `Gone 1\.0\.0` \(\*\*unlisted, age unknown\*\*\), `Old0 3\.0\.0`, .*, `Old37 3\.0\.0`, and 2 more \|/);
 });
 
-test('owners from before are shown even when those versions are unlisted', async () => {
+test('owners from before are shown even when those versions are unlisted or a new one has a lower number', async () => {
   const unlisted = version => entry(version, 0, { listed: false, published: '1900-01-01T00:00:00Z' });
   const text = report(await factsOf({ versions: [unlisted('0.9.0'), unlisted('1.0.0'), entry('2.0.0', 100)] }));
   assert.match(text, /`1\.0\.0`: `owner of build\/1\.0\.0\.props`<br>`0\.9\.0`:/);
   assert.match(text, /`100` days, `3` versions, `2` of them unlisted/);
+  const lowNumber = report(await factsOf({ versions: [entry('0.0.1', 5), entry('1.0.0', 900), entry('1.9.0', 4), entry('2.0.0', 3)] }));
+  assert.match(lowNumber, /`1\.9\.0`: .*`1\.0\.0`: `owner of build\/1\.0\.0\.props`<br>`0\.0\.1`:/);
 });
 
 test('a package or version nuget.org does not have is a hard stop', async () => {
