@@ -35,6 +35,7 @@ test('post takes only the agent\'s answer from its job, and checks what prepare 
   assert.equal(env(post, 'STATE_HASH'), '${{ needs.prepare.outputs.state-hash }}');
   assert.equal(env(post, 'AGENT_OUTCOME'), '${{ needs.agent.outputs.agent }}');
   assert.equal(env(post, 'ISSUE_NUMBER'), '${{ inputs.issue }}');
+  assert.match(jobs.agent, /^      agent: \$\{\{ steps\.agent\.outcome \}\}$/m);
   assert.match(jobs.prepare, /^      attempt: \$\{\{ github\.run_attempt \}\}$/m);
   assert.match(step('prepare', 'Read the spec and any current draft'), /^ +id: prepare$/m);
   assert.equal(env(step('prepare', 'Read the spec and any current draft'), 'AUTOMATIC'), '${{ inputs.automatic }}');
