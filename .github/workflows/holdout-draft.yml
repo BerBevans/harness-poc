@@ -243,10 +243,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: node harness/plugins/factory-harness/ci/holdout-draft.mjs post "$RUNNER_TEMP/draft" "$RUNNER_TEMP/state/state.json"
 
-  # An App starts most runs, so nobody would be told about a failed one. A timeout counts as cancelled.
+  # An App starts most runs, so nobody would be told about a failed one. This reads each job's result,
+  # because for a whole job cancelled() is about the run, so it misses a job that timed out.
   notice:
     needs: [prepare, agent, post]
-    if: failure() || cancelled()
+    if: always() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -267,7 +268,6 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: write # to delete the encrypted artifact
-      contents: read
     steps:
       - *harness
       - uses: ./harness/actions/keep-transcript

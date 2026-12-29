@@ -415,7 +415,7 @@ jobs:
 
 ## The holdout drafter
 
-The `holdout-draft.yml` reusable workflow drafts an issue's holdout scenarios from its public spec and opens a PR with them. The private holdout repo calls it, so a draft never passes through the public repo's Actions. It runs five jobs, so the one that runs the agent can't write to that repo, or even read it:
+The `holdout-draft.yml` reusable workflow drafts an issue's holdout scenarios from its public spec and opens a PR with them. The private holdout repo calls it, so a draft never passes through the public repo's Actions. It runs five jobs, and the token of the one that runs the agent can't write to that repo or read it:
 
 | Job | What it does | Keys |
 |---|---|---|
@@ -480,8 +480,8 @@ jobs:
 - **Each scenario tests a rule in the public spec.** It must quote the rule, and `ci/holdout-draft.mjs` refuses a draft whose quote isn't in the spec. That proves the rule was published, not that the scenario follows from it, which is for the owner to judge. Rules the spec doesn't state are listed in the PR instead.
 - **Five scenarios at most, or none with a reason,** which the owner approves in the same way.
 - **The agent works as the spec agent does:** it reads the product checkout, writes only under `.factory/run/` and holds no GitHub token. Its instructions are `prompts/holdout-drafter.md`.
-- **`post` trusts nothing from the agent's job.** The files arrive through `ci/pack-files.mjs`, as the spec agent's do, and `post` checks them again. What `prepare` read travels as an artifact the agent's job could replace, so `post` compares it with a hash `prepare` gave directly.
-- **To try again, run the workflow by hand.** "Re-run failed jobs" helps only when `post` failed through GitHub's fault. Re-running `post` after it opened a PR changes nothing and fails, so your edits there are safe.
+- **`post` trusts nothing from the agent's job.** The files arrive through `ci/pack-files.mjs`, as the spec agent's do, and `post` checks them again, looking for secrets by shape only. What `prepare` read travels as an artifact the agent's job could replace, so `post` compares it with a hash `prepare` gave directly.
+- **To try again, run the workflow by hand.** "Re-run failed jobs" starts again after `prepare` fails and does nothing after the agent's job fails. After `post` fails it helps only if nothing was committed to an open PR. While a PR is open, re-running `post` never overwrites your edits: it fails instead. Don't re-run it once the PR is closed, because it starts the branch again.
 - **The `holdout-draft` action is the old, single-job version.** It still works, and will be removed.
 - **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
 - **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.

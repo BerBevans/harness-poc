@@ -17,7 +17,7 @@ test('the agent\'s job holds only the Claude and telemetry tokens, and its job t
   assert.match(code, /^permissions: \{\}$/m);
   assert.deepEqual(granted(), {
     prepare: ['contents: read', 'pull-requests: read'], agent: [], post: ['contents: write', 'pull-requests: write'],
-    notice: ['issues: write'], 'keep-transcript': ['actions: write', 'contents: read'],
+    notice: ['issues: write'], 'keep-transcript': ['actions: write'],
   });
   assert.doesNotMatch(code.slice(0, code.indexOf('\njobs:\n')), /^env:|secrets\./m);
   assert.doesNotMatch(code, /secrets\s*\[|toJSON\(\s*(secrets|github|needs)|secrets:\s*inherit/i);
@@ -37,6 +37,7 @@ test('post takes only the agent\'s answer from its job, and checks what prepare 
   assert.equal(env(post, 'ISSUE_NUMBER'), '${{ inputs.issue }}');
   assert.match(jobs.prepare, /^      attempt: \$\{\{ github\.run_attempt \}\}$/m);
   assert.match(step('prepare', 'Read the spec and any current draft'), /^ +id: prepare$/m);
+  assert.equal(env(step('prepare', 'Read the spec and any current draft'), 'AUTOMATIC'), '${{ inputs.automatic }}');
   for (const name of ['run', 'state-hash']) assert.ok(jobs.prepare.includes(`      ${name}: \${{ steps.prepare.outputs.${name} }}\n`), name);
 });
 
@@ -54,7 +55,8 @@ test('each job runs when it should, on a first attempt and on a re-run', () => {
     assert.deepEqual(['agent', 'post'].map(job => evaluate(condition(jobs[job]), values)), expected, what);
   }
   for (const job of ['post', 'keep-transcript']) assert.match(condition(jobs[job]), /^always\(\)/, job);
-  assert.equal(condition(jobs.notice), 'failure() || cancelled()');
+  // A job that times out can end as cancelled, which failure() and cancelled() both miss from another job.
+  assert.equal(condition(jobs.notice), 'always() && (contains(needs.*.result, \'failure\') || contains(needs.*.result, \'cancelled\'))');
   assert.match(jobs.notice, /^    needs: \[prepare, agent, post\]$/m);
 });
 
@@ -76,13 +78,16 @@ test('what one job hands over is what the next one reads, and the agent\'s job u
   assert.deepEqual(parts('agent', 'upload'), ['sealed-transcript-holdout-draft ${{ runner.temp }}/sealed/transcript.sealed', 'draft-files ${{ runner.temp }}/draft']);
   assert.deepEqual(parts('post', 'download'), ['draft-state ${{ runner.temp }}/state', 'draft-files ${{ runner.temp }}/draft']);
   assert.match(step('prepare', 'Read the spec and any current draft'), /prepare "\$RUNNER_TEMP\/input" "\$RUNNER_TEMP\/state\/state\.json"$/m);
-  assert.match(step('agent', 'Encrypt the transcript'), /if: always\(\) && steps\.agent\.outcome != 'skipped'\n\s+continue-on-error: true[^]*"\$RUNNER_TEMP\/sealed\/transcript\.sealed"$/m);
+  assert.match(jobs['keep-transcript'], /^          role: holdout-draft$/m);
+  assert.match(step('agent', 'Hand the encrypted transcript over'), /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed'\n\s+continue-on-error: true\n/);
+  assert.match(step('agent', 'Encrypt the transcript'), /if: always\(\) && steps\.agent\.outcome != 'skipped'\n\s+continue-on-error: true[^]*AGENT_ROLE: holdout-draft\n[^]*"\$RUNNER_TEMP\/sealed\/transcript\.sealed"$/m);
   assert.match(step('agent', 'Pack the draft'), /SECRET_VALUES: \|\n\s+\$\{\{ secrets\.claude-code-oauth-token \}\}\n\s+\$\{\{ secrets\.otel-headers \}\}\n[^]*"\$RUNNER_TEMP\/draft" scenarios\.md gaps\.md$/m);
   assert.match(step('post', 'Check the draft and open its PR'), /post "\$RUNNER_TEMP\/draft" "\$RUNNER_TEMP\/state\/state\.json"$/m);
 });
 
-test('the agent keeps its two file rules, and the harness is this workflow\'s own commit, out of its reach', () => {
+test('the agent keeps its two file rules, sends no traces, and the harness is this workflow\'s own commit, out of its reach', () => {
   assert.match(step('agent', 'Run the holdout drafter'), /AGENT_ALLOWED_TOOLS: \|\n {12}Read\(\.\/\*\*\)\n {12}Edit\(\.\/\.factory\/run\/\*\*\)\n {10}\w/);
+  assert.equal(env(step('agent', 'Run the holdout drafter'), 'AGENT_OTEL_TRACES'), '\'false\'');
   for (const name of Object.keys(jobs).filter(job => job !== 'notice')) assert.match(step(name, 'Fetch the harness'), /repository: \$\{\{ job\.workflow_repository \}\}\n\s+ref: \$\{\{ job\.workflow_sha \}\}/, name);
   assert.match(steps('agent')[1], /mv harness "\$folder"/);
   const files = [...unique(code, /(?:\$HARNESS|harness\/plugins\/factory-harness)\/((?:ci|prompts)\/[\w-]+\.\w+)/g).map(file => `plugins/factory-harness/${file}`),
