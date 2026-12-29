@@ -129,6 +129,36 @@ test('the agent gets exactly the implementer\'s allow rules and the workflow\'s 
   assert.match(agent, /PATH="\$RUNNER_TEMP\/factory-bin:\$PATH"/, 'the factory command comes first on the agent\'s PATH');
 });
 
+test('mode fix rechecks the issue in place of the ready trigger, and only a known mode runs', () => {
+  const decide = step('prepare', 'Decide whether to start a run');
+  assert.match(decide, /implement\) node "\$HARNESS\/ci\/factory-trigger\.mjs" implement /);
+  assert.match(decide, /fix\) node "\$HARNESS\/ci\/fix-trigger\.mjs" recheck ;;/);
+  assert.match(decide, /\*\) echo "::error::mode must be implement or fix.*exit 1 ;;/);
+  assert.match(code, /^      mode: \{ type: string, default: implement \}$/m);
+  assert.match(code, /^      max-turns: \{ type: string, default: '60' \}$/m);
+  const given = { FACTORY_MODE: 'mode', FIX_ISSUE: 'fix-issue', FIX_HEAD: 'fix-head', BUILD_RUN_ID: 'build-run-id', BUILD_RUN_ATTEMPT: 'build-run-attempt' };
+  for (const [name, input] of Object.entries(given)) assert.equal(env(decide, name), `\${{ inputs.${input} }}`, name);
+  assert.equal(env(step('prepare', 'Prepare the branch'), 'FACTORY_SIZE_APPROVED'), '${{ steps.trigger.outputs.size-approved }}', 'both modes give the size approval');
+  assert.match(step('prepare', 'Check out the product'), /fetch-depth: 0/);
+});
+
+test('a fix run adds the failed attempt\'s failures to the input before the branch is packed', () => {
+  const add = step('prepare', 'Add the failing checks to the input');
+  assert.equal(condition(add), 'inputs.mode == \'fix\' && steps.prep.outputs.prepared == \'true\'');
+  assert.equal(env(add, 'BUILD_RUN_ID'), '${{ inputs.build-run-id }}');
+  assert.equal(env(add, 'BUILD_RUN_ATTEMPT'), '${{ inputs.build-run-attempt }}');
+  assert.match(add, /fix-input\.mjs" "\$RUNNER_TEMP\/failures\.md"\n[^]*cat "\$RUNNER_TEMP\/failures\.md" >> \.factory\/run\/input\.md$/m);
+  assert.doesNotMatch(add, /continue-on-error/, 'a fix run without its input mustn\'t reach the agent');
+  const order = steps('prepare').map(text => text.match(/name: (.+)/)[1]);
+  assert.deepEqual(order.slice(-4), ['Prepare the branch', 'Add the failing checks to the input', 'Pack the branch', 'Hand the branch over']);
+});
+
+test('the App\'s token is created after the plan, for contents, pull requests and issues only', () => {
+  assert.deepEqual(steps('post').map(text => text.match(/name: (.+)/)[1]).slice(-3), ['Check the work and plan what to post', 'Create the implementer App\'s token', 'Post the run']);
+  assert.deepEqual(step('post', 'Create the implementer App\'s token').match(/permission-[a-z-]+: \w+/g),
+    ['permission-contents: write', 'permission-pull-requests: write', 'permission-issues: write']);
+});
+
 test('the harness is this workflow\'s own commit, and leaves the workspace before the agent starts', () => {
   for (const name of Object.keys(jobs)) assert.match(step(name, 'Fetch the harness'), /repository: \$\{\{ job\.workflow_repository \}\}\n\s+ref: \$\{\{ job\.workflow_sha \}\}/, name);
   assert.match(steps('agent')[1], /mv harness "\$folder"/);

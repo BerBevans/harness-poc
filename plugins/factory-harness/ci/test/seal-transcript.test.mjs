@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { belongsToRun, keepSealed } from '../keep-transcript.mjs';
 import { seal, unseal } from '../lib/seal.mjs';
 import { sealTranscript } from '../seal-transcript.mjs';
+import { env, readWorkflow } from './workflow-jobs.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const pair = bits => crypto.generateKeyPairSync('rsa', { modulusLength: bits, publicKeyEncoding: { type: 'spki', format: 'pem' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } });
@@ -196,6 +197,32 @@ for (const { name, role, agent, posters, uploads = [] } of ACTIONS) {
       assert.match(steps[poster], /TRANSCRIPT_KEPT: \$\{\{ steps\.transcript\.outputs\.kept == 'sealed' && steps\.handover\.outcome != 'success' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}/);
       assert.match(steps[poster], /TRANSCRIPT_KEY: \$\{\{ steps\.transcript\.outputs\.key \}\}/);
     }
+  });
+}
+
+for (const [file, role, agent] of [['implementer', '${{ inputs.mode }}', 'Run the implementer'], ['spec-agent', 'spec', 'Run the spec agent'],
+  ['holdout-draft', 'holdout-draft', 'Run the holdout drafter'], ['holdout-tests', 'holdout-tests', 'Run the holdout tester']]) {
+  test(`${file}.yml: the agent's job seals its transcript, hands it over for a day, and says so when it's lost`, () => {
+    const { jobs, steps, step } = readWorkflow(`${file}.yml`);
+    const names = steps('agent').map(text => text.match(/name: (.+)/)[1]);
+    assert.equal(names.indexOf('Encrypt the transcript'), names.indexOf(agent) + 1);
+    const sealing = step('agent', 'Encrypt the transcript');
+    assert.match(sealing, /id: transcript\n +if: always\(\) && steps\.agent\.outcome != 'skipped'\n +continue-on-error: true\n/);
+    assert.ok(sealing.includes(`AGENT_ROLE: ${role}\n`));
+    assert.match(sealing, /seal-transcript\.mjs" "\$RUNNER_TEMP\/agent\/transcript\.jsonl" "\$RUNNER_TEMP\/sealed\/transcript\.sealed"/);
+    const handover = step('agent', 'Hand the encrypted transcript over');
+    assert.match(handover, /id: transcript-handover\n +if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed'\n +continue-on-error: true\n/);
+    assert.ok(handover.includes(`name: sealed-transcript-${role}\n`));
+    assert.match(handover, /path: \$\{\{ runner\.temp \}\}\/sealed\/transcript\.sealed\n[^]*retention-days: 1(?:\n|$)/);
+    assert.ok(jobs['keep-transcript'].includes(`          role: ${role}\n`));
+    assert.match(step('agent', 'Warn that the transcript is lost'), /if: always\(\) && steps\.transcript\.outputs\.kept == 'sealed' && steps\.transcript-handover\.outcome != 'success'\n[^]*::warning::/);
+    // The two that write to a public issue or PR say there whether the transcript was kept.
+    const posting = steps('post').filter(text => text.includes('TRANSCRIPT_KEPT'));
+    assert.equal(posting.length, { implementer: 2, 'spec-agent': 1 }[file] ?? 0);
+    if (posting.length === 0) return;
+    assert.match(jobs.agent, /^      transcript-kept: \$\{\{ steps\.transcript\.outputs\.kept == 'sealed' && steps\.transcript-handover\.outcome != 'success' && 'false' \|\| steps\.transcript\.outputs\.kept \}\}$/m);
+    assert.match(jobs.agent, /^      transcript-key: \$\{\{ steps\.transcript\.outputs\.key \}\}$/m);
+    for (const text of posting) for (const [name, output] of [['KEPT', 'kept'], ['KEY', 'key']]) assert.equal(env(text, `TRANSCRIPT_${name}`), `\${{ needs.agent.outputs.transcript-${output} }}`);
   });
 }
 
