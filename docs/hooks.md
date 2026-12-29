@@ -415,7 +415,17 @@ jobs:
 
 ## The holdout drafter
 
-The `holdout-draft` action drafts an issue's holdout scenarios from its public spec and opens a PR with them. It runs in the private holdout repo, so a draft never passes through the public repo's Actions. Name the workflow `draft-holdouts.yml`, which is what the product's spec workflow starts:
+The `holdout-draft.yml` reusable workflow drafts an issue's holdout scenarios from its public spec and opens a PR with them. The private holdout repo calls it, so a draft never passes through the public repo's Actions. It runs five jobs, and the token of the one that runs the agent can't write to that repo or read it:
+
+| Job | What it does | Keys |
+|---|---|---|
+| `prepare` | reads the spec and any current draft | a job token that can read |
+| `agent` | the agent | the Claude and telemetry tokens |
+| `post` | checks the draft, then opens or updates the PR | a job token that can write contents and PRs |
+| `notice` | tells the owner when a run fails | a job token that can write issues |
+| `keep-transcript` | moves the encrypted transcript to R2 | the transcript's private key and the R2 token |
+
+Name the workflow `draft-holdouts.yml`, which is what the product's spec workflow starts:
 
 ```yaml
 name: Draft holdouts
@@ -441,23 +451,28 @@ concurrency:
 
 jobs:
   draft:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The most any of its jobs asks for. With less, the run doesn't start.
     permissions:
+      actions: write
       contents: write
       issues: write
       pull-requests: write
-    steps:
-      - uses: <owner>/harness-poc/actions/holdout-draft@v0.35.0
-        with:
-          product-repository: <owner>/<product repo>
-          issue: ${{ inputs.issue }}
-          automatic: ${{ inputs.automatic }}
-          owner-user-ids: <your numeric user ID>
-          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # and the otel- inputs and transcript-public-key, as for the spec agent
-
-  # and a keep-transcript job that needs draft, as for the reviewer, with role: holdout-draft
+    uses: <owner>/harness-poc/.github/workflows/holdout-draft.yml@v0.35.0
+    with:
+      product-repository: <owner>/<product repo>
+      issue: ${{ inputs.issue }}
+      automatic: ${{ inputs.automatic }}
+      owner-user-ids: <your numeric user ID>
+      otel-endpoint: ${{ vars.GRAFANA_OTLP_ENDPOINT }}
+      transcript-public-key: ${{ vars.TRANSCRIPT_PUBLIC_KEY }}
+    secrets:
+      claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      otel-headers: ${{ secrets.GRAFANA_OTLP_HEADERS }}
+      transcript-private-key: ${{ secrets.TRANSCRIPT_PRIVATE_KEY }}
+      r2-endpoint: ${{ secrets.R2_ENDPOINT }}
+      r2-bucket: ${{ secrets.R2_BUCKET_NAME }}
+      r2-access-key-id: ${{ secrets.R2_ACCESS_KEY_ID }}
+      r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
 - **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
@@ -465,6 +480,9 @@ jobs:
 - **Each scenario tests a rule in the public spec.** It must quote the rule, and `ci/holdout-draft.mjs` refuses a draft whose quote isn't in the spec. That proves the rule was published, not that the scenario follows from it, which is for the owner to judge. Rules the spec doesn't state are listed in the PR instead.
 - **Five scenarios at most, or none with a reason,** which the owner approves in the same way.
 - **The agent works as the spec agent does:** it reads the product checkout, writes only under `.factory/run/` and holds no GitHub token. Its instructions are `prompts/holdout-drafter.md`.
+- **`post` trusts nothing from the agent's job.** The files arrive through `ci/pack-files.mjs`, as the spec agent's do, and `post` checks them again, looking for secrets by shape only. What `prepare` read travels as an artifact the agent's job could replace, so `post` compares it with a hash `prepare` gave directly.
+- **To try again, run the workflow by hand.** "Re-run failed jobs" starts again after `prepare` fails and does nothing after the agent's job fails. After `post` fails it helps only if nothing was committed to an open PR. While a PR is open, re-running `post` never overwrites your edits: it fails instead. Don't re-run it once the PR is closed, because it starts the branch again.
+- **The `holdout-draft` action is the old, single-job version.** It still works, and will be removed.
 - **A failed or timed-out run opens an issue in the holdout repo** that mentions the owner, because an App starts most runs and nobody would be told.
 - **The repo must allow Actions to create pull requests** (Settings, Actions, General). GitHub starts no workflow for a PR opened with the workflow's own token.
 
