@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { MAX_SCENARIOS } from '../holdout-draft.mjs';
 import { condition, env, evaluate, readWorkflow, ROOT, unique } from './workflow-jobs.mjs';
 
 const { code, jobs, steps, step, keys, granted } = readWorkflow('holdout-draft.yml');
@@ -105,4 +106,23 @@ test('the documented caller gives what the workflow asks for, or the run wouldn\
   assert.deepEqual(names(secrets), names(declaredSecrets));
   assert.deepEqual(names(inputs), names(declaredInputs).filter(name => !['max-turns', 'model'].includes(name)));
   assert.deepEqual(permissions.trim().split(/\n\s*/).sort(), ['actions: write', 'contents: write', 'issues: write', 'pull-requests: write']);
+});
+
+test('the prompt names the files and the limit this script checks', () => {
+  const prompt = fs.readFileSync(path.join(ROOT, 'plugins/factory-harness/prompts/holdout-drafter.md'), 'utf8');
+  for (const name of ['input.md', 'scenarios.md', 'gaps.md']) assert.ok(prompt.includes(`.factory/run/${name}`), name);
+  assert.equal(MAX_SCENARIOS, 5);
+  assert.match(prompt, /Write at most five,/);
+});
+
+test('the request starts the workflow the docs name, with a token for Actions only', () => {
+  const request = fs.readFileSync(path.join(ROOT, 'actions/holdout-request/action.yml'), 'utf8');
+  const docs = fs.readFileSync(path.join(ROOT, 'docs/hooks.md'), 'utf8');
+  const workflow = request.match(/gh workflow run (\S+)/)[1];
+  assert.ok(docs.includes(`Name the workflow \`${workflow}\``), workflow);
+  assert.deepEqual(request.match(/permission-.+/g), ['permission-actions: write']);
+  for (const input of ['issue', 'automatic']) {
+    assert.match(request, new RegExp(`-f ${input}=`));
+    assert.match(docs, new RegExp(`^ {6}${input}:$`, 'm'), input);
+  }
 });

@@ -213,7 +213,7 @@ jobs:
 
       # Stand-ins for programs the agent's code could write in the checkout: each leaves a marker
       # outside it if it ever runs. A tracked change gives git diff something to hand an external diff.
-      # The real factory command goes first on PATH, as actions/implement puts it.
+      # The real factory command goes first on PATH, as implementer.yml puts it.
       - name: Plant programs in the checkout and write the factory command
         env:
           FACTORY_REPO: ${{ github.workspace }}

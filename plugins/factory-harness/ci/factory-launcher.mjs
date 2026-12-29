@@ -21,7 +21,7 @@ export const VERBS = { build: 'dotnet.mjs', test: 'dotnet.mjs', format: 'dotnet.
 // The verbs that take no arguments.
 export const NO_ARGUMENTS = ['lines', 'scenarios'];
 
-// The implementer's allow rules, which actions/implement passes to run-agent. The prompt names these
+// The implementer's allow rules, which implementer.yml passes to run-agent. The prompt names these
 // commands; a test keeps the two in step. Claude Code matches a rule against the command as written,
 // and its docs say an allow rule doesn't match past a leading assignment of a variable outside an
 // unlisted "known-safe" set. `PATH=./x:$PATH factory` must be refused, since it would run a factory
