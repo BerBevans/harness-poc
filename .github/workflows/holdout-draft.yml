@@ -1,0 +1,280 @@
+# Drafts a product issue's holdout scenarios and opens a PR with them, in jobs of its own so that no job
+# holds more than it needs. The private holdout repo calls it, never the public product repo: its log and
+# its PR show the scenarios. The calling job must grant actions, contents, issues and pull-requests write,
+# or the run doesn't start, and that repo must allow Actions to create pull requests:
+#   prepare          no agent: reads the public spec and any current draft, and decides whether to run
+#   agent            the agent: the Claude and telemetry tokens, and a job token with no permissions
+#   post             no agent: checks the draft, then commits it and opens or updates the PR
+#   notice           no agent: opens an issue that tells the owner when a run fails
+#   keep-transcript  no agent: moves the encrypted transcript to R2
+#
+# Every job checks the harness out at the commit this file came from, so the caller's tag is the only
+# version. Everything that comes out of the agent job is untrusted, its outputs included, and it could
+# replace the other jobs' artifacts. So post checks what prepare read against a hash from prepare itself.
+name: Holdout draft
+
+on:
+  workflow_call:
+    inputs:
+      # The public product repo, as owner/name, and the number of its issue, which must have a spec.
+      product-repository: { type: string, required: true }
+      issue: { type: string, required: true }
+      # True when the spec workflow asked, so scenarios the owner has approved are left alone.
+      automatic: { type: boolean, default: false }
+      # Numeric GitHub user IDs who can open an issue that gets scenarios, comma-separated.
+      owner-user-ids: { type: string, required: true }
+      model: { type: string, default: claude-sonnet-5-5 }
+      max-turns: { type: string, default: '20' }
+      # As for run-agent. Empty turns telemetry off.
+      otel-endpoint: { type: string }
+      # The PEM key that encrypts the transcript. It isn't a secret. Empty keeps no transcript.
+      transcript-public-key: { type: string }
+    secrets:
+      # From claude setup-token, so usage stays within the subscription.
+      claude-code-oauth-token: { required: true }
+      # Holds a telemetry token that can only write metrics, logs and traces.
+      otel-headers: { required: false }
+      # The rest are for keep-transcript, as for the action of that name.
+      transcript-private-key: { required: false }
+      r2-endpoint: { required: false }
+      r2-bucket: { required: false }
+      r2-access-key-id: { required: false }
+      r2-secret-access-key: { required: false }
+
+permissions: {}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      attempt: ${{ github.run_attempt }}
+      run: ${{ steps.prepare.outputs.run }}
+      state-hash: ${{ steps.prepare.outputs.state-hash }}
+    steps:
+      - &harness
+        name: Fetch the harness
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: harness
+          persist-credentials: false
+
+      - name: Read the spec and any current draft
+        id: prepare
+        env:
+          PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+          ISSUE_NUMBER: ${{ inputs.issue }}
+          AUTOMATIC: ${{ inputs.automatic }}
+          OWNER_USER_IDS: ${{ inputs.owner-user-ids }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/holdout-draft.mjs prepare "$RUNNER_TEMP/input" "$RUNNER_TEMP/state/state.json"
+
+      - name: Hand the input over
+        if: steps.prepare.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: draft-input
+          path: ${{ runner.temp }}/input/input.md
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Hand over what was read
+        if: steps.prepare.outputs.run == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: draft-state
+          path: ${{ runner.temp }}/state/state.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  agent:
+    needs: prepare
+    # Re-running this job without prepare would start from what an earlier attempt read, so it does nothing.
+    if: needs.prepare.outputs.run == 'true' && needs.prepare.outputs.attempt == github.run_attempt
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Both checkouts are of public repos, so the job token can't even read the hidden tests.
+    permissions: {}
+    outputs:
+      agent: ${{ steps.agent.outcome }}
+      withheld: ${{ steps.pack.outputs.withheld != 'none' && steps.pack.outputs.withheld || steps.handover.outcome == 'success' && 'none' || 'lost' }}
+    steps:
+      - *harness
+
+      # A folder laid out as GitHub lays out an action's, where run-agent reads the tag, and out of the
+      # agent's reach.
+      - name: Move the harness out of the workspace
+        env:
+          WORKFLOW_REF: ${{ job.workflow_ref }}
+          WORKFLOW_REPOSITORY: ${{ job.workflow_repository }}
+        run: |
+          tag="${WORKFLOW_REF##*@}"
+          folder="$RUNNER_TEMP/_actions/$WORKFLOW_REPOSITORY/${tag#refs/*/}"
+          mkdir -p "$(dirname "$folder")"
+          mv harness "$folder"
+          echo "HARNESS=$folder/plugins/factory-harness" >> "$GITHUB_ENV"
+
+      - name: Check out the product
+        id: checkout
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.product-repository }}
+          persist-credentials: false
+
+      - name: Fetch the input
+        uses: actions/download-artifact@v8
+        with:
+          name: draft-input
+          path: .factory/run
+
+      - name: Run the holdout drafter
+        id: agent
+        continue-on-error: true
+        env:
+          AGENT_MODEL: ${{ inputs.model }}
+          AGENT_MAX_TURNS: ${{ inputs.max-turns }}
+          AGENT_ROLE: holdout-draft
+          AGENT_OTEL_ENDPOINT: ${{ inputs.otel-endpoint }}
+          AGENT_OTEL_HEADERS: ${{ secrets.otel-headers }}
+          AGENT_OTEL_TRACES: 'false'
+          AGENT_ALLOWED_TOOLS: |
+            Read(./**)
+            Edit(./.factory/run/**)
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.claude-code-oauth-token }}
+          FACTORY_ISSUE: ${{ inputs.issue }}
+          FACTORY_BASE_SHA: ${{ steps.checkout.outputs.commit }}
+        run: |
+          AGENT_PROMPT="$(cat "$HARNESS/prompts/holdout-drafter.md")" PLUGIN_DIR="$HARNESS" \
+            node "$HARNESS/ci/run-agent.mjs" "$RUNNER_TEMP/agent/tool" "$RUNNER_TEMP/agent/transcript.jsonl"
+
+      # Anyone who can read the repo can download an artifact, so only the encrypted file is uploaded.
+      - name: Encrypt the transcript
+        id: transcript
+        if: always() && steps.agent.outcome != 'skipped'
+        # The later steps must still run, so a failure here must not skip them.
+        continue-on-error: true
+        env:
+          AGENT_ROLE: holdout-draft
+          FACTORY_ISSUE: ${{ inputs.issue }}
+          TRANSCRIPT_PUBLIC_KEY: ${{ inputs.transcript-public-key }}
+        run: node "$HARNESS/ci/seal-transcript.mjs" "$RUNNER_TEMP/agent/transcript.jsonl" "$RUNNER_TEMP/sealed/transcript.sealed"
+
+      - name: Hand the encrypted transcript over
+        id: transcript-handover
+        if: always() && steps.transcript.outputs.kept == 'sealed'
+        continue-on-error: true
+        uses: actions/upload-artifact@v7
+        with:
+          name: sealed-transcript-holdout-draft
+          path: ${{ runner.temp }}/sealed/transcript.sealed
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+      - name: Warn that the transcript is lost
+        if: always() && steps.transcript.outputs.kept == 'sealed' && steps.transcript-handover.outcome != 'success'
+        continue-on-error: true
+        run: echo "::warning::The transcript wasn't kept, because its encrypted artifact couldn't be uploaded."
+
+      # Looks for secrets first, and copies nothing if it finds one.
+      - name: Pack the draft
+        id: pack
+        if: steps.agent.outcome == 'success'
+        env:
+          SECRET_VALUES: |
+            ${{ secrets.claude-code-oauth-token }}
+            ${{ secrets.otel-headers }}
+        run: node "$HARNESS/ci/pack-files.mjs" "$GITHUB_WORKSPACE" "$RUNNER_TEMP/draft" scenarios.md gaps.md
+
+      - name: Hand the draft over
+        id: handover
+        if: steps.pack.outputs.withheld == 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: draft-files
+          path: ${{ runner.temp }}/draft
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  post:
+    needs: [prepare, agent]
+    # Whatever happened to the agent's job, but not when it was re-run without prepare and so did nothing.
+    if: >-
+      always() && needs.prepare.outputs.run == 'true' &&
+      (needs.agent.result != 'skipped' || needs.prepare.outputs.attempt == github.run_attempt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - *harness
+
+      - name: Fetch what was read
+        uses: actions/download-artifact@v8
+        with:
+          name: draft-state
+          path: ${{ runner.temp }}/state
+
+      - name: Fetch the draft
+        id: fetch
+        if: needs.agent.outputs.withheld == 'none'
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: draft-files
+          path: ${{ runner.temp }}/draft
+
+      - name: Check the draft and open its PR
+        env:
+          AGENT_OUTCOME: ${{ needs.agent.outputs.agent }}
+          WITHHELD: ${{ steps.fetch.outcome != 'failure' && needs.agent.outputs.withheld || 'lost' }}
+          STATE_HASH: ${{ needs.prepare.outputs.state-hash }}
+          PRODUCT_REPOSITORY: ${{ inputs.product-repository }}
+          ISSUE_NUMBER: ${{ inputs.issue }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node harness/plugins/factory-harness/ci/holdout-draft.mjs post "$RUNNER_TEMP/draft" "$RUNNER_TEMP/state/state.json"
+
+  # An App starts most runs, so nobody would be told about a failed one. A timeout counts as cancelled.
+  notice:
+    needs: [prepare, agent, post]
+    if: failure() || cancelled()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Tell the owner about a failure
+        env:
+          ISSUE_NUMBER: ${{ inputs.issue }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "Drafting the holdouts for issue $ISSUE_NUMBER failed" \
+            --body "@$GITHUB_REPOSITORY_OWNER the reason is in $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Run the workflow by hand to try again."
+
+  keep-transcript:
+    needs: agent
+    if: always() && needs.agent.result != 'skipped' && inputs.transcript-public-key != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # to delete the encrypted artifact
+      contents: read
+    steps:
+      - *harness
+      - uses: ./harness/actions/keep-transcript
+        with:
+          role: holdout-draft
+          private-key: ${{ secrets.transcript-private-key }}
+          r2-endpoint: ${{ secrets.r2-endpoint }}
+          r2-bucket: ${{ secrets.r2-bucket }}
+          r2-access-key-id: ${{ secrets.r2-access-key-id }}
+          r2-secret-access-key: ${{ secrets.r2-secret-access-key }}
