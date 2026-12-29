@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
-// Dependabot bumps action and package versions. New packages are caught by the package check.
+// Dependabot bumps action and package versions.
 export const DEPENDABOT_USER_ID = 49699333;
 
 const PAGE_SIZE = 100;
