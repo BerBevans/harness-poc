@@ -198,12 +198,25 @@ for (const { name, role, agent, posters, uploads = [] } of ACTIONS) {
   });
 }
 
-for (const [file, role, agent] of [['implementer', '${{ inputs.mode }}', 'Run the implementer'], ['spec-agent', 'spec', 'Run the spec agent'],
-  ['holdout-draft', 'holdout-draft', 'Run the holdout drafter'], ['holdout-tests', 'holdout-tests', 'Run the holdout tester']]) {
+const WORKFLOWS = [
+  ['holdout-draft', 'holdout-draft', 'Run the holdout drafter', 'Pack the draft'],
+  ['holdout-tests', 'holdout-tests', 'Run the holdout tester', 'Pack the tests'],
+  ['implementer', '${{ inputs.mode }}', 'Run the implementer', 'Pack the work'],
+  ['spec-agent', 'spec', 'Run the spec agent', 'Pack the round'],
+];
+
+test('every reusable workflow that runs an agent is checked below', () => {
+  const folder = path.join(ROOT, '.github/workflows');
+  const running = fs.readdirSync(folder).filter(file => { const text = fs.readFileSync(path.join(folder, file), 'utf8'); return /^  workflow_call:/m.test(text) && /run-agent\.mjs/.test(text); });
+  assert.deepEqual(running.sort(), WORKFLOWS.map(([file]) => `${file}.yml`));
+});
+
+for (const [file, role, agent, pack] of WORKFLOWS) {
   test(`${file}.yml: the agent's job seals its transcript, hands it over for a day, and says so when it's lost`, () => {
     const { jobs, steps, step } = readWorkflow(`${file}.yml`);
     const names = steps('agent').map(text => text.match(/name: (.+)/)[1]);
     assert.equal(names.indexOf('Encrypt the transcript'), names.indexOf(agent) + 1);
+    assert.deepEqual(names.filter((_, i) => steps('agent')[i].includes('secrets.claude-code-oauth-token')), [agent, pack], 'only the agent and the secret check see the Claude token');
     const sealing = step('agent', 'Encrypt the transcript');
     assert.match(sealing, /id: transcript\n +if: always\(\) && steps\.agent\.outcome != 'skipped'\n +continue-on-error: true\n/);
     assert.ok(sealing.includes(`AGENT_ROLE: ${role}\n`));
