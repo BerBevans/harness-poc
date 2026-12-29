@@ -2,32 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { FACTORY_IDENTITY, stepOutputs } from '../branch-prep.mjs';
 import { IMPLEMENTER_ALLOWED_TOOLS } from '../factory-launcher.mjs';
 import { FIX_JOB_NAMES } from '../fix-trigger.mjs';
+import { condition, env, readWorkflow, ROOT, unique } from './workflow-jobs.mjs';
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
-const WORKFLOW = fs.readFileSync(path.join(ROOT, '.github/workflows/implementer.yml'), 'utf8');
-
-// Each job's text by its id, comments left out, with the steps shared through anchors written in.
-const code = WORKFLOW.split('\n').filter(line => !/^\s*#/.test(line)).join('\n');
-const shared = Object.fromEntries([...code.matchAll(/^      - &(\w+)\n([\s\S]*?)(?=\n      - |\n\n)/gm)].map(m => [m[1], m[2]]));
-const jobs = Object.fromEntries(code.slice(code.indexOf('\njobs:\n') + 7).split(/^(?=  [a-z-]+:$)/m)
-  .map(text => [text.match(/^  ([a-z-]+):/)[1], text.replace(/^      - \*(\w+)$/gm, (_, name) => `      - ${shared[name].trim()}`)]));
-const steps = job => jobs[job].split(/\n      - /).slice(1);
-const step = (job, name) => {
-  const found = steps(job).find(text => text.includes(`name: ${name}\n`));
-  assert.ok(found, `no step "${name}" in ${job}`);
-  return found;
-};
-const env = (text, name) => text.match(new RegExp(`^          ${name}: (.+)$`, 'm'))?.[1];
-const condition = text => text.match(/^ +if: (?:>-\n +)?(.+?(?:&&\n.+)*)$/m)?.[1].replace(/\s+/g, ' ');
-const unique = (text, pattern) => [...new Set([...text.matchAll(pattern)].map(m => m[1]))].sort();
+const { code, jobs, steps, step, keys, granted } = readWorkflow('implementer.yml');
 
 test('each job holds only its own keys, and the agent\'s has none that can store, push or post', () => {
-  const keys = Object.fromEntries(Object.entries(jobs).map(([name, text]) => [name, unique(text, /secrets\.([\w-]+)/g)]));
-  assert.deepEqual(keys, {
+  assert.deepEqual(keys(), {
     prepare: [],
     agent: ['claude-code-oauth-token', 'otel-headers'],
     post: ['app-private-key'],
@@ -43,8 +26,7 @@ test('each job holds only its own keys, and the agent\'s has none that can store
 
 test('only keep-transcript has a job token that can write, and only to delete the artifact', () => {
   assert.match(code, /^permissions: \{\}$/m);
-  const granted = Object.fromEntries(Object.entries(jobs).map(([name, text]) => [name, text.match(/^    permissions:\n((?: {6}.+\n)+)/m)[1].trim().split(/\n\s+/).map(line => line.replace(/ #.*/, ''))]));
-  assert.deepEqual(granted, {
+  assert.deepEqual(granted(), {
     prepare: ['actions: read', 'checks: read', 'contents: read', 'issues: read', 'pull-requests: read'],
     agent: ['contents: read'],
     post: ['contents: read'],
