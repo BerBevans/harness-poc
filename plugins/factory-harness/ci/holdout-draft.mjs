@@ -136,9 +136,9 @@ export const prBody = ({ issue, gaps, product }) => [
 /** Checks the draft, then commits it and opens or updates its PR. Resolves to { passed, lines }. */
 export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   const failed = problem => ({ passed: false, lines: [`::error::Nothing was drafted: ${problem}.`] });
-  if (env.AGENT_OUTCOME !== 'success') return failed('the agent run failed or reached its turn cap');
+  if (env.AGENT_OUTCOME !== 'success') return failed('the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap');
   const withheld = env.WITHHELD ?? 'none';
-  if (withheld !== 'none') return failed(`its files weren't handed over (${Object.hasOwn(WITHHELD, withheld) ? withheld : 'lost'}), as its job's log says`);
+  if (withheld !== 'none') return failed(`its files weren't handed over (${Object.hasOwn(WITHHELD, withheld) ? withheld : 'lost'}), as the log of its job or this one says`);
   const saved = fs.readFileSync(stateFile, 'utf8');
   if (env.STATE_HASH !== undefined && hash(saved) !== env.STATE_HASH) return failed('what the first job read was changed on its way here');
   const state = JSON.parse(saved);
@@ -162,7 +162,7 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   if (!pr) {
     // Starting the branch again would throw away the owner's edits, if only this job was run again.
     const opened = await repo.openPr(branch);
-    if (opened) return failed(`PR #${opened.number} was opened after this run started`);
+    if (opened) return failed(`PR #${opened.number} is already open and may hold your edits. Run the whole workflow again to redraft it`);
     await repo.startBranch(branch);
   }
   if (changed) {

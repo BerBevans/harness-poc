@@ -130,7 +130,7 @@ test('in a job of its own, post refuses files that weren\'t handed over, and a s
   };
   assert.match(await posting({}), /Opened PR #12/);
   assert.match(await posting({ WITHHELD: 'secret' }), /weren't handed over \(secret\)/);
-  for (const WITHHELD of ['', 'lost', 'toString', 'x\n::notice::y']) assert.match(await posting({ WITHHELD }), /weren't handed over \(lost\), as its job's log says\.$/);
+  for (const WITHHELD of ['', 'lost', 'toString', 'x\n::notice::y']) assert.match(await posting({ WITHHELD }), /weren't handed over \(lost\), as the log of its job or this one says\.$/);
   assert.match(await posting({ STATE_HASH: '' }), /was changed on its way here/);
   const state = JSON.parse(fs.readFileSync(where.stateFile, 'utf8'));
   fs.writeFileSync(where.stateFile, JSON.stringify({ ...state, issue: 6 }));
@@ -145,7 +145,7 @@ test('running only post again leaves the PR it opened alone', async t => {
   fs.writeFileSync(path.join(where.dir, 'gaps.md'), 'None.');
   const later = fakeGitHub({ pr: 12, branch: fileText(scenario(2)), leftover: true });
   const again = await post({ ...where, env: env(), fetchImpl: later.fetchImpl });
-  assert.match(again.lines[0], /PR #12 was opened after this run started/);
+  assert.match(again.lines[0], /PR #12 is already open/);
   assert.deepEqual(later.sent, []);
 });
 
@@ -185,7 +185,7 @@ test('an issue the owner didn\'t open, without a spec, or that is a PR is refuse
 
 test('a failed run or a bad file posts nothing', async t => {
   const cases = [
-    [{}, { AGENT_OUTCOME: 'failure' }, /agent run failed/],
+    [{}, { AGENT_OUTCOME: 'failure' }, /agent didn't run, failed/],
     [{ 'gaps.md': null }, {}, /didn't write gaps\.md/],
     [{ 'notes.md': 'x' }, {}, /something other than its two files/],
     [{ 'gaps.md': ' ' }, {}, /empty/],
