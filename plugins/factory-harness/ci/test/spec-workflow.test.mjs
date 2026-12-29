@@ -52,6 +52,7 @@ test('each job runs when it should, on a first attempt and on a re-run', () => {
     // [what happened, run, prepare's attempt, this attempt, the agent's job's result, post's outcome, agent, post, request run]
     ['a complete round', 'true', '1', '1', 'success', 'complete', true, true, true],
     ['a round with questions', 'true', '1', '1', 'success', 'questions', true, true, false],
+    ['prepare failed after deciding to run', 'true', '1', '1', 'skipped', '', true, true, false],
     ['nothing to do', 'false', '1', '1', 'skipped', '', false, false, false],
     ['the agent\'s job timed out', 'true', '1', '1', 'failure', '', true, true, false],
     ['only the agent\'s job was re-run', 'true', '1', '2', 'skipped', '', false, false, false],
@@ -78,6 +79,28 @@ test('files that were withheld, or lost on the way out or in, are never taken as
   assert.deepEqual([into('success', 'none'), into('failure', 'none'), into('skipped', 'secret'), into('skipped', '')], ['none', 'lost', 'secret', 'lost']);
   assert.match(step('post', 'Fetch the round'), /continue-on-error: true/);
   assert.equal(condition(step('agent', 'Hand the round over')), 'steps.give.outputs.withheld == \'none\'');
+});
+
+test('the agent\'s jobs upload only the sealed transcript and the packed work, and look for their own tokens first', () => {
+  for (const [workflow, work, pack] of [[readWorkflow('spec-agent.yml'), 'round', 'Pack the round'], [readWorkflow('implementer.yml'), 'work', 'Pack the work']]) {
+    const uploads = workflow.steps('agent').filter(text => text.includes('actions/upload-artifact@')).map(text => env(text, 'path'));
+    assert.deepEqual(uploads, ['${{ runner.temp }}/sealed/transcript.sealed', `\${{ runner.temp }}/${work}`]);
+    const sealing = workflow.step('agent', 'Encrypt the transcript');
+    assert.match(sealing, /if: always\(\) && steps\.agent\.outcome != 'skipped'\n\s+continue-on-error: true/);
+    assert.match(sealing, /"\$RUNNER_TEMP\/sealed\/transcript\.sealed"$/m);
+    assert.match(workflow.step('agent', pack), /SECRET_VALUES: \|\n\s+\$\{\{ secrets\.claude-code-oauth-token \}\}\n\s+\$\{\{ secrets\.otel-headers \}\}\n/);
+  }
+});
+
+test('what one job hands over is what the next one reads', () => {
+  const names = (job, action) => steps(job).filter(text => text.includes(`actions/${action}-artifact@`)).map(text => env(text, 'name'));
+  assert.deepEqual([names('prepare', 'upload'), names('agent', 'download')], [['spec-input'], ['spec-input']]);
+  assert.deepEqual([names('agent', 'upload'), names('post', 'download')], [['sealed-transcript-spec', 'spec-round'], ['spec-round']]);
+  assert.match(step('agent', 'Pack the round'), /"\$RUNNER_TEMP\/round"$/m);
+  assert.equal(env(step('post', 'Fetch the round'), 'path'), '${{ runner.temp }}/round');
+  assert.match(step('post', 'Check and post the round'), /^ +id: post\n[^]*spec-post\.mjs "\$RUNNER_TEMP\/round"$/m);
+  assert.match(jobs.post, /^      outcome: \$\{\{ steps\.post\.outputs\.outcome \}\}$/m);
+  for (const name of ['run', 'issue', 'size-approved']) assert.ok(jobs.prepare.includes(`      ${name}: \${{ steps.trigger.outputs.${name} }}\n`), name);
 });
 
 test('the agent keeps its two file rules, its tracing and a model named in full', () => {
