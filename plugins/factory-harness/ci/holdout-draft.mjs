@@ -8,18 +8,22 @@
 // PR it comments which scenarios it added, changed or removed, so it can't undo an edit unseen.
 //
 // Usage: node holdout-draft.mjs prepare|post <run folder> <state file>
-// The state file carries what prepare read to post, so keep it where the agent can't write.
+// The state file carries what prepare read to post, so keep it where the agent can't write. When post is
+// a job of its own the file travels as an artifact, which the agent's job could replace, so prepare gives
+// its hash as an output and post refuses any other file.
 // Environment: GITHUB_API_URL, GITHUB_REPOSITORY (the holdout repo), GITHUB_REPOSITORY_OWNER, GITHUB_TOKEN
 // (contents and pull requests write there), PRODUCT_REPOSITORY (public, owner/name), ISSUE_NUMBER; for
 // prepare, OWNER_USER_IDS, AUTOMATIC (true when the spec workflow asked) and GITHUB_OUTPUT, which gets
-// run=true|false; for post, AGENT_OUTCOME and SECRET_VALUES, as for spec-post.mjs.
+// run=true|false and state-hash; for post, AGENT_OUTCOME and SECRET_VALUES, as for spec-post.mjs, and in a
+// job of its own STATE_HASH and WITHHELD (from pack-files.mjs, or lost).
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { scenariosPath } from './lib/holdout-files.mjs';
 import { BASE, holdoutRepo, issueNumber, readSpec } from './lib/holdout-repo.mjs';
 import { annotation, runIfMain } from './lib/pull-request.mjs';
-import { findSecrets, knownSecrets } from './spec-post.mjs';
+import { findSecrets, knownSecrets, WITHHELD } from './spec-post.mjs';
 
 export const MAX_SCENARIOS = 5;
 const MAX_TEXT = 20000;
@@ -28,6 +32,7 @@ const MIN_QUOTE = 15;
 const AGENT_FILES = ['input.md', 'scenarios.md', 'gaps.md'];
 
 const branchFor = issue => `scenarios/issue-${issue}`;
+const hash = text => createHash('sha256').update(text).digest('hex');
 
 const headings = text => [...text.matchAll(/^### (\d+)\. \S.*$/gm)];
 
@@ -55,10 +60,10 @@ export function changeNote(before, after) {
   return ['The scenarios were redrafted. Check that your own edits are still there.', '', ...(lines.length > 0 ? lines : ['- Only spacing changed.'])].join('\n');
 }
 
-/** Reads the spec and any current draft. Resolves to { passed, lines, run } and writes run to GITHUB_OUTPUT. */
+/** Reads the spec and any current draft. Resolves to { passed, lines, run, stateHash } and writes the last two to GITHUB_OUTPUT. */
 export async function prepare(options) {
   const result = await prepareDraft(options);
-  if (options.env.GITHUB_OUTPUT) fs.appendFileSync(options.env.GITHUB_OUTPUT, `run=${result.run}\n`);
+  if (options.env.GITHUB_OUTPUT) fs.appendFileSync(options.env.GITHUB_OUTPUT, `run=${result.run}\nstate-hash=${result.stateHash ?? ''}\n`);
   return result;
 }
 
@@ -74,11 +79,12 @@ async function prepareDraft({ dir, stateFile, env, fetchImpl = fetch }) {
 
   const current = file && Buffer.from(file.content, 'base64').toString('utf8');
   const state = { issue, title, spec, current, fileSha: file?.sha ?? null, pr: pr?.number ?? null };
+  const saved = JSON.stringify(state);
   fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-  fs.writeFileSync(stateFile, JSON.stringify(state));
+  fs.writeFileSync(stateFile, saved);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'input.md'), buildInput(state));
-  return { passed: true, run: true, lines: [`Drafting the scenarios for #${issue}${current ? ', starting from the current ones' : ''}.`] };
+  return { passed: true, run: true, stateHash: hash(saved), lines: [`Drafting the scenarios for #${issue}${current ? ', starting from the current ones' : ''}.`] };
 }
 
 // Quotes are compared without Markdown emphasis, line wrapping, curly quotes, or the backslash the
@@ -130,8 +136,12 @@ export const prBody = ({ issue, gaps, product }) => [
 /** Checks the draft, then commits it and opens or updates its PR. Resolves to { passed, lines }. */
 export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   const failed = problem => ({ passed: false, lines: [`::error::Nothing was drafted: ${problem}.`] });
-  if (env.AGENT_OUTCOME !== 'success') return failed('the agent run failed or reached its turn cap');
-  const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+  if (env.AGENT_OUTCOME !== 'success') return failed('the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap');
+  const withheld = env.WITHHELD ?? 'none';
+  if (withheld !== 'none') return failed(`its files weren't handed over (${Object.hasOwn(WITHHELD, withheld) ? withheld : 'lost'}), as the log of its job or this one says`);
+  const saved = fs.readFileSync(stateFile, 'utf8');
+  if (env.STATE_HASH !== undefined && hash(saved) !== env.STATE_HASH) return failed('what the first job read was changed on its way here');
+  const state = JSON.parse(saved);
   const draft = readDraft(dir, state, knownSecrets(env.SECRET_VALUES));
   if (draft.problem) return failed(draft.problem);
 
@@ -149,7 +159,12 @@ export async function post({ dir, stateFile, env, fetchImpl = fetch }) {
   if (pr && (await repo.get(`pulls/${pr}`)).state !== 'open') {
     return failed(`PR #${pr} was merged or closed while the agent ran`);
   }
-  if (!pr) await repo.startBranch(branch);
+  if (!pr) {
+    // Starting the branch again would throw away the owner's edits, if only this job was run again.
+    const opened = await repo.openPr(branch);
+    if (opened) return failed(`PR #${opened.number} is already open and may hold your edits. Run the whole workflow again to redraft it`);
+    await repo.startBranch(branch);
+  }
   if (changed) {
     // With the old file's sha, GitHub refuses the write if the file has changed since prepare read it.
     await repo.send('PUT', `contents/${scenariosPath(issue)}`, {

@@ -5,15 +5,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { giveRound } from '../spec-handover.mjs';
-import { run } from '../spec-post.mjs';
+import { packFiles } from '../pack-files.mjs';
+import { AGENT_FILES, run } from '../spec-post.mjs';
 
-const SCRIPT = fileURLToPath(new URL('../spec-handover.mjs', import.meta.url));
+const SCRIPT = fileURLToPath(new URL('../pack-files.mjs', import.meta.url));
+const NAMES = AGENT_FILES.slice(1);
 const TOKEN = 'a-token-shaped-like-nothing-known';
 const FILES = { 'input.md': '# Issue', 'spec.md': '## Summary', 'comment.md': 'First round.', 'outcome.json': '{ "outcome": "complete", "estimatedLines": 200 }' };
 
 function round(t, files = {}) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'spec-handover-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pack-files-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const repo = path.join(root, 'repo');
   const runFolder = path.join(repo, '.factory/run');
@@ -21,7 +22,7 @@ function round(t, files = {}) {
   for (const [name, text] of Object.entries({ ...FILES, ...files })) if (text !== null) fs.writeFileSync(path.join(runFolder, name), text);
   return { repo, runFolder, folder: path.join(root, 'round') };
 }
-const give = ({ repo, folder }) => giveRound({ repo, folder, secretValues: [TOKEN] }).withheld;
+const give = ({ repo, folder }) => packFiles({ repo, folder, names: NAMES, secretValues: [TOKEN] }).withheld;
 
 /** Posts what was handed over, as the second job does, and returns the calls made to GitHub. */
 async function post(folder, env = {}) {
@@ -84,7 +85,7 @@ test('the command looks for the secrets it is given, and writes its answer for t
   for (const [files, answer] of [[{}, 'none'], [{ 'spec.md': 'a-header-password-9' }, 'secret']]) {
     const r = round(t, files);
     const output = path.join(r.repo, 'output');
-    const ran = spawnSync(process.execPath, [SCRIPT, r.repo, r.folder], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, SECRET_VALUES: `${TOKEN}\nx-key=a-header-password-9\n` } });
+    const ran = spawnSync(process.execPath, [SCRIPT, r.repo, r.folder, ...NAMES], { encoding: 'utf8', env: { PATH: process.env.PATH, GITHUB_OUTPUT: output, SECRET_VALUES: `${TOKEN}\nx-key=a-header-password-9\n` } });
     assert.equal(ran.status, 0, ran.stdout);
     assert.equal(fs.readFileSync(output, 'utf8'), `withheld=${answer}\n`);
   }
