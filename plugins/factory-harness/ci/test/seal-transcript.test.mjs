@@ -157,7 +157,6 @@ const stepsOf = text => Object.fromEntries(text.split(/\n    (?:#.*\n    )*- /).
 
 const ACTIONS = [
   { name: 'review', role: 'reviewer', agent: 'Run the reviewer', posters: ['Check and keep the findings'], uploads: ['${{ runner.temp }}/review/'] },
-  { name: 'spec-agent', role: 'spec', agent: 'Run the spec agent', posters: ['Check and post the round'] },
   { name: 'implement', role: '${{ inputs.mode }}', agent: 'Run the implementer', posters: ['Check the run and plan what to post', 'Post the run'] },
 ];
 
