@@ -3,7 +3,7 @@
 //
 // Anyone can download an artifact, so this looks for secrets first and copies nothing if it finds one.
 // The posting job can't know the secret values, so spec-post.mjs repeats that scan by shape only, with
-// every other check. A missing or invalid file isn't decided here: spec-post.mjs says what was wrong.
+// every other check. One missing or invalid file isn't decided here: spec-post.mjs says what was wrong.
 //
 // Usage: node spec-handover.mjs <checkout> <folder>
 // Environment: SECRET_VALUES (as for spec-post.mjs) and GITHUB_OUTPUT, which gets withheld=<a reason in

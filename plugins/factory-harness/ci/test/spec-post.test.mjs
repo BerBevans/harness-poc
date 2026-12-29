@@ -135,7 +135,7 @@ test('the outcome is written for the workflow only when the round is posted', as
 
 test('a failed agent run or a bad file leaves the body alone and posts only a failure comment', async t => {
   for (const [overrides, files, problem] of [
-    [{ AGENT_OUTCOME: 'failure' }, {}, 'the agent didn\'t run, failed, timed out or reached its turn cap'],
+    [{ AGENT_OUTCOME: 'failure' }, {}, 'the agent didn\'t run, failed, was cancelled, timed out or reached its turn cap'],
     [{}, { 'spec.md': `Token: ${TOKEN}` }, 'its output looked like it held a secret value and an Anthropic key or token, so nothing was posted'],
   ]) {
     const api = fakeApi();
