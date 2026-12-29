@@ -86,16 +86,17 @@ export async function gather({ id, version, client = nugetClient(), owners = ver
     signedOwners: await Promise.all([entry, ...others].map(candidate => attempt(() => signed(candidate)))),
     buildFiles: await filesIn(entry),
     bringsIn: await attempt(async () => {
-      const { packages, problems } = await client.bringsIn(entry, DOTNET_MAJOR);
+      const brought = await client.bringsIn(entry, DOTNET_MAJOR);
+      const flags = found => ({ unlisted: found.listed === false, isNew: found.listed !== false && ageOf(found) < NEW_VERSION_DAYS });
+      // The flagged ones first, so the report's limit on a list can't leave them out.
+      const isFlagged = found => Number(Object.values(flags(found)).includes(true));
+      const packages = brought.packages.toSorted((a, b) => isFlagged(b) - isFlagged(a));
       // One at a time, keeping only the names, since there can be many and each can be large.
       const buildFiles = [];
       for (const found of packages) buildFiles.push(await filesIn(found));
       return {
-        packages: packages.map(found => ({
-          name: `${found.id} ${found.version}`,
-          warning: found.listed === false ? 'unlisted, age unknown' : ageOf(found) < NEW_VERSION_DAYS ? `under ${NEW_VERSION_DAYS} days old` : '',
-        })).toSorted((a, b) => Number(b.warning !== '') - Number(a.warning !== '')),
-        problems: [...new Set(problems)], vulnerabilities: packages.flatMap(vulnerabilities), buildFiles,
+        packages: packages.map(found => ({ name: `${found.id} ${found.version}`, ...flags(found) })),
+        problems: [...new Set(brought.problems)], vulnerabilities: packages.flatMap(vulnerabilities), buildFiles,
       };
     }),
   };
@@ -155,7 +156,8 @@ function rows(facts) {
     ['Owners when signed', facts.signedOwners.map(signed => or(signed, ({ version, owners }) => `${code(version)}: ${list(owners)}`)).join('<br>')],
     ['Runs or is imported during a build', buildRow(facts)],
     [`Brings in, on .NET ${DOTNET_MAJOR}`, or(facts.bringsIn, ({ packages }) => packages.length === 0 ? 'none' :
-      shown(packages, ', ', ({ name, warning }) => code(name) + (warning && ` (**${warning}**)`)))],
+      shown(packages, ', ', ({ name, unlisted, isNew }) =>
+        code(name) + (unlisted ? ' (**unlisted, age unknown**)' : isNew ? ` (**under ${NEW_VERSION_DAYS} days old**)` : '')))],
     ['Project page', facts.project ? code(facts.project) : 'none'],
   ];
 }
