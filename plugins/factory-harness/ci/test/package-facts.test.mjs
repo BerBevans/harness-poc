@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { isTrusted } from '../factory-trigger.mjs';
-import { code, gather, hardStops, NEW_PACKAGE_DAYS, NEW_VERSION_DAYS, post, report } from '../package-facts.mjs';
+import { code, gather, hardStops, NEW_PACKAGE_DAYS, NEW_VERSION_DAYS, post, report, verifiedOwners } from '../package-facts.mjs';
 import { listArchive } from '../lib/nuget.mjs';
 import { zipIndex } from './helpers.mjs';
 import { env as stepEnv, readWorkflow } from './workflow-jobs.mjs';
@@ -18,7 +21,7 @@ const factsOf = ({ asked = {}, versions, client = {}, ...more } = {}) => gather(
     versions: async () => versions ?? [entry('1.0.0', 900), entry('1.5.0', 400), { ...entry('2.0.0', 200), ...asked }],
     search: async () => ({ owners: ['someone'], totalDownloads: 5, verified: true }),
     archive: async (id, version) => zipIndex([`build/${version}.props`]),
-    bringsIn: async () => ({ packages: [{ id: 'Dep', version: '1.0.0' }], problems: [] }),
+    bringsIn: async () => ({ packages: [{ id: 'Dep', version: '1.0.0', published: daysAgo(100) }], problems: [] }),
     ...client,
   },
   ...more,
@@ -32,7 +35,7 @@ test('a sound package has no hard stop, and shows its owners when this version, 
   const text = report(facts);
   assert.match(text, /^No hard stop\.$/m);
   assert.match(text, /`2\.0\.0`: `owner of build\/2\.0\.0\.props`<br>`1\.5\.0`: `owner of build\/1\.5\.0\.props`<br>`1\.0\.0`: `owner of build\/1\.0\.0\.props`/);
-  assert.match(text, /\| Runs or is imported during a build \| `build\/2\.0\.0\.props` \|/);
+  assert.match(text, /\| Runs or is imported during a build \| `Sound 2\.0\.0`: `build: 2\.0\.0\.props`<br>`Dep 1\.0\.0`: `build: 1\.0\.0\.props` \|/);
   assert.match(text, /\| `Dep 1\.0\.0` \|/);
   assert.doesNotMatch(text, /under \d+|couldn't check/i);
 });
@@ -56,6 +59,21 @@ test('only a known vulnerability, an unlisted version or a critical bug is a har
   assert.match(shown, /\*\*none listed\*\*/);
 });
 
+test('what a dependency runs during a build is shown, and a new one is flagged', async () => {
+  const archive = async id => zipIndex(id === 'Dep' ? ['analyzers/cs/Dep.dll', 'analyzers/vb/Dep.dll', 'analyzers/cs/Other.dll', 'build/net8.0/Dep.targets', 'build/net10.0/Dep.targets'] : ['lib/Sound.dll']);
+  const packages = [{ id: 'Dep', version: '1.0.0', published: daysAgo(NEW_VERSION_DAYS - 1) }, { id: 'Old', version: '3.0.0', published: daysAgo(NEW_VERSION_DAYS) }];
+  const text = report(await factsOf({ client: { archive, bringsIn: async () => ({ packages, problems: [] }) }, owners: () => ['someone'] }));
+  assert.match(text, /during a build \| `Dep 1\.0\.0`: `build: Dep\.targets`, `analyzers: Dep\.dll`, `analyzers: Other\.dll` \|/);
+  assert.match(text, /\| `Dep 1\.0\.0` \(\*\*under 14 days old\*\*\), `Old 3\.0\.0` \|/);
+});
+
+test('owners from before are shown even when those versions are unlisted', async () => {
+  const unlisted = version => entry(version, 0, { listed: false, published: '1900-01-01T00:00:00Z' });
+  const text = report(await factsOf({ versions: [unlisted('0.9.0'), unlisted('1.0.0'), entry('2.0.0', 100)] }));
+  assert.match(text, /`1\.0\.0`: `owner of build\/1\.0\.0\.props`<br>`0\.9\.0`:/);
+  assert.match(text, /`100` days, `3` versions, `2` of them unlisted/);
+});
+
 test('a package or version nuget.org does not have is a hard stop', async () => {
   assert.match(report(await factsOf({ client: { versions: async () => null } })), /no such package/);
   assert.match(report(await factsOf({ versions: [entry('1.0.0', 900)] })), /no such version/);
@@ -73,11 +91,27 @@ test('a fact that could not be had says so, and never clears the package', async
     assert.equal(hardStops(facts).unchecked.length, 1);
     assert.match(report(facts), /^\*\*Not cleared\.\*\*$/m);
   }
-  const text = report(await factsOf({ client: { search: async () => null, archive: failing } }));
-  for (const name of ['Downloads', 'Owners now', 'Owners when signed', 'Runs or is imported during a build']) {
-    assert.match(text, new RegExp(`\\| ${name} \\| \\*\\*couldn't check`), name);
+  for (const [client, count, names] of [
+    [{ search: async () => null }, 1, ['Downloads', 'Owners now']],
+    [{ archive: failing }, 3, ['Owners when signed', 'Runs or is imported during a build']],
+  ]) {
+    const facts = await factsOf({ client });
+    assert.equal(hardStops(facts).unchecked.length, count);
+    assert.match(report(facts), /^\*\*Not cleared\.\*\*$/m);
+    for (const name of names) assert.match(report(facts), new RegExp(`\\| ${name} \\| [^|]*\\*\\*couldn't check`), name);
   }
   await assert.rejects(factsOf({ client: { versions: failing } }), /503/);
+});
+
+test('owners count only when the signature verifies, and a dotnet that did not run is not blamed on the package', () => {
+  const ran = result => (command, args, { cwd }) => {
+    assert.equal(fs.readFileSync(path.join(cwd, args[2]), 'utf8'), 'zip');
+    return { stdout: 'Signature type: Repository\nOwners: someone\n', ...result };
+  };
+  const check = result => verifiedOwners(Buffer.from('zip'), ran(result));
+  assert.deepEqual(check({ status: 0 }), ['someone']);
+  assert.throws(() => check({ status: 1 }), /doesn't verify/);
+  for (const result of [{ status: null, error: new Error('ENOENT') }, { status: null }]) assert.throws(() => check(result), /couldn't be run/);
 });
 
 test('a stranger\'s text is only ever code', async () => {
@@ -85,7 +119,8 @@ test('a stranger\'s text is only ever code', async () => {
   const hostile = 'x` @owner [l](https://evil.example) <img src=x> |\n# h';
   const text = report(await factsOf({
     asked: { licenseExpression: hostile, projectUrl: hostile, vulnerabilities: [{ severity: '9', advisoryUrl: hostile }], deprecation: { reasons: [hostile], alternatePackage: { id: hostile } } },
-    owners: () => [hostile], client: { search: async () => ({ owners: hostile, totalDownloads: hostile }), bringsIn: async () => ({ packages: [{ id: hostile, version: hostile }], problems: [hostile] }) },
+    owners: () => [hostile], client: { search: async () => ({ owners: hostile, totalDownloads: hostile }), archive: async () => zipIndex([`build/${hostile}.props`]),
+      bringsIn: async () => ({ packages: [{ id: hostile, version: hostile, published: daysAgo(1) }], problems: [hostile] }) },
   }));
   assert.ok(text.includes('evil.example'));
   assert.doesNotMatch(text.replace(/`[^`\n]*`/g, ''), /owner \[|@owner|evil|<img|# h/);
@@ -96,7 +131,9 @@ test('the report goes to the run\'s page, and to the issue only when one is name
   const fetchImpl = async (url, options) => { requests.push({ url, body: JSON.parse(options.body).body }); return { ok: true, status: 201, json: async () => ({}) }; };
   const facts = await factsOf();
   const env = { GITHUB_API_URL: 'https://api.example', GITHUB_REPOSITORY: 'acme/product', GITHUB_TOKEN: 't' };
-  await post({ facts, env, fetchImpl });
+  const page = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'facts-')), 'summary.md');
+  await post({ facts, env: { ...env, GITHUB_STEP_SUMMARY: page }, fetchImpl });
+  assert.equal(fs.readFileSync(page, 'utf8'), `${report(facts)}\n`);
   await assert.rejects(post({ facts, env: { ...env, ISSUE_NUMBER: '4/x' }, fetchImpl }), /ISSUE_NUMBER/);
   assert.equal(requests.length, 0);
   await post({ facts, env: { ...env, ISSUE_NUMBER: '4' }, fetchImpl });

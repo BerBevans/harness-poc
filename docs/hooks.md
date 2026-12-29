@@ -550,10 +550,11 @@ When an agent needs a new package it stops and asks. `package-facts.yml` gives t
 
 Start it by hand under Actions, "Package facts", with a package ID and an exact version. Run in this repo, it reports on the run's page only. A product repo can call it with an `issue` to get the report as a comment there too.
 
-- **Hard stops:** a known vulnerability in the package or in anything it brings in, an unlisted version, or a version deprecated for critical bugs. Everything else is only shown.
-- **Warnings:** a version under 14 days old, or a package under 90.
-- **A fact it couldn't read** says so. If it couldn't follow everything the package brings in, the package is reported as not cleared.
-- **Owners when signed** come from nuget.org's signature on this version, the one before and the first, so a change of owner shows. Packages from before nuget.org signed everything, in 2018, carry the owners at signing, not at first push.
+- **Hard stops:** a known vulnerability in the package or in anything it brings in, or a requested version that is unlisted or deprecated for critical bugs. Everything else is only shown.
+- **Warnings:** a version under 14 days old, brought-in ones included, or a package under 90.
+- **A fact it couldn't read** says so, and the package is reported as not cleared.
+- **What a build runs or imports** covers everything the package brings in, package by package. It can list a file that the package keeps from reaching projects that use it.
+- **Owners when signed** come from nuget.org's signature on this version, the one before and the lowest, unlisted ones included, so a change of owner shows. Packages from before nuget.org signed everything, in 2018, carry the owners at signing, not at first push.
 - **It can name a package a restore would leave out**, because .NET provides some itself.
 
 The package is listed but never unpacked, restored or built, in a job whose token can do nothing. Whatever it says about itself is shown as code. The comment is by `github-actions[bot]`, which must never be in `factory-app-slugs`: the agents would then read strangers' words as trusted.
