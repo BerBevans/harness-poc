@@ -120,7 +120,7 @@ test('a mistyped traces setting stops the run instead of leaving traces off unno
 
 test('each role\'s action sets both trace settings itself, so a job\'s environment can\'t, and the hidden-test roles stay off', () => {
   const action = name => fs.readFileSync(new URL(`../../../../actions/${name}/action.yml`, import.meta.url), 'utf8');
-  for (const name of ['spec-agent', 'implement', 'review']) assert.match(action(name), /AGENT_OTEL_TRACES: 'true'\n +AGENT_TRACE_REPOSITORY: ''\n/, name);
+  for (const name of ['implement', 'review']) assert.match(action(name), /AGENT_OTEL_TRACES: 'true'\n +AGENT_TRACE_REPOSITORY: ''\n/, name);
   const workflow = name => fs.readFileSync(new URL(`../../../../.github/workflows/${name}.yml`, import.meta.url), 'utf8');
   for (const name of ['spec-agent', 'implementer']) assert.match(workflow(name), /AGENT_OTEL_TRACES: 'true'\n +AGENT_TRACE_REPOSITORY: ''\n/, name);
   for (const name of ['holdout-draft', 'holdout-tests']) assert.match(workflow(name), /AGENT_OTEL_TRACES: 'false'\n/, name);

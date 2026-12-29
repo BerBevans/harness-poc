@@ -16,7 +16,6 @@ const IMPLEMENTER = ['Bash(factory *)', 'Bash(rm *)', 'Bash(git status *)', 'Bas
 const ACTION_RULES = {
   implement: IMPLEMENTER,
   review: ['Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)'],
-  'spec-agent': [],
 };
 const WORKFLOW_RULES = {
   'holdout-draft.yml': [],
