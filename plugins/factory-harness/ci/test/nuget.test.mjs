@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildTimeFiles, checkIdentity, compareVersions, dependenciesFor, listArchive, lowestMatch, MAX_ARCHIVE_BYTES, MAX_PACKAGES, nugetClient, signedOwners,
 } from '../lib/nuget.mjs';
+import { zipIndex } from './helpers.mjs';
 
 const REGISTRATION = 'https://api.nuget.org/v3/registration5-gz-semver2';
 const entry = (id, version, dependencies) => ({
@@ -23,23 +24,6 @@ function fakeNuget(answers) {
 
 const packages = (...entries) => Object.fromEntries([...Map.groupBy(entries, e => e.id.toLowerCase())].map(([id, versions]) =>
   [`${REGISTRATION}/${id}/index.json`, { items: [{ items: versions.map(catalogEntry => ({ catalogEntry })) }] }]));
-
-/** A zip's index, which is all that is read, for files with these names. */
-function zipIndex(names) {
-  const entries = names.map(name => {
-    const header = Buffer.alloc(46);
-    header.writeUInt32LE(0x02014b50, 0);
-    header.writeUInt16LE(Buffer.byteLength(name), 28);
-    header.writeUInt16LE(3, 30);
-    header.writeUInt16LE(2, 32);
-    return Buffer.concat([header, Buffer.from(`${name}extra`)]);
-  });
-  const end = Buffer.alloc(22);
-  end.writeUInt32LE(0x06054b50, 0);
-  end.writeUInt16LE(names.length, 10);
-  end.writeUInt32LE(4, 16);
-  return Buffer.concat([Buffer.from('data'), ...entries, end]);
-}
 
 test('only a plain package ID and an exact version are accepted', () => {
   for (const [id, version] of [['AngleSharp', '1.2.3'], ['Microsoft.Extensions.Http', '10.0.0-rc.1.25451.107'], ['a_b-c', '1.0']]) checkIdentity(id, version);
@@ -91,8 +75,8 @@ test('what a package brings in is followed all the way down, at the higher of tw
   }
 });
 
-test('packages that need each other end the walk, and too many packages stop it', { timeout: 5000 }, async () => {
-  const loop = fakeNuget(packages(entry('A', '1.0.0', [['B', '[1.0.0, )']]), entry('B', '1.0.0', [['A', '[1.0.0, )']])));
+test('packages that need each other end the walk, and too many packages stop it', async () => {
+  const loop = fakeNuget(packages(entry('A', '1.0.0', [['B', '[1.0.0, )']]), entry('B', '1.0.0', [['A', '[1.0.0, )'], ['Root', '1.0.0']]), entry('Root', '1.0.0')));
   assert.deepEqual(names(await loop.client.bringsIn(entry('Root', '1.0.0', [['A', '1.0.0']]), 10)), ['A 1.0.0', 'B 1.0.0']);
   const many = count => entry('Root', '1.0.0', Array.from({ length: count }, (_, i) => [`Missing${i}`, '1.0.0']));
   assert.equal((await fakeNuget({}).client.bringsIn(many(MAX_PACKAGES), 10)).problems.length, MAX_PACKAGES);
@@ -131,7 +115,7 @@ test('a passing failure is retried, a lasting one throws, and another site is ne
   let calls = 0;
   const flaky = nugetClient({ delays: [0], sleep: async () => {}, fetchImpl: async () => (calls++ ? { ok: true, json: async () => ({ items: [] }) } : { ok: false, status: 503 }) });
   assert.deepEqual(await flaky.versions('A'), []);
-  for (const [answer, tries] of [[503, 3], [new TypeError('fetch failed'), 3], [403, 1]]) {
+  for (const [answer, tries] of [[503, 3], [new TypeError('fetch failed'), 3], [new DOMException('slow', 'TimeoutError'), 3], [403, 1]]) {
     const { client, requests } = fakeNuget({ [url]: answer });
     await assert.rejects(client.versions('A'), /nuget\.org gave/);
     assert.equal(requests.length, tries);
