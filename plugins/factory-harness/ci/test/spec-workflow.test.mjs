@@ -52,6 +52,7 @@ test('each job runs when it should, on a first attempt and on a re-run', () => {
     // [what happened, run, prepare's attempt, this attempt, the agent's job's result, post's outcome, agent, post, request run]
     ['a complete round', 'true', '1', '1', 'success', 'complete', true, true, true],
     ['a round with questions', 'true', '1', '1', 'success', 'questions', true, true, false],
+    // GitHub skips the agent here anyway, because a job it needs failed. This checks only the conditions.
     ['prepare failed after deciding to run', 'true', '1', '1', 'skipped', '', true, true, false],
     ['nothing to do', 'false', '1', '1', 'skipped', '', false, false, false],
     ['the agent\'s job timed out', 'true', '1', '1', 'failure', '', true, true, false],
@@ -100,6 +101,8 @@ test('what one job hands over is what the next one reads', () => {
   assert.equal(env(step('post', 'Fetch the round'), 'path'), '${{ runner.temp }}/round');
   assert.match(step('post', 'Check and post the round'), /^ +id: post\n[^]*spec-post\.mjs "\$RUNNER_TEMP\/round"$/m);
   assert.match(jobs.post, /^      outcome: \$\{\{ steps\.post\.outputs\.outcome \}\}$/m);
+  assert.match(step('prepare', 'Decide whether to start a round'), /^ +id: trigger$/m);
+  assert.match(jobs.prepare, /^      attempt: \$\{\{ github\.run_attempt \}\}$/m);
   for (const name of ['run', 'issue', 'size-approved']) assert.ok(jobs.prepare.includes(`      ${name}: \${{ steps.trigger.outputs.${name} }}\n`), name);
 });
 
