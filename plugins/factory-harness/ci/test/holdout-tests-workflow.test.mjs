@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { testProblem } from '../holdout-tests.mjs';
 import { condition, env, evaluate, readWorkflow, ROOT, unique } from './workflow-jobs.mjs';
 
 const { code, jobs, steps, step, keys, granted } = readWorkflow('holdout-tests.yml');
@@ -86,4 +87,12 @@ test('the agent can write only its test file, build only the test project, and s
   assert.match(steps('agent')[1], /mv harness "\$folder"/);
   assert.ok(steps('prepare')[0].includes('name: Check out the tests'), 'a later checkout into the root would delete the harness');
   for (const file of unique(code, /(?:\$HARNESS|harness\/plugins\/factory-harness)\/((?:ci|prompts)\/[\w-]+\.\w+)/g)) assert.ok(fs.existsSync(path.join(ROOT, 'plugins/factory-harness', file)), file);
+});
+
+test('what the prompt asks for is what the script accepts', () => {
+  const prompt = fs.readFileSync(path.join(ROOT, 'plugins/factory-harness/prompts/holdout-tester.md'), 'utf8');
+  const trait = prompt.match(/`(\[Trait\(.+?\)\])`/)[1];
+  const [whole, part] = [...prompt.matchAll(/`(\/\/ Not tested: .+?)`/g)].map(([, line]) => line);
+  const text = `namespace P;\n\npublic class Issue5Tests\n{\n    ${trait}\n    ${part}\n    ${whole.replace('scenario 3', 'scenario 4')}\n}\n`;
+  assert.equal(testProblem(text, { issue: 5, scenarios: '### 3. One\n\n### 4. Two\n' }), null);
 });

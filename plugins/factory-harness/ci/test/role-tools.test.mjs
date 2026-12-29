@@ -11,13 +11,18 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
 const ACTIONS = path.join(ROOT, 'actions');
 const WORKFLOWS = path.join(ROOT, '.github/workflows');
-const BASH_RULES = {
-  'holdout-draft': [],
-  'holdout-tests': ['Bash(factory build ${{ inputs.test-project }}*)'],
-  implement: ['Bash(factory *)', 'Bash(rm *)', 'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
-    'Bash(git add *)', 'Bash(git rm *)', 'Bash(git commit *)', 'Bash(git checkout * -- *)'],
+const IMPLEMENTER = ['Bash(factory *)', 'Bash(rm *)', 'Bash(git status *)', 'Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)',
+  'Bash(git add *)', 'Bash(git rm *)', 'Bash(git commit *)', 'Bash(git checkout * -- *)'];
+const ACTION_RULES = {
+  implement: IMPLEMENTER,
   review: ['Bash(git diff *)', 'Bash(git log *)', 'Bash(git show *)'],
   'spec-agent': [],
+};
+const WORKFLOW_RULES = {
+  'holdout-draft.yml': [],
+  'holdout-tests.yml': ['Bash(factory build ${{ inputs.test-project }}*)'],
+  'implementer.yml': IMPLEMENTER,
+  'spec-agent.yml': [],
 };
 
 /** The Bash rules in the one allow list this text gives an agent. */
@@ -36,7 +41,7 @@ test('every role may run only the commands the guard was cut down to', () => {
     if (role === 'run-agent' || !/allowed.tools/i.test(action)) continue;
     found[role] = bashRules(role, action);
   }
-  assert.deepEqual(found, BASH_RULES);
+  assert.deepEqual(found, ACTION_RULES);
 });
 
 test('so may every role that runs in a workflow of its own', () => {
@@ -46,6 +51,5 @@ test('so may every role that runs in a workflow of its own', () => {
     // The others are this repo's own checks.
     if (/^  workflow_call:/m.test(text) && /allowed.tools/i.test(text)) found[file] = bashRules(file, text);
   }
-  const { implement, review, ...rest } = BASH_RULES;
-  assert.deepEqual(found, { 'implementer.yml': implement, ...Object.fromEntries(Object.entries(rest).map(([role, rules]) => [`${role}.yml`, rules])) });
+  assert.deepEqual(found, WORKFLOW_RULES);
 });
