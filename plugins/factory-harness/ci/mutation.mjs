@@ -5,6 +5,8 @@
 // ignores changes to tests: a PR that only weakens an assertion would pass. Changing a core file
 // mutates the whole file, and changing a core project file mutates the whole project. Changing any
 // file in a unit test project, or moving one out of it, mutates every core project it references.
+// Test helpers (projects under tests/ that only tests use) aren't mutated, but changing one, or a test
+// project other tests share, counts as changing the unit tests that use it, because it can weaken them.
 //
 // Stryker only mutates a project that a test project references directly, so each core project is
 // tested by the unit test projects that reference it. *.Adapters projects aren't mutated: integration
@@ -27,9 +29,29 @@ const UNTESTABLE_FIX =
   'Stryker only mutates a project that a test project references directly. Add a ProjectReference ' +
   'to these projects from the unit test project that tests them.';
 
-const isCore = record => !record.isTestProject && !isAdapters(record);
 const isUnitTests = record => record.isTestProject && projectName(record).endsWith('.UnitTests');
 const normalise = p => path.resolve(p).replace(/\\/g, '/');
+
+/** The normalised paths of the given projects and every project they reference, directly or not. */
+function withReferences(records, projects) {
+  const byPath = new Map(records.map(record => [normalise(record.path), record]));
+  const reached = new Set();
+  const visit = file => {
+    if (reached.has(file)) return;
+    reached.add(file);
+    byPath.get(file)?.references.forEach(reference => visit(normalise(reference)));
+  };
+  projects.forEach(project => visit(normalise(project.path)));
+  return reached;
+}
+
+/** The projects that exist only for the tests: under tests/, and used by no project outside it. */
+function testHelpers(records, repoRoot) {
+  const tests = `${normalise(path.join(repoRoot, 'tests'))}/`;
+  const isUnderTests = record => normalise(record.path).startsWith(tests);
+  const usedByProduct = withReferences(records, records.filter(record => !isUnderTests(record)));
+  return new Set(records.filter(record => !record.isTestProject && isUnderTests(record) && !usedByProduct.has(normalise(record.path))));
+}
 
 // Stryker counts these as caught or missed. Compile and runtime errors and ignored mutants count as neither.
 const DETECTED = new Set(['Killed', 'Timeout']);
@@ -54,6 +76,9 @@ function owningProject(records, file) {
  * { project, files: repo-relative paths, or null for the whole project, testProjects }.
  */
 export function selectRuns({ records, changedFiles, repoRoot }) {
+  const helpers = testHelpers(records, repoRoot);
+  const isCore = record => !record.isTestProject && !isAdapters(record) && !helpers.has(record);
+  const unitTests = records.filter(isUnitTests);
   const selected = new Map();
   const select = (project, file) => {
     const run = selected.get(project.path) ?? { project, files: new Set() };
@@ -70,15 +95,17 @@ export function selectRuns({ records, changedFiles, repoRoot }) {
     // A deleted core file has nothing left to mutate, but a deleted test may have been the one that caught a mutant.
     if (isCore(project) && status !== 'removed' && filename.endsWith('.cs')) select(project, filename);
     if (isCore(project) && isProjectFile(filename)) select(project, null);
-    if (isUnitTests(project)) {
-      for (const reference of project.references) {
+    const changedTests = project.isTestProject || helpers.has(project)
+      ? unitTests.filter(tests => withReferences(records, [tests]).has(normalise(project.path)))
+      : [];
+    for (const tests of changedTests) {
+      for (const reference of tests.references) {
         const referenced = records.find(record => normalise(record.path) === normalise(reference));
         if (referenced && isCore(referenced)) select(referenced, null);
       }
     }
   }
 
-  const unitTests = records.filter(isUnitTests);
   return [...selected.values()]
     .map(({ project, files }) => ({
       project,

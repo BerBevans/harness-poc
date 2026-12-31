@@ -2,11 +2,13 @@ name: Mutation testing
 description: >
   Builds the solution with the harness's build-settings records, then runs Stryker.NET at a pinned
   version on the core code a PR touches: every changed file in a core project, plus every core
-  project a changed unit test project references. Only unit tests run, and *.Adapters projects
-  aren't mutated. Fails below a 75% mutation score unless someone in override-user-ids applied the
-  mutation-override label. Ignores any Stryker configuration in the repo. Call it from a workflow
-  triggered by pull_request (including labeled and unlabeled), never pull_request_target: it runs
-  the PR's code. The guardrail path check stops a PR changing the workflow that calls this.
+  project referenced by a unit test project that changed, or that uses a changed test helper.
+  Only unit tests run. *.Adapters projects aren't mutated, nor are test helpers: projects under
+  tests/ that only the tests use. Fails below a 75% mutation score unless someone in
+  override-user-ids applied the mutation-override label. Ignores any Stryker configuration in the
+  repo. Call it from a workflow triggered by pull_request (including labeled and unlabeled), never
+  pull_request_target: it runs the PR's code. The guardrail path check stops a PR changing the
+  workflow that calls this.
 
 inputs:
   solution:
