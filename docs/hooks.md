@@ -474,7 +474,7 @@ jobs:
       r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
-- **Merging the PR approves the scenarios.** They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
+- **The workflows take a merged PR as approval of the scenarios,** so the owner merges it, or their session does after the owner's yes. They're in `scenarios/issue-<N>.md`. Edit or delete any in the PR first. A redraft starts from the edited file, comments which scenarios it added, changed or removed, and fails rather than overwrite an edit made while the agent ran. Give a scenario you add by hand the full format, rule quote included, or the next redraft is refused.
 - **Approved scenarios change only when the owner asks.** A run with `automatic` on does nothing once they're merged, even if the spec has changed since. Run the workflow by hand to redraft them.
 - **Each scenario tests a rule in the public spec.** It must quote the rule, and `ci/holdout-draft.mjs` refuses a draft whose quote isn't in the spec. That proves the rule was published, not that the scenario follows from it, which is for the owner to judge. Rules the spec doesn't state are listed in the PR instead.
 - **Five scenarios at most, or none with a reason,** which the owner approves in the same way.
@@ -486,7 +486,7 @@ jobs:
 
 ## The holdout tester
 
-The `holdout-tests.yml` reusable workflow turns approved scenarios into tests and opens a second PR with them. The private holdout repo calls it too, when the owner merges a change to an issue's scenarios. It has the same five jobs as [the drafter](#the-holdout-drafter). The agent's job token can read that repo, because the tests are built there, but can't write to it:
+The `holdout-tests.yml` reusable workflow turns approved scenarios into tests and opens a second PR with them. The private holdout repo calls it too, when a change to an issue's scenarios is merged. It has the same five jobs as [the drafter](#the-holdout-drafter). The agent's job token can read that repo, because the tests are built there, but can't write to it:
 
 ```yaml
 name: Write holdout tests
@@ -534,7 +534,7 @@ jobs:
       r2-secret-access-key: ${{ secrets.R2_SECRET_ACCESS_KEY }}
 ```
 
-- **Merging the PR approves the tests.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
+- **The tests count once their PR is merged.** Until then the product's check fails for that issue. A change to the scenarios starts a new run, and the old tests stop counting as soon as it's merged.
 - **The agent can write one file,** `Issue<N>Tests.cs` in the test project, and `ci/holdout-tests.mjs` puts only that file in the PR. The helpers the tests share are the owner's to change. The PR lists each scenario, or part of one, that the agent couldn't test. A `Not tested` comment the script can't read fails the run. A gap worded any other way isn't noticed, so read the tests as well as the list.
 - **Every scenario has a test or a stated reason it has none,** which the PR lists. A name the public spec doesn't give is such a reason: the agent must not guess.
 - **The agent compiles its tests but can't run them.** It builds in the same container as the implementer, so the private repo needs a `Dockerfile` with the pinned SDK image as its `build` stage, matching `global.json`.
