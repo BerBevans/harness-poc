@@ -39,6 +39,54 @@ test('a changed unit test file mutates every core project its project references
   ]);
 });
 
+const issuer = project('tests', 'App.Issuer');
+const stub = project('tests', 'App.Stub', { references: ['tests/App.Issuer/App.Issuer.csproj'] });
+const testsUsingStub = { ...unitTests, references: [...unitTests.references, stub.path] };
+const mutatedWith = (all, filename) =>
+  selectRuns({ records: all, changedFiles: changed(filename), repoRoot: root }).map(run => run.project.assemblyName);
+
+test('a project only the tests use is not mutated, but changing it mutates what the unit tests that use it reference', () => {
+  const all = [app, domain, adapters, testsUsingStub, domainTests, integrationTests, issuer, stub];
+  for (const file of ['tests/App.UnitTests/OrderTests.cs', 'tests/App.Stub/Stub.cs', 'tests/App.Issuer/Issuer.cs', 'tests/App.Issuer/Old.cs:removed', 'tests/App.Stub/App.Stub.csproj']) {
+    assert.deepEqual(mutatedWith(all, file), ['App', 'App.Domain'], file);
+  }
+  assert.deepEqual(mutatedWith(all, 'tests/App.Domain.UnitTests/PriceTests.cs'), ['App.Domain']);
+});
+
+test('changing a helper leaves alone what only other unit tests reference', () => {
+  const other = project('src', 'App.Other');
+  const otherTests = project('tests', 'App.Other.UnitTests', { isTestProject: true, references: ['src/App.Other/App.Other.csproj'] });
+  assert.deepEqual(mutatedWith([app, domain, other, testsUsingStub, otherTests, issuer, stub], 'tests/App.Issuer/Issuer.cs'), ['App', 'App.Domain']);
+});
+
+test('changing a test project that other unit tests share mutates what they reference too', () => {
+  const sharing = { ...domainTests, references: [...domainTests.references, integrationTests.path, unitTests.path] };
+  const onlyApp = { ...unitTests, references: [app.path] };
+  const all = [app, domain, adapters, onlyApp, sharing, integrationTests];
+  assert.deepEqual(mutatedWith(all, 'tests/App.UnitTests/OrderTests.cs'), ['App', 'App.Domain']);
+  assert.deepEqual(mutatedWith(all, 'tests/App.IntegrationTests/Shared.cs'), ['App.Domain']);
+  assert.deepEqual(mutatedWith(all, 'tests/App.Domain.UnitTests/PriceTests.cs'), ['App.Domain']);
+});
+
+test('a helper no unit test project uses mutates nothing', () => {
+  assert.deepEqual(mutatedWith([app, domain, unitTests, issuer], 'tests/App.Issuer/Issuer.cs'), []);
+});
+
+test('a project under tests/ that product code uses, even through another project, is still mutated', () => {
+  const appUsingStub = { ...app, references: [stub.path] };
+  const tests = { ...testsUsingStub, references: [...testsUsingStub.references, issuer.path] };
+  const all = [appUsingStub, domain, tests, issuer, stub];
+  assert.deepEqual(mutatedWith(all, 'tests/App.Issuer/Issuer.cs'), ['App.Issuer']);
+  assert.deepEqual(mutatedWith(all, 'tests/App.UnitTests/OrderTests.cs'), ['App', 'App.Domain', 'App.Issuer', 'App.Stub']);
+});
+
+test('only the tests folder at the root of the repo holds helpers', () => {
+  const nested = project('src/tests', 'App.Tools');
+  const similar = project('tests-shared', 'App.Shared');
+  const tests = { ...unitTests, references: [nested.path, similar.path] };
+  assert.deepEqual(mutatedWith([nested, similar, tests], 'tests/App.UnitTests/OrderTests.cs'), ['App.Shared', 'App.Tools']);
+});
+
 test('a deleted unit test counts as a test change, but a deleted core file has nothing to mutate', () => {
   assert.deepEqual(select('tests/App.Domain.UnitTests/PriceTests.cs:removed', 'src/App/Old.cs:removed'), [
     { project: 'App.Domain', files: null, tests: ['App.UnitTests', 'App.Domain.UnitTests'] },
