@@ -67,18 +67,18 @@ Work resumes only when I re-apply the `ready` label. A reply comment alone doesn
 
 Autonomy is earned in phases on measured evidence, not granted up front. I made one exception, in January 2027: my session may merge before the reviewer agent has earned its own merge phase, on the rule below.
 
-**When my session can merge without me.** Every required check has passed, at least two independent reviewers have reviewed the final commit, and no review of it has an open finding worse than a `nit`. This holds for every repo. My session approves and merges under my identity, then tells me what it merged.
+**When my session can merge without me.** Every required check has passed, at least two independent reviewers have reviewed the final commit, and no review of the PR, on this commit or an earlier one, has an open finding worse than a `nit`. This holds for every repo. My session approves and merges under my identity, then tells me what it merged.
 
 - **Who counts as a reviewer:** the reviewer agent, my reviewing subagent, or a session with fresh context. The same reviewer run twice counts as two only on different models, as with my reviewing subagent. Whoever wrote the change, or a fix to it, never counts. Reviewers work apart, and none sees another's findings before finishing its own review. A review that failed or never ran doesn't count.
 - **What still waits for me:**
   - everything under "What I still read" below;
-  - hidden scenarios, because merging them is what approves them;
+  - hidden scenarios, because merging them is what approves them, and in the same repo the helpers the tests share and any change to a shipped issue's tests;
   - guardrail files, which in the harness means the guard's rules, the checks a merge depends on, the tools and keys a role is given, and `CLAUDE.md`;
   - agent prompts, and my reviewing subagent's profile and plans;
   - the wording of this document, and the product and architecture documents and decision records.
 
   Most of these decide what a clean review means, so an agent doesn't loosen them on its own say-so. A PR that only moves a repo's harness version doesn't count as a guardrail change.
-- **Findings:** my session can't dismiss a `blocking` or `should-fix` finding, or regrade it to a `nit`, unless the reviewer that raised it agrees. If that reviewer can't be asked again, as with the reviewer agent, another reviewer has to agree instead. If either of them thinks the finding stands and my session doesn't, it comes to me. So does any still open after two rounds of fixes.
+- **Findings:** my session can't dismiss a `blocking` or `should-fix` finding, or regrade it to a `nit`, unless the reviewer that raised it agrees. If that reviewer can't be asked again, as with the reviewer agent, the PR's other reviewer has to agree instead. If either of them thinks the finding stands and my session doesn't, it comes to me. So does any still open after two rounds of fixes.
 - **Overrides:** my session never applies an override label, and never approves a PR that has one without my yes, because its approval would count as mine.
 - **Releases:** the same rule covers tagging a harness release and moving the other repos to it, once everything in it was merged under this rule or by me, and the live checks its release steps ask for have passed.
 - **If a fault gets through,** it's recorded with the size of its PR, because the size limits went up at the same time.
