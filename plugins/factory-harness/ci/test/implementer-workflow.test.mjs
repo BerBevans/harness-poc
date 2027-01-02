@@ -160,7 +160,7 @@ test('mode fix rechecks the issue in place of the ready trigger, and only a know
   assert.match(decide, /fix\) node "\$HARNESS\/ci\/fix-trigger\.mjs" recheck ;;/);
   assert.match(decide, /\*\) echo "::error::mode must be implement or fix.*exit 1 ;;/);
   assert.match(code, /^      mode: \{ type: string, default: implement \}$/m);
-  assert.match(code, /^      max-turns: \{ type: string, default: '60' \}$/m);
+  assert.match(code, /^      max-turns: \{ type: string, default: '100' \}$/m);
   assert.match(code, /^      model: \{ type: string, default: claude-sonnet-5-6 \}$/m);
   const given = { FACTORY_MODE: 'mode', FIX_ISSUE: 'fix-issue', FIX_HEAD: 'fix-head', BUILD_RUN_ID: 'build-run-id', BUILD_RUN_ATTEMPT: 'build-run-attempt' };
   for (const [name, input] of Object.entries(given)) assert.equal(env(decide, name), `\${{ inputs.${input} }}`, name);

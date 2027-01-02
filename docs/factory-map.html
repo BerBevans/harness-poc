@@ -76,7 +76,7 @@ li{padding:5px 0}
 <script>
 {
 // The factory's limits, in one place, so that a test can compare them with the code.
-const LIMITS={specAim:250,implementerStop:380,prLimit:400,changedLineCoverage:90,mutationScore:75,maxScenarios:5,buildFixRuns:2,reviewRounds:2};
+const LIMITS={specAim:400,implementerStop:630,prLimit:650,changedLineCoverage:90,mutationScore:75,maxScenarios:5,buildFixRuns:2,reviewRounds:2};
 const L=LIMITS, W=140;
 const LANE={human:145,agent:300,auto:495};
 
@@ -134,7 +134,7 @@ const replay=[
 ['impl',null,'21:41','The first build is done','283 changed lines, in under five minutes. The estimate was 230.'],
 ['checks',null,'21:41 onwards','Every check passes','The checks alone would have let this through.'],
 ['review','Lrev','21:51','Sent back: a missing test','Review found a safety rule that nothing tested, and a stray edit to a comment.'],
-['step',null,'21:59','It stops on size','The new estimate is 295 lines, over the 250 a spec may have without approval. The human allows up to 400.'],
+['step',null,'21:59','It stops on size','The new estimate is 295 lines, over the 250 a spec could have without approval at the time. The human allows up to 400.'],
 ['ready',null,'21:59','“Ready” for the second time','Five seconds after the size was approved.'],
 ['impl',null,'22:03','The second build is done','290 lines, in about four minutes.'],
 ['checks',null,'22:03 onwards','Every check passes again','A new commit means every check runs again.'],

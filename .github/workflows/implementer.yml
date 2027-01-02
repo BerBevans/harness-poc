@@ -32,7 +32,7 @@ on:
       app-client-id: { type: string, required: true }
       model: { type: string, default: claude-sonnet-5-6 }
       # A run that reaches the cap posts a failure comment and keeps its commits on a draft PR.
-      max-turns: { type: string, default: '60' }
+      max-turns: { type: string, default: '100' }
       # As for run-agent. Empty turns telemetry off.
       otel-endpoint: { type: string }
       # The PEM key that encrypts the transcript. It isn't a secret. Empty keeps no transcript.

@@ -960,7 +960,7 @@ jobs:
         env:
           AGENT_MODEL: claude-opus-5-6
           AGENT_EFFORT: medium
-          AGENT_MAX_TURNS: '40'
+          AGENT_MAX_TURNS: '60'
           AGENT_ROLE: reviewer
           AGENT_PRODUCT_CLAUDE_MD: 'false'
           # The review action's rules; a test keeps the two the same.

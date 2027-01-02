@@ -138,7 +138,7 @@ test('the size approval counts only when an owner was the last to apply size-app
   for (const [events, approved] of cases) {
     const result = await runWith(approvedIssue, events);
     assert.equal(result.approved, approved);
-    if (approved === 'true') assert.match(result.input, /## Size approval\n\nThe owner applied `size-approved`: this issue may be one PR of up to 400 changed lines\./);
+    if (approved === 'true') assert.match(result.input, /## Size approval\n\nThe owner applied `size-approved`: this issue may be one PR of up to 650 changed lines\./);
     else assert.doesNotMatch(result.input, /Size approval/);
   }
   const removed = await runWith(issue(), cases[0][0]);
