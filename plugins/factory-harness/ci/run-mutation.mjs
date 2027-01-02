@@ -46,7 +46,7 @@ export function strykerArguments(run, { repoRoot, configFile, output }) {
 
 // Stryker's reason for a mutant outside the --mutate files. One in a file the check chose means
 // Stryker didn't mutate what it was asked to, which would otherwise pass as "no mutants".
-const FILTERED = 'Removed by mutate filter';
+export const FILTERED = 'Removed by mutate filter';
 
 function checkNothingFiltered(report, run, repoRoot) {
   const chosen = run.files && new Set(run.files.map(file => path.resolve(repoRoot, file)));
@@ -96,17 +96,20 @@ export function check({ records, changedFiles, repoRoot, work, runStryker }) {
 
 /**
  * Mutates one core project, if the PR's changes choose it, and leaves the result in `output`. Passes
- * whatever the score, which score-mutation.mjs judges. Throws on a name that isn't a project.
+ * whatever the score, which score-mutation.mjs judges. Throws if projects share the name. A name no
+ * project has leaves a result without a report, so the owner can list a project before it exists.
  */
 export function mutateProject({ name, records, changedFiles, repoRoot, work, output, runStryker }) {
-  if (!records.some(record => projectName(record) === name)) throw new Error(`There is no project named ${name} in the solution to mutate.`);
+  const named = records.filter(record => projectName(record) === name).length;
+  if (named > 1) throw new Error(`The solution has ${named} projects named ${name}, and a mutation job can take only one.`);
   const runs = selectRuns({ records, changedFiles, repoRoot });
   const untestable = untestableResult(runs, repoRoot);
   if (untestable) return untestable;
   const chosen = runs.filter(run => projectName(run.project) === name);
   const [report = null] = mutate({ runs: chosen, repoRoot, work, runStryker });
   writeProjectResult(output, { project: name, chosen: runs.map(run => projectName(run.project)), report });
-  return { passed: true, lines: [report ? `Mutated ${name}. The scoring job judges the result.` : `This PR's changes don't call for mutating ${name}.`] };
+  const nothing = named === 0 ? `The solution has no project named ${name}.` : `This PR's changes don't call for mutating ${name}.`;
+  return { passed: true, lines: [report ? `Mutated ${name}. The scoring job judges the result.` : nothing] };
 }
 
 await runIfMain(import.meta.url, async env => {

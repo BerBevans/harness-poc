@@ -2,14 +2,14 @@ name: Mutation testing
 description: >
   Builds the solution with the harness's build-settings records, then runs Stryker.NET at a pinned
   version on the core code a PR touches: every changed file in a core project, plus every core
-  project referenced by a unit test project that changed, or that uses a changed test helper.
-  Only unit tests run. *.Adapters projects aren't mutated, nor are test helpers: projects under
-  tests/ that only the tests use. Fails below a 75% mutation score unless someone in
-  override-user-ids applied the mutation-override label. Ignores any Stryker configuration in the
-  repo. With project set, it mutates that core project alone and leaves the result for the
-  mutation-score action, so each project can have a job of its own. Call it from a workflow triggered by pull_request (including labeled and unlabeled), never
-  pull_request_target: it runs the PR's code. The guardrail path check stops a PR changing the
-  workflow that calls this.
+  project referenced by a unit test project that changed, or that uses a changed test helper. Only
+  unit tests run. *.Adapters projects aren't mutated, nor are test helpers: projects under tests/
+  that only the tests use. Fails below a 75% mutation score unless someone in override-user-ids
+  applied the mutation-override label. Ignores any Stryker configuration in the repo. With project
+  set, it mutates that core project alone and leaves the result for the mutation-score action, so
+  each project can have a job of its own. Call it from a workflow triggered by pull_request
+  (including labeled and unlabeled), never pull_request_target: it runs the PR's code. The guardrail
+  path check stops a PR changing the workflow that calls this.
 
 inputs:
   solution:
@@ -51,7 +51,7 @@ runs:
           "-p:FactorySonarLintFile=$GITHUB_WORKSPACE/.github/SonarLint.xml"
         node "$harness/plugins/factory-harness/ci/build-settings-report.mjs" "$SOLUTION" "$report"
 
-    - name: Mutate the changed code and score it
+    - name: Mutate the changed code
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}

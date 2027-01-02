@@ -40,6 +40,11 @@ test('a chosen project without exactly one report is an error', () => {
   assert.throws(() => scoreProjects([core, web, web], root), /App\.Web/);
 });
 
+test('a report for a project nobody chose does not count towards the score', () => {
+  const extra = { project: 'App.Extra', chosen: both, report: report('App.Extra', 100, 0) };
+  assert.match(scoreProjects([core, web, extra], root).result.lines[0], /\(16 of 20/);
+});
+
 test('no results, or jobs that chose different projects, are an error', () => {
   assert.throws(() => scoreProjects([], root), /No project left/);
   assert.throws(() => scoreProjects([core, { ...web, chosen: ['App.Web'] }], root), /chose different projects/);
@@ -59,6 +64,26 @@ test('results are read back as they were written, and a folder without one is an
   assert.deepEqual(readProjectResults(path.join(dir, 'missing')), []);
   fs.mkdirSync(path.join(dir, 'empty'));
   assert.throws(() => readProjectResults(dir));
+});
+
+test('a single result is also read when the download put it straight in the folder', t => {
+  const dir = path.join(tempDir(t), 'results');
+  writeProjectResult(dir, core);
+  assert.deepEqual(readProjectResults(dir), [core]);
+});
+
+test('the actions pass the scripts what they read, and the download finds what the upload names', () => {
+  const read = relative => fs.readFileSync(new URL(`../../../../actions/${relative}/action.yml`, import.meta.url), 'utf8');
+  const [mutate, score] = [read('mutation-test'), read('mutation-score')];
+  const prefix = mutate.match(/name: (\S+-)\$\{\{ inputs\.project \}\}/)[1];
+  assert.ok(score.includes(`pattern: ${prefix}*`));
+  assert.match(mutate, /MUTATE_PROJECT: \$\{\{ inputs\.project \}\}/);
+  assert.match(mutate, /"\$RUNNER_TEMP\/mutation"\n/);
+  assert.match(mutate, /path: \$\{\{ runner\.temp \}\}\/mutation\/result\n/);
+  for (const [name, input] of [['JOBS_RESULT', 'jobs-result'], ['OVERRIDE_USER_IDS', 'override-user-ids'], ['GITHUB_TOKEN', 'github-token']]) {
+    assert.ok(score.includes(`${name}: \${{ inputs.${input} }}`), name);
+  }
+  assert.ok(score.includes('path: ${{ runner.temp }}/mutation-results') && score.includes('"$RUNNER_TEMP/mutation-results"'));
 });
 
 test('run as a script, it passes good results only when every job succeeded', t => {

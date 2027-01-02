@@ -91,10 +91,20 @@ test('a job for one project leaves its report and every chosen project, and pass
   assert.deepEqual(second, { project: 'App.Domain', chosen: ['App.Web'], report: null });
 });
 
-test('a job for one project fails on a name that is not a project, and on an untestable project', t => {
+test('a job for a project that does not exist yet passes and leaves no report', t => {
+  const work = tempDir(t);
+  const output = path.join(work, 'results/a');
+  const changedFiles = [{ filename: 'src/App.Domain/Price.cs', status: 'modified' }];
+  const result = mutateProject({ records: [domain, unitTests], name: 'App.Later', changedFiles, repoRoot: root, work, output, runStryker: () => assert.fail('ran Stryker') });
+  assert.deepEqual([result.passed, result.lines], [true, ['The solution has no project named App.Later.']]);
+  assert.deepEqual(readProjectResults(path.dirname(output)), [{ project: 'App.Later', chosen: ['App.Domain'], report: null }]);
+});
+
+test('a job for one project fails when projects share its name, and on an untestable project', t => {
   const work = tempDir(t);
   const input = { changedFiles: [{ filename: 'src/App.Domain/Price.cs', status: 'modified' }], repoRoot: root, work, output: path.join(work, 'r'), runStryker: () => assert.fail('ran Stryker') };
-  assert.throws(() => mutateProject({ ...input, records: [domain, unitTests], name: 'App.Domian' }), /no project named App\.Domian/);
+  const twin = { ...domain, path: path.join(root, 'src/Other/App.Domain.csproj') };
+  assert.throws(() => mutateProject({ ...input, records: [domain, twin, unitTests], name: 'App.Domain' }), /2 projects named App\.Domain/);
   const untestable = mutateProject({ ...input, records: [domain, { ...unitTests, references: [] }], name: 'App.Domain' });
   assert.equal(untestable.passed, false);
   assert.ok(!fs.existsSync(path.join(work, 'r')));

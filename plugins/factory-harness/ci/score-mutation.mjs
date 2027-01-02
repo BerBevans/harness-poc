@@ -26,9 +26,13 @@ export function writeProjectResult(folder, { project, chosen, report }) {
 
 const readJson = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
-/** Reads every project's result from the folders directly under `root`. */
+/**
+ * Reads every project's result from the folders directly under `root`, or from `root` itself, where
+ * a download that matched only one artifact may leave it.
+ */
 export function readProjectResults(root) {
-  const folders = fs.existsSync(root) ? fs.readdirSync(root).map(name => path.join(root, name)) : [];
+  const names = fs.existsSync(root) ? fs.readdirSync(root) : [];
+  const folders = names.includes(CHOICE_FILE) ? [root] : names.map(name => path.join(root, name));
   return folders.sort().map(folder => {
     const report = path.join(folder, REPORT_FILE);
     return { ...readJson(path.join(folder, CHOICE_FILE)), report: fs.existsSync(report) ? readJson(report) : null };
@@ -44,12 +48,13 @@ export function scoreProjects(results, repoRoot) {
   }
   const missing = chosen.filter(name => results.filter(result => result.project === name && result.report).length !== 1);
   if (missing.length > 0) {
-    throw new Error(`This PR's changes call for mutating ${missing.join(', ')}, which needs exactly one report each. Check the workflow's list of projects.`);
+    throw new Error(`This PR's changes call for mutating ${missing.join(', ')}, which needs exactly one report each. ` +
+      "The Build workflow's list of projects to mutate must name them. Only the owner can change it, so an agent should stop here and say so.");
   }
   if (chosen.length === 0) {
     return { result: { passed: true, lines: ['This PR changes no core code or unit tests, so there is nothing to mutate.'] }, overridable: false };
   }
-  return { result: evaluate(tally(results.flatMap(({ report }) => report ?? []), repoRoot)), overridable: true };
+  return { result: evaluate(tally(results.filter(({ project }) => chosen.includes(project)).map(({ report }) => report), repoRoot)), overridable: true };
 }
 
 await runIfMain(import.meta.url, async env => {
