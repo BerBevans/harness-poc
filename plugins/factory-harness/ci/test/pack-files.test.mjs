@@ -89,7 +89,7 @@ test('a file outside the run folder is handed over by its own name, and never th
 });
 
 test('a missing or invalid file is handed over as it is, so the comment can say what was wrong', async t => {
-  for (const [files, problem] of [[{ 'spec.md': null }, /didn't write spec\.md/], [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 300 }' }, /over the 250-line aim/]]) {
+  for (const [files, problem] of [[{ 'spec.md': null }, /didn't write spec\.md/], [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 500 }' }, /over the 400-line aim/]]) {
     const r = round(t, files);
     assert.equal(give(r), 'none');
     const calls = await post(r.folder);

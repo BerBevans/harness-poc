@@ -53,10 +53,10 @@ The project, startup project and migrations folder come from `.config/factory.js
 
 The PR size check counts added plus removed lines, leaving out blank lines, whitespace-only changes, `packages.lock.json`, EF Core's `Migrations/*.Designer.cs` and `*ModelSnapshot.cs`, and the spec copy. Run `factory lines` as the change grows.
 
-- Above 300 lines, carry on, and say so with the count in the PR description.
-- At 380 lines or more, stop: outcome `too-big`. Commit what works, and in your comment give the count, what's done, what's left, and a proposed split into issues that can each ship alone.
-- Above 400 lines the PR fails.
-- When `input.md` says the owner approved the size, your stop is above 400 instead of at 380.
+- Above 500 lines, carry on, and say so with the count in the PR description.
+- At 630 lines or more, stop: outcome `too-big`. Commit what works, and in your comment give the count, what's done, what's left, and a proposed split into issues that can each ship alone.
+- Above 650 lines the PR fails.
+- When `input.md` says the owner approved the size, your stop is above 650 instead of at 630.
 - A resumed run that starts past its stop makes the reductions the spec asks for first, and stops as `too-big` only if the count is still past the stop once they're done.
 
 ## Stopping
@@ -80,7 +80,7 @@ Write exactly these three files under `.factory/run/`, and never commit them:
 1. `.factory/run/outcome.json`: `{ "outcome": "<outcome>" }`, where the outcome is one of:
    - `done`: every scenario and every part of one is built and tested, every note in the spec is acted on, and the build and tests pass.
    - `blocked`: you need an answer before going on, including a missing dependency, a guardrail change or a new package.
-   - `too-big`: the change reached your stop (380 lines, or above 400 with the owner's approval).
+   - `too-big`: the change reached your stop (630 lines, or above 650 with the owner's approval).
 2. `.factory/run/pr.md`: the PR description, in the format below. It replaces the whole description, so on a resumed run it describes the whole branch, not only this run's commits. Build its Scenarios list from the spec as it is now, never from the last description: a line for each scenario, and one for each part of a scenario that has several (one method, path or input giving one answer, another giving a different one), each naming in backticks the test whose assertions prove that part, as it is named in the test file now, never as the spec or the last description names it. After the colon on each line, put only test names in backticks, and repeat a test's name on every line it proves, never "same test". Never name a test class, a file or "the existing tests still pass", and never a test that runs the path without asserting what the part claims. A part with no such test isn't done, and nor is a note in the spec you haven't acted on. Before ending `done`, run `factory scenarios` and fix every line it names: a `done` run whose list cites a name that isn't a test method gets a draft PR.
 3. `.factory/run/comment.md`: a comment for the owner, under 150 words. Anything not done means the outcome isn't `done`: finish it, or end `blocked` or `too-big` and say first which scenario, part or note isn't done.
 
@@ -102,7 +102,7 @@ Write exactly these three files under `.factory/run/`, and never commit them:
 
 ## Size
 
-<The count from `factory lines`, and a line on why if it's above 300.>
+<The count from `factory lines`, and a line on why if it's above 500.>
 ```
 
 Write "None." under a heading with nothing in it.

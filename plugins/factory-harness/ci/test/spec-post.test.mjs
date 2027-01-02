@@ -36,7 +36,7 @@ test('missing, extra or malformed files are a problem', t => {
     [{ 'outcome.json': 'not json' }, /isn't valid JSON/],
     [{ 'outcome.json': '{ "outcome": "done", "estimatedLines": 1 }' }, /the outcome isn't one of/],
     [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": "lots" }' }, /isn't a whole number/],
-    [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 251 }' }, /complete at about 251 lines, over the 250-line aim, so the outcome must be split/],
+    [{ 'outcome.json': '{ "outcome": "complete", "estimatedLines": 401 }' }, /complete at about 401 lines, over the 400-line aim, so the outcome must be split/],
     [{ 'spec.md': '  \n' }, /spec is empty/],
     [{ 'comment.md': 'x'.repeat(4001) }, /comment is empty or over 4000/],
     [{ 'spec.md': 'Spec\n<!-- /factory:original-request -->' }, /original request markers/],
@@ -45,7 +45,7 @@ test('missing, extra or malformed files are a problem', t => {
 });
 
 test('a complete spec at the size target, or questions or a split above it, is accepted', t => {
-  for (const [outcome, estimatedLines] of [['complete', 250], ['questions', 330], ['split', 600]]) {
+  for (const [outcome, estimatedLines] of [['complete', 400], ['questions', 500], ['split', 900]]) {
     const files = { 'outcome.json': JSON.stringify({ outcome, estimatedLines }) };
     assert.equal(readOutputs(runFolder(t, files), [TOKEN]).outcome, outcome);
   }
@@ -55,8 +55,8 @@ test('with the owner\'s size approval a complete spec may reach the PR size limi
   const complete = estimatedLines => ({ 'outcome.json': JSON.stringify({ outcome: 'complete', estimatedLines }) });
   assert.equal(readOutputs(runFolder(t, complete(LIMIT)), [TOKEN], { sizeApproved: true }).outcome, 'complete');
   assert.match(readOutputs(runFolder(t, complete(LIMIT + 1)), [TOKEN], { sizeApproved: true }).problem,
-    /complete at about 401 lines, over the 400-line limit the owner approved, so the outcome must be split/);
-  assert.match(readOutputs(runFolder(t, complete(LIMIT)), [TOKEN]).problem, /over the 250-line aim/);
+    /complete at about 651 lines, over the 650-line limit the owner approved, so the outcome must be split/);
+  assert.match(readOutputs(runFolder(t, complete(LIMIT)), [TOKEN]).problem, /over the 400-line aim/);
 });
 
 test('output holding a known secret value or a credential\'s shape is refused, without repeating it', t => {
@@ -117,12 +117,12 @@ test('a good round replaces the body, then comments', async t => {
 });
 
 test('the run passes the owner\'s size approval on to the size check', async t => {
-  const files = { 'outcome.json': JSON.stringify({ outcome: 'complete', estimatedLines: 390 }) };
+  const files = { 'outcome.json': JSON.stringify({ outcome: 'complete', estimatedLines: 640 }) };
   const approved = fakeApi();
   assert.equal((await run({ dir: runFolder(t, files), env: env({ SIZE_APPROVED: 'true' }), fetchImpl: approved.fetchImpl })).passed, true);
   const refused = fakeApi();
   assert.equal((await run({ dir: runFolder(t, files), env: env(), fetchImpl: refused.fetchImpl })).passed, false);
-  assert.match(refused.calls[0].body, /over the 250-line aim/);
+  assert.match(refused.calls[0].body, /over the 400-line aim/);
 });
 
 test('the outcome is written for the workflow only when the round is posted', async t => {

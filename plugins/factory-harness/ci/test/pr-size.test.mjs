@@ -58,24 +58,24 @@ test('only the generated files a .NET repo commits are left out', () => {
   }
 });
 
-test('a PR within 300 lines passes with its count', () => {
-  const result = check([diff('src/A.cs', addedLines(150)), diff('src/B.cs', addedLines(150))]);
+test('a PR within 500 lines passes with its count', () => {
+  const result = check([diff('src/A.cs', addedLines(250)), diff('src/B.cs', addedLines(250))]);
   assert.equal(result.passed, true);
   assert.deepEqual(result.lines,
-    ['300 changed lines, not counting whitespace. The target is 200, 300 is acceptable and 400 is the limit.']);
+    ['500 changed lines, not counting whitespace. The target is 400, 500 is acceptable and 650 is the limit.']);
 });
 
-test('a PR between 301 and 400 lines passes with a warning', () => {
-  const result = check([diff('src/A.cs', addedLines(400))]);
+test('a PR between 501 and 650 lines passes with a warning', () => {
+  const result = check([diff('src/A.cs', addedLines(650))]);
   assert.equal(result.passed, true);
-  assert.match(result.lines[0], /^::warning::400 changed lines/);
+  assert.match(result.lines[0], /^::warning::650 changed lines/);
 });
 
-test('a PR over 400 lines fails, listing its largest files and what to do', () => {
-  const result = check([diff('src/Small.cs', addedLines(1)), diff('src/Large.cs', addedLines(400))]);
+test('a PR over 650 lines fails, listing its largest files and what to do', () => {
+  const result = check([diff('src/Small.cs', addedLines(1)), diff('src/Large.cs', addedLines(650))]);
   assert.equal(result.passed, false);
-  assert.match(result.lines[0], /^::error::401 changed lines/);
-  assert.deepEqual(result.lines.slice(1, 4), ['Largest changes:', '  400  src/Large.cs', '  1  src/Small.cs']);
+  assert.match(result.lines[0], /^::error::651 changed lines/);
+  assert.deepEqual(result.lines.slice(1, 4), ['Largest changes:', '  650  src/Large.cs', '  1  src/Small.cs']);
   assert.match(result.lines.at(-1), /Split it into smaller PRs/);
   assert.match(result.lines.at(-1), /Don't apply size-override yourself/);
 });
@@ -87,7 +87,7 @@ test('generated files are left out of the count, and the summary says how many',
 });
 
 test('docs count like any other file', () => {
-  assert.equal(check([diff('docs/specs/42-add-task.md', addedLines(401))]).passed, false);
+  assert.equal(check([diff('docs/specs/42-add-task.md', addedLines(651))]).passed, false);
 });
 
 test('a binary file counts as nothing', () => {
@@ -108,7 +108,7 @@ test('a generated file whose diff GitHub left out is still left out', () => {
 });
 
 test('the owner and Dependabot are exempt', () => {
-  const files = [diff('src/A.cs', addedLines(401))];
+  const files = [diff('src/A.cs', addedLines(651))];
   assert.equal(check(files, OWNER).passed, true);
   assert.equal(check(files, DEPENDABOT).passed, true);
 });
@@ -147,12 +147,12 @@ async function runCheck({ files, events, reviews = [approval()], overrideUserIds
   return { result, urls: api.urls };
 }
 
-const tooLarge = [diff('src/A.cs', addedLines(401))];
+const tooLarge = [diff('src/A.cs', addedLines(651))];
 
 test("an oversized PR passes with the owner's size-override label, its errors shown as warnings", async () => {
   const { result } = await runCheck({ files: tooLarge, events: [labeled('owner', 1001)] });
   assert.equal(result.passed, true);
-  assert.match(result.lines[0], /^::warning::401 changed lines/);
+  assert.match(result.lines[0], /^::warning::651 changed lines/);
   assert.equal(result.lines.at(-1), 'Accepted, because owner applied size-override.');
 });
 
