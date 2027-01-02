@@ -2,6 +2,10 @@
 // (mutation.mjs), runs Stryker.NET once per core project and scores the reports. Below the
 // threshold it passes only if someone in OVERRIDE_USER_IDS applied the mutation-override label.
 //
+// With MUTATE_PROJECT set, it mutates that core project alone and scores nothing: it leaves the
+// project's report and the list of every project chosen for score-mutation.mjs, which scores the
+// projects together. That lets each project have a job of its own.
+//
 // Stryker is installed at a pinned version into a folder of the check's own, and is given an empty
 // config file of the check's own, so nothing in the product repo changes how it runs.
 //
@@ -13,10 +17,11 @@ import path from 'node:path';
 import { readRecords } from './build-settings-report.mjs';
 import { OVERRIDE_LABEL, evaluate, selectRuns, tally, untestableResult } from './mutation.mjs';
 import { projectName } from './run-tests.mjs';
+import { writeProjectResult } from './score-mutation.mjs';
 import { applyOverride } from './lib/override-label.mjs';
 import { fetchChangedFiles, incompleteListing, parseUserIds, runIfMain } from './lib/pull-request.mjs';
 
-export const STRYKER_VERSION = '5.0.0';
+export const STRYKER_VERSION = '5.3.0';
 
 /** Installs the pinned Stryker into `toolDir`, unless it's there already. Returns the command to run. */
 export function installStryker(toolDir, runDotnet = args => spawnSync('dotnet', args, { encoding: 'utf8' })) {
@@ -41,7 +46,7 @@ export function strykerArguments(run, { repoRoot, configFile, output }) {
 
 // Stryker's reason for a mutant outside the --mutate files. One in a file the check chose means
 // Stryker didn't mutate what it was asked to, which would otherwise pass as "no mutants".
-const FILTERED = 'Removed by mutate filter';
+export const FILTERED = 'Removed by mutate filter';
 
 function checkNothingFiltered(report, run, repoRoot) {
   const chosen = run.files && new Set(run.files.map(file => path.resolve(repoRoot, file)));
@@ -89,13 +94,32 @@ export function check({ records, changedFiles, repoRoot, work, runStryker }) {
   return { result: evaluate(tally(reports, repoRoot)), overridable: true };
 }
 
+/**
+ * Mutates one core project, if the PR's changes choose it, and leaves the result in `output`. Passes
+ * whatever the score, which score-mutation.mjs judges. Throws if projects share the name. A name no
+ * project has leaves a result without a report, so the owner can list a project before it exists.
+ */
+export function mutateProject({ name, records, changedFiles, repoRoot, work, output, runStryker }) {
+  const named = records.filter(record => projectName(record) === name).length;
+  if (named > 1) throw new Error(`The solution has ${named} projects named ${name}, and a mutation job can take only one.`);
+  const runs = selectRuns({ records, changedFiles, repoRoot });
+  const untestable = untestableResult(runs, repoRoot);
+  if (untestable) return untestable;
+  const chosen = runs.filter(run => projectName(run.project) === name);
+  const [report = null] = mutate({ runs: chosen, repoRoot, work, runStryker });
+  writeProjectResult(output, { project: name, chosen: runs.map(run => projectName(run.project)), report });
+  const nothing = named === 0 ? `The solution has no project named ${name}.` : `This PR's changes don't call for mutating ${name}.`;
+  return { passed: true, lines: [report ? `Mutated ${name}. The scoring job judges the result.` : nothing] };
+}
+
 await runIfMain(import.meta.url, async env => {
   const [reportDir, work] = process.argv.slice(2);
   if (!reportDir || !work) throw new Error('Usage: run-mutation.mjs <build-settings report folder> <work folder>');
   if (env.GITHUB_EVENT_NAME !== 'pull_request') {
     throw new Error(`The mutation check runs the PR's code, so it must run on pull_request, not ${env.GITHUB_EVENT_NAME}.`);
   }
-  const allowedUserIds = parseUserIds(env.OVERRIDE_USER_IDS, 'OVERRIDE_USER_IDS');
+  const name = env.MUTATE_PROJECT;
+  const allowedUserIds = name ? [] : parseUserIds(env.OVERRIDE_USER_IDS, 'OVERRIDE_USER_IDS');
   const event = JSON.parse(fs.readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   const pr = event.pull_request;
   const api = { apiUrl: env.GITHUB_API_URL, repository: env.GITHUB_REPOSITORY, number: pr.number, token: env.GITHUB_TOKEN };
@@ -104,10 +128,12 @@ await runIfMain(import.meta.url, async env => {
   if (incomplete) return incomplete;
 
   const stryker = installStryker(path.join(work, 'tool'));
-  const { result, overridable } = check({
+  const input = {
     records: readRecords(reportDir), changedFiles, repoRoot: env.GITHUB_WORKSPACE, work,
     runStryker: (args, cwd) => spawnSync(stryker, args, { cwd, stdio: 'inherit' }),
-  });
+  };
+  if (name) return mutateProject({ ...input, name, output: path.join(work, 'result') });
+  const { result, overridable } = check(input);
   if (result.passed || !overridable) return result;
   return applyOverride(result, { label: OVERRIDE_LABEL, allowedUserIds, api, head: pr.head, authorId: pr.user?.id });
 });

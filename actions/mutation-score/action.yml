@@ -1,0 +1,35 @@
+name: Mutation score
+description: >
+  Scores the results of the jobs that ran the mutation-test action with project set, all together.
+  Fails if one of those jobs didn't succeed, if a project the PR's changes call for has no report, or
+  below a 75% mutation score unless someone in override-user-ids applied the mutation-override label.
+  The calling job must have `if: always()` (with the event check), because GitHub treats a skipped job
+  as passing a required check. It doesn't run the PR's code.
+
+inputs:
+  jobs-result:
+    description: The result of the jobs that mutate the projects, such as needs.mutate.result.
+    required: true
+  override-user-ids:
+    description: >
+      Numeric GitHub user IDs whose mutation-override label lets a low score pass. Usually just the
+      repo owner. Not logins, which can be renamed and then taken.
+    required: true
+  github-token:
+    description: Token that can read the PR's reviews and issue events (pull-requests read, issues read).
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v8
+      with:
+        pattern: mutation-result-*
+        path: ${{ runner.temp }}/mutation-results
+
+    - shell: bash
+      env:
+        JOBS_RESULT: ${{ inputs.jobs-result }}
+        GITHUB_TOKEN: ${{ inputs.github-token }}
+        OVERRIDE_USER_IDS: ${{ inputs.override-user-ids }}
+      run: node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/score-mutation.mjs" "$RUNNER_TEMP/mutation-results"

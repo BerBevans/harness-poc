@@ -2,13 +2,14 @@ name: Mutation testing
 description: >
   Builds the solution with the harness's build-settings records, then runs Stryker.NET at a pinned
   version on the core code a PR touches: every changed file in a core project, plus every core
-  project referenced by a unit test project that changed, or that uses a changed test helper.
-  Only unit tests run. *.Adapters projects aren't mutated, nor are test helpers: projects under
-  tests/ that only the tests use. Fails below a 75% mutation score unless someone in
-  override-user-ids applied the mutation-override label. Ignores any Stryker configuration in the
-  repo. Call it from a workflow triggered by pull_request (including labeled and unlabeled), never
-  pull_request_target: it runs the PR's code. The guardrail path check stops a PR changing the
-  workflow that calls this.
+  project referenced by a unit test project that changed, or that uses a changed test helper. Only
+  unit tests run. *.Adapters projects aren't mutated, nor are test helpers: projects under tests/
+  that only the tests use. Fails below a 75% mutation score unless someone in override-user-ids
+  applied the mutation-override label. Ignores any Stryker configuration in the repo. With project
+  set, it mutates that core project alone and leaves the result for the mutation-score action, so
+  each project can have a job of its own. Call it from a workflow triggered by pull_request
+  (including labeled and unlabeled), never pull_request_target: it runs the PR's code. The guardrail
+  path check stops a PR changing the workflow that calls this.
 
 inputs:
   solution:
@@ -17,8 +18,11 @@ inputs:
   override-user-ids:
     description: >
       Numeric GitHub user IDs whose mutation-override label lets a low score pass. Usually just the
-      repo owner. Not logins, which can be renamed and then taken.
-    required: true
+      repo owner. Not logins, which can be renamed and then taken. Required unless project is set.
+    default: ''
+  project:
+    description: The one core project to mutate, by name. Leave it out to mutate and score them all.
+    default: ''
   github-token:
     description: Token that can read the PR's files and issue events (pull-requests read, issues read).
     default: ${{ github.token }}
@@ -47,11 +51,22 @@ runs:
           "-p:FactorySonarLintFile=$GITHUB_WORKSPACE/.github/SonarLint.xml"
         node "$harness/plugins/factory-harness/ci/build-settings-report.mjs" "$SOLUTION" "$report"
 
-    - name: Mutate the changed code and score it
+    - name: Mutate the changed code
       shell: bash
       env:
         GITHUB_TOKEN: ${{ inputs.github-token }}
         OVERRIDE_USER_IDS: ${{ inputs.override-user-ids }}
+        MUTATE_PROJECT: ${{ inputs.project }}
       run: |
         node "$GITHUB_ACTION_PATH/../../plugins/factory-harness/ci/run-mutation.mjs" \
           "$RUNNER_TEMP/build-settings-report" "$RUNNER_TEMP/mutation"
+
+    - name: Keep the result for the scoring job
+      if: inputs.project != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: mutation-result-${{ inputs.project }}
+        path: ${{ runner.temp }}/mutation/result
+        if-no-files-found: error
+        overwrite: true
+        retention-days: 7

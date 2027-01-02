@@ -9,7 +9,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readRecords } from '../../plugins/factory-harness/ci/build-settings-report.mjs';
-import { STRYKER_VERSION, check, installStryker } from '../../plugins/factory-harness/ci/run-mutation.mjs';
+import { FILTERED, STRYKER_VERSION, check, installStryker } from '../../plugins/factory-harness/ci/run-mutation.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../../', import.meta.url));
 const targetsFile = path.join(harnessRoot, 'build/BuildSettings.targets');
@@ -57,6 +57,7 @@ describe('mutation check with Stryker', { timeout: 900_000 }, () => {
     fs.cpSync(path.join(harnessRoot, 'samples/consumer'), repo, { recursive: true, filter: source => !/[\\/](bin|obj)$/.test(source) });
     // A stryker-config.json in the product that would pass anything. The check must ignore it.
     writeFile('src/Consumer/stryker-config.json', '{ "stryker-config": { "mutate": ["!**/*.cs"] } }');
+    writeFile('src/Consumer/Other.cs', 'namespace Consumer;\n\npublic static class Other\n{\n    public static bool Is(int value) => value > 0;\n}\n');
     writeFile('src/Consumer/Sign.cs', [
       'namespace Consumer;', '', 'public static class Sign', '{',
       '    public static string Of(int value) => value > 0 ? "positive" : "not positive";', '}', '',
@@ -70,6 +71,10 @@ describe('mutation check with Stryker', { timeout: 900_000 }, () => {
     const { result, output } = runCheck('src/Consumer/Sign.cs');
     assert.equal(result.passed, true, result.lines.join('\n') + output);
     assert.match(result.lines[0], /Mutation score 100\.00%/);
+    // The check recognises a file Stryker left out by this reason, so a version that words it differently must fail here.
+    const report = JSON.parse(fs.readFileSync(path.join(repo, '.mutation/Consumer/reports/mutation-report.json'), 'utf8'));
+    const [, other] = Object.entries(report.files).find(([file]) => file.endsWith('Other.cs'));
+    assert.ok(other.mutants.length > 0 && other.mutants.every(mutant => mutant.statusReason === FILTERED), JSON.stringify(other.mutants));
   });
 
   test('weakening an assertion fails, even when the PR changes only the test', () => {

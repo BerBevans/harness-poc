@@ -205,9 +205,42 @@ jobs:
 - **Branches are counted per line, from whichever test project of the right kind covered most of them,** because the report gives counts, not which branches were taken. That understates coverage slightly, but equally for the PR and the target branch.
 - **Code can't be quietly left out of coverage.** The hook and the diff scan reject the three attributes the collector skips (`[ExcludeFromCodeCoverage]`, `[DebuggerNonUserCode]` and `[DebuggerHidden]`), the target fails a project that sets `RunSettingsFilePath` or `VSTestSetting`, and `.runsettings` files are guardrails.
 - **It must not run on `pull_request_target`,** which would run the PR's code with the repo's secrets. It's safe on `pull_request` because the guardrail path check fails any PR that changes the workflow. The action refuses `pull_request_target`.
-- **Mutation testing runs Stryker.NET 5.0.0 on PRs only,** as its own job, so it runs alongside the build. It installs Stryker into a folder of its own and gives it an empty config file, so the product's tool manifest and any `stryker-config.json` are ignored. It mutates every changed `.cs` file in a core project as a whole file, a whole core project when its project file changes, and every core project that a unit test project references when any file in that project changes, is deleted or is moved out of it. It doesn't use Stryker's `--since`, which ignores test changes, so a PR that only weakens an assertion would pass. Each core project is mutated once, with the `*.UnitTests` projects that reference it directly. Stryker can't mutate a project that test projects reach only through another project, so the check fails such a project and asks for a direct reference. `*.Adapters` projects and integration tests are left out. So are test helpers: projects in the repo's top-level `tests/` folder that nothing outside it references, directly or not. Changing a helper, or a test project that other test projects reference, counts as changing the unit test projects that use it, because it can weaken their tests. Only project references count: product code in `tests/` that a product project pulls in some other way, such as a linked file or a DLL, looks like a helper.
+- **Mutation testing runs Stryker.NET 5.3.0 on PRs only,** as its own job, so it runs alongside the build. It installs Stryker into a folder of its own and gives it an empty config file, so the product's tool manifest and any `stryker-config.json` are ignored. It mutates every changed `.cs` file in a core project as a whole file, a whole core project when its project file changes, and every core project that a unit test project references when any file in that project changes, is deleted or is moved out of it. It doesn't use Stryker's `--since`, which ignores test changes, so a PR that only weakens an assertion would pass. Each core project is mutated once, with the `*.UnitTests` projects that reference it directly. Stryker can't mutate a project that test projects reach only through another project, so the check fails such a project and asks for a direct reference. `*.Adapters` projects and integration tests are left out. So are test helpers: projects in the repo's top-level `tests/` folder that nothing outside it references, directly or not. Changing a helper, or a test project that other test projects reference, counts as changing the unit test projects that use it, because it can weaken their tests. Only project references count: product code in `tests/` that a product project pulls in some other way, such as a linked file or a DLL, looks like a helper.
+- **Each core project can have a mutation job of its own,** so a PR waits only for the slowest. Give `mutation-test` a `project`, and score the results together in one more job with `mutation-score`:
+
+  ```yaml
+  mutate:
+    name: Mutate ${{ matrix.project }}
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [<core project>, <another core project>]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: <owner>/harness-poc/actions/mutation-test@v0.39.0
+        with:
+          solution: <solution>.slnx
+          project: ${{ matrix.project }}
+  mutation-test:
+    name: Mutation testing
+    needs: mutate
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: <owner>/harness-poc/actions/mutation-score@v0.39.0
+        with:
+          jobs-result: ${{ needs.mutate.result }}
+          override-user-ids: <your user ID>
+  ```
+
+  Make every `Mutate <core project>` job a required check as well as `Mutation testing`, the scoring job. GitHub creates the scoring job's check only when the jobs it needs have finished, so until then an earlier pass on the same commit would still count, such as one from an override label since removed. The scoring job needs `always()`: without it, a failed `mutate` job would skip it, and GitHub treats a skipped job as passing a required check. It fails if any `mutate` job didn't succeed, or if a project the PR's changes call for left no report, so a new core project missing from the list can't go unmutated unnoticed. The list is in a guardrail file, so add a new core project to it before an agent's PR creates the project: a name no project has yet does no harm. Each job builds the solution and installs Stryker, so the wait is shorter but the total minutes are higher. Name the `mutate` jobs in the fix workflow's `fix-jobs` too (`Mutate <core project>`), or a failure in one of them won't loop back to the implementer.
 - **The mutation score is Killed and Timeout mutants over those plus Survived and NoCoverage,** across every file mutated, and below 75% the check fails with an annotation on each missed mutant. Compile errors, runtime errors and ignored mutants don't count. A PR with no mutants passes. A Stryker failure, a missing report, a mutant status the check doesn't know, or a chosen file Stryker left out fails it. The `mutation-override` label lets a low score pass, on the same terms as `coverage-override`. It doesn't excuse a project that can't be mutated. The job-level `if:` is safe because it skips on push, not on label events.
-- **Every step runs after the PR's code,** so a PR that sets out to fake its results can do so. It can block the build-settings import and write a fake record, have a test rewrite the TRX or coverage files, or set run settings only when `dotnet test --no-build` runs, so the build-time check doesn't see them. Each needs code that review sees.
+- **Every step runs after the PR's code,** and the mutation scoring job trusts results from jobs that ran it, so a PR that sets out to fake its results can do so. It can block the build-settings import and write a fake record, have a test rewrite the TRX or coverage files, or set run settings only when `dotnet test --no-build` runs, so the build-time check doesn't see them. Each needs code that review sees.
 
 ## Running the tests
 
