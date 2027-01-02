@@ -23,7 +23,7 @@ inputs:
     default: medium
   max-turns:
     description: The most turns the review may take. A review that reaches it fails.
-    default: '40'
+    default: '60'
   otel-endpoint:
     description: OTLP/HTTP endpoint for the agent's metrics, events and traces, as for run-agent. Empty turns telemetry off.
     default: ''
